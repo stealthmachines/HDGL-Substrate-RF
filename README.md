@@ -8,6 +8,7 @@ layers as one flat payload. Built with `nasm` and `ld` only.
 
     make                 # build/hdgl_substrate_rf.img (1 MB raw disk)
     make gate1           # hosted proofs + 18 QEMU hardware profiles
+    make gate2           # genome basin + faces, hosted and in QEMU
     make qemu            # boot it; serial console on stdio
 
 Write to a USB stick / CF / mSATA (whole device, not a partition):
@@ -24,7 +25,32 @@ Serial console: first UART found, 9600 8N1, prompt `Router64-RF>`.
 | `f4096` | Layer 1: 19000 FIRE steps in 213-word cells, checks Σ F(k) + 1 = F(n+1), then 19000 WATER steps back to (1,0) |
 | `lattice` | Layer 3: seeds 128 slots (φ-hash, GUZ floor), ticks `phi_lattice_tick` until `phi_lattice_consensus` = LOCK |
 | `flash` | Layer 4: `ladder_min` FIRE 47 from a boot-entropy seed; walks back 47 WATER steps and checks the charge N is conserved |
-| `substrate` | all four checks |
+| `field` | Layer 2: fixed-point constants check (φ² = φ + 1, sin² + cos² = 1, π digits) |
+| `genome [hex]` | Layer 5: the 64³ water-glyph basin (phi_pool_kuramoto, integer only), settle 200 + update 200 from genome_fp (default 5625BA88); prints shells, lock states, Kuramoto bases, d_bits and GENOME64 |
+| `c64` | Layer 6: enter the C64 face. Lines go to the face until `exit` |
+| `alpine` | Layer 6: enter the Alpine face. Lines go to the face until `exit` |
+| `face [settle]` | status of both faces; `settle` runs observe/settle until each face's lattice makes its next UNLOCK→LOCK edge and prints the checkpoint (core / dna / combined φ-hashes) |
+| `substrate` | all boot checks (L0, L1, L2, L3, L4, L6) |
+
+### What the faces are
+
+* **C64 face**: a 64 KB guest address space with the C64's hardware contract
+  in place: screen RAM `$0400` (screen codes), cursor `$D3/$D6`, keyboard
+  buffer `$0277` with count `$C6`, CHROUT vector `$0326`, jiffy clock
+  `$A0-$A2`. There is **no 6502 emulator and no Commodore ROM**. The vector's
+  work, the keyboard's work and the IRQ's work (jiffy clock) are done by asm
+  routines, and a small direct-mode evaluator answers at `READY.`:
+  `PRINT`/`?`, `LET`/`A=…`, `POKE`, `PEEK()`, `TI`, `NEW`, `+ - * / ( )`.
+  Output follows the vector: `POKE 806,0` silences CHROUT.
+* **Alpine face**: a 40x25 console whose boot lines and answers come from the
+  face's own phi-lattice (hostname = φ-fold of slots 0..3, as in conscious's
+  `lattice_init.sh`). **No Linux kernel, no busybox, no POSIX**: `echo`,
+  `hostname`, `uname`, `ls`, `cat /lattice/slots/N`, `cat /run/lattice/state`,
+  `clear`, `help`.
+* Both are driven unchanged by `face_operator.asm`: keys go in through the
+  dialect's input path, the guest is stepped, then observed into the surface,
+  `face_genome` → `face_settle` (one `phi_lattice_tick` + consensus) →
+  checkpoint on the UNLOCK→LOCK edge.
 
 All Router64 v0.4 commands are unchanged (`help` lists them).
 
@@ -33,7 +59,7 @@ All Router64 v0.4 commands are unchanged (`help` lists them).
 | Gate | Status |
 |---|---|
 | 1 Ring & substrate boot | passes: `tests/gate1.sh` |
-| 2 Genome + faces | in progress |
+| 2 Genome + faces | passes: `tests/gate2.sh` (and Gate 1 still passes with layers 2, 5, 6 in) |
 | 3 Audio DMA + carrier | not started |
 | 4 RF loopback + SQL | not started |
 

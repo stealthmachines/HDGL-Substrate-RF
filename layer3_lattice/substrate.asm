@@ -63,6 +63,13 @@ sub_header:
 io_putc: dq 0                           ; +24 runtime writes its COM putc here
     dq sub_payload_end - sub_header     ; +32 payload size in bytes
     dq sub_lattice                      ; +40 payload's own 128-slot lattice
+sub_capture: dq 0                       ; +48 nonzero: every shell line goes to sub_dispatch
+sub_prompt:  dq 0                       ; +56 nonzero: prompt string to print instead
+%else
+section .data
+sub_capture: dq 0
+sub_prompt:  dq 0
+section .text
 %endif
 
 ; ── layer 0 ──────────────────────────────────────────────────────────────────
@@ -96,6 +103,20 @@ section .text
 %define F4096_INTEGER_ONLY
 f4096:
 %include "hdgl_float4096_arith.asm"
+
+; ── layer 2: field operator (fixed point) ───────────────────────────────────
+section .text
+%include "field.asm"
+
+; ── layer 5: phi_pool basin ─────────────────────────────────────────────────
+section .text
+%include "phi_pool_kuramoto.asm"
+
+; ── layer 6: face operator + C64 / Alpine dialects + shell glue ─────────────
+section .text
+%include "face_operator.asm"
+%include "faces.asm"
+%include "face_shell.asm"
 
 ; ════════════════════════════════════════════════════════════════════════════
 ; the seam: sub_run_layer / sub_sys / output
@@ -572,6 +593,7 @@ norm_ab_flash:                           ; rax=a rbx=b → rax = b²+ab−a²
 ; returns eax = bitmask of passes (0xF = all four).
 sub_boot:
     push rbx
+    call fs_mem_init
     lea  rsi, [rel m_head]
     call sub_puts_loud
     xor  ebx, ebx
@@ -586,6 +608,12 @@ sub_boot:
     or   ebx, eax
     call chk_flash
     shl  eax, 3
+    or   ebx, eax
+    call chk_field
+    shl  eax, 4
+    or   ebx, eax
+    call chk_face
+    shl  eax, 5
     or   ebx, eax
     mov  byte [rel io_quiet], 0
     mov  [rel boot_mask], ebx
@@ -615,6 +643,48 @@ sub_boot:
 sub_dispatch:
     push rdi
     mov  byte [rel io_quiet], 0
+    cmp  qword [rel sub_capture], 0
+    je   .free
+    call fs_line                         ; a face holds the shell
+    jmp  .done
+.free:
+    lea  rdi, [rel c_c64]
+    call sub_word
+    test eax, eax
+    jz   .f1
+    lea  rdi, [rel face_c64]
+    call fs_enter
+    jmp  .done
+.f1:
+    lea  rdi, [rel c_alpine]
+    call sub_word
+    test eax, eax
+    jz   .f2
+    lea  rdi, [rel face_alp]
+    call fs_enter
+    jmp  .done
+.f2:
+    lea  rdi, [rel c_face]
+    call sub_word
+    test eax, eax
+    jz   .f3
+    call fs_face_cmd
+    jmp  .done
+.f3:
+    lea  rdi, [rel c_genome]
+    call sub_word
+    test eax, eax
+    jz   .f4
+    call fs_genome_cmd
+    jmp  .done
+.f4:
+    lea  rdi, [rel c_field]
+    call sub_word
+    test eax, eax
+    jz   .f5
+    call chk_field
+    jmp  .done
+.f5:
     lea  rdi, [rel c_ring]
     call sub_word
     test eax, eax
@@ -663,8 +733,69 @@ sub_dispatch:
 global _start
 _start:
     call sub_boot
+    mov  [rel ln_code], eax
+    ; hosted shell: lines from stdin go to sub_dispatch, as the router does
+.prompt:
+    lea  rsi, [rel m_prompt]
+    mov  rax, [rel sub_prompt]
+    test rax, rax
+    jz   .pp
+    mov  rsi, rax
+.pp:
+    call sub_puts
+    lea  rdi, [rel ln_buf]
+    xor  ecx, ecx
+.rd:
+    push rcx
+    push rdi
+    xor  eax, eax                        ; read(0, &b, 1)
+    xor  edi, edi
+    lea  rsi, [rel io_byte]
+    mov  edx, 1
+    db   0x0F, 0x05
+    pop  rdi
+    pop  rcx
+    cmp  rax, 1
+    jne  .eof
+    mov  al, [rel io_byte]
+    cmp  al, 10
+    je   .line
+    cmp  al, 13
+    je   .rd
+    cmp  ecx, 63
+    jae  .rd
+    mov  [rdi + rcx], al
+    inc  ecx
+    jmp  .rd
+.line:
+    mov  byte [rdi + rcx], 0
+    lea  rsi, [rel ln_buf]               ; echo, as the router's line editor does
+    call sub_puts
+    mov  al, 10
+    call sub_putc
+    lea  rsi, [rel ln_buf]
+.sk:
+    cmp  byte [rsi], ' '
+    jne  .go
+    inc  rsi
+    jmp  .sk
+.go:
+    cmp  qword [rel sub_capture], 0
+    jne  .disp
+    cmp  byte [rsi], 0
+    je   .prompt
+.disp:
+    call sub_dispatch
+    test eax, eax
+    jnz  .prompt
+    lea  rsi, [rel m_unknown]
+    call sub_puts
+    jmp  .prompt
+.eof:
+    mov  al, 10
+    call sub_putc
     mov  edi, 161
-    cmp  eax, 0xF
+    cmp  dword [rel ln_code], 0x3F
     je   .x
     mov  edi, 1
 .x:
@@ -674,7 +805,7 @@ _start:
 
 ; ════════════════════════════════════════════════════════════════════════════
 section .rodata
-m_head:  db 10,"[Substrate] layers 0,1,3,4 in one binary (no libc)",10,0
+m_head:  db 10,"[Substrate] layers 0,1,2,3,4,6 checked at boot (no libc, no FPU)",10,0
 m_l0:    db "  L0 ring     Z[phi] exit code = ",0
 m_l1:    db "  L1 slot4096 FIRE 19000 in 213-word cells, top word ",0
 m_l1b:   db ", sum F(k)+1 = F(n+1), WATER back to (1,0)",0
@@ -687,12 +818,21 @@ m_l4c:   db "), |N| conserved = ",0
 m_ok:    db "  ok",10,0
 m_bad:   db "  FAIL",10,0
 m_sum:   db "[Substrate] ",0
-m_sum2:  db "/4 layer checks pass",10,0
+m_sum2:  db "/6 layer checks pass",10,0
 c_ring:      db "ring",0
 c_f4096:     db "f4096",0
 c_lattice:   db "lattice",0
 c_flash:     db "flash",0
 c_substrate: db "substrate",0
+c_c64:       db "c64",0
+c_alpine:    db "alpine",0
+c_face:      db "face",0
+c_genome:    db "genome",0
+c_field:     db "field",0
+%ifdef HDGL_LINKED
+m_prompt:    db "Router64-RF> ",0
+m_unknown:   db "?",10,0
+%endif
 %ifdef HDGL_METAL
 sub_payload_end:
 %endif
@@ -714,6 +854,10 @@ fl_a0:            resq 1
 fl_b0:            resq 1
 sub_lattice_tick: resq 1
 sub_lattice:      resd 128
+%ifdef HDGL_LINKED
+ln_code:          resd 1
+ln_buf:           resb 72
+%endif
                   alignb 64
 cell_a:           resq CELL_WORDS
 cell_b:           resq CELL_WORDS

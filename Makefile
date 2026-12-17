@@ -1,7 +1,9 @@
 # HDGL-Substrate-RF — built with nasm + ld only (gcc only for the hosted
 # conscious_os_port self-test). `make` → build/hdgl_substrate_rf.img
 NASM ?= nasm
-INC  := -I layer0_ring/ -I layer1_precision/ -I layer3_lattice/ -I layer4_flash/
+INC  := -I layer0_ring/ -I layer1_precision/ -I layer2_field/ -I layer3_lattice/ -I layer4_flash/ \
+        -I layer5_genome/ -I layer6_face/ -I layer6_face/dialects/
+SRC  := $(wildcard layer*/*.asm layer6_face/dialects/*.asm)
 B    := build
 SUB_LBA     := 256
 SUB_SECTORS := 128
@@ -11,8 +13,8 @@ all: $(B)/hdgl_substrate_rf.img $(B)/substrate_standalone $(B)/substrate_linked
 $(B):
 	mkdir -p $(B)
 
-# ── layers 0,1,3,4 payload (flat 64-bit, ORG 0x60000) ─────────────────────
-$(B)/substrate.bin: layer3_lattice/substrate.asm layer0_ring/hdgl.asm layer1_precision/hdgl_float4096_arith.asm layer3_lattice/phi_lattice.asm layer4_flash/ladder_min.asm | $(B)
+# ── layers 0-6 payload (flat 64-bit, ORG 0x60000) ─────────────────────
+$(B)/substrate.bin: layer3_lattice/substrate.asm $(SRC) | $(B)
 	$(NASM) -f bin -w-other -DHDGL_METAL $(INC) $< -o $@
 	@sz=$$(stat -c %s $@); max=$$(( $(SUB_SECTORS) * 512 )); \
 	  echo "  payload $$sz bytes (room $$max)"; test $$sz -le $$max
@@ -52,7 +54,10 @@ $(B)/hdgl_substrate_rf.img: $(B)/mbr.bin $(B)/stage2.bin $(B)/runtime64.bin $(B)
 gate1: all
 	sh tests/gate1.sh
 
-qemu: $(B)/hdgl_substrate_rf.img
-	qemu-system-x86_64 -drive file=$<,format=raw,if=ide -m 64M -serial stdio -display none -no-reboot
+gate2: all
+	sh tests/gate2.sh
 
-.PHONY: all gate1 qemu
+qemu: $(B)/hdgl_substrate_rf.img
+	qemu-system-x86_64 -drive file=$<,format=raw,if=ide -m 128M -serial stdio -display none -no-reboot
+
+.PHONY: all gate1 gate2 qemu

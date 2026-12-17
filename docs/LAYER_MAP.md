@@ -14,14 +14,15 @@ combined-substrate.zip` (water_glyphs2, flash, Universal-Translator, ...).
 | Boot | `boot/hdgl_uefi_stub.asm` | `hdgl_uefi_stub.asm` | BOOTX64.EFI (prefers legacy) | unchanged, built, not part of Gate 1 |
 | 0 Ring | `layer0_ring/hdgl.asm` | Symbolic-Machine `symbolic-machine3/hdgl.asm` | `_start`→`sub_ring_init`, `puts`, `putint`, `imul_soft`, `divmod_soft`, `phi_step`, `phi_unstep`, `norm_ab`, `zmul`, `zpow_mod` | unchanged; exit 161 |
 | 1 Precision | `layer1_precision/hdgl_float4096_arith.asm` | water_glyphs2 | `.f4096_add`, `.f4096_sub`, `.f4096_cmp`, `.f4096_cmp_sqphi` (213 × u64) | carry fix + equal-compare fix; float64 bridge behind `F4096_INTEGER_ONLY` |
-| 2 Field | `layer2_field/hdgl_analog.hdgl`, `hdgl_substrate.hdgl` | router64 / Universal-Translator | Dn(r), 𝓛ᵢ(z) spec | spec only (Gate 2 uses it via phi_pool) |
-| 3 Lattice | `layer3_lattice/phi_lattice.asm` | Universal-Translator `substrate/` | `phi_lattice_tick(rdi=lattice, rsi=&tick)`, `phi_lattice_consensus(rdi)` → eax LOCK | unchanged |
+| 2 Field | `layer2_field/field.asm` (new) | spec: `phi_pool_kuramoto.c` UFE functions, `hdgl_analog.hdgl` | `fx_init` (φ = F47/F46, π by Machin series, ln2 series, 2^(2^-i) √ chain, sin table by half-angle chain), `fx_mul`, `fx_isqrt`, `fx_sin`/`fx_cos`, `fx_atan2` (CORDIC), `fx_log2`, `fx_exp2`, `fx_lambda` Λφ, `fx_omega` Ω, `fx_one_eff`, `fx_L` 𝓛ₙ | Gate 2: Q30 integers, no FPU/SSE |
+| 3 Lattice | `layer3_lattice/phi_lattice.asm` | Universal-Translator `substrate/` | `phi_lattice_tick(rdi=lattice, rsi=&tick)`, `phi_lattice_consensus(rdi)` → eax LOCK | Gate 2 fix: consensus sums the 128 slots in 64 bits (the 32-bit sum wrapped, so a φ-hash-seeded face could never LOCK). The router's own `.phi_consensus` copy is unchanged |
 | 3 Lattice | `layer3_lattice/substrate.asm` | Universal-Translator `substrate/` | STANDALONE / LINKED / METAL; `sub_boot`, `sub_dispatch`, `sub_sys`, `sub_run_layer` | boot section implemented (seed, tick → LOCK) |
 | 4 Flash | `layer4_flash/ladder_min.asm` | flash | `_start`→`sub_flash_ladder`; leaves a=r10, b=r11, N=r15 | unchanged |
 | 4 Flash | `layer4_flash/seeded_final.asm`, `flash_inf.asm` | flash, flashbottle-formal | `flash_capture` (k, N, r), `resid_finite`, `resid_infinite` | Gate 4 |
-| 5 Genome | `layer5_genome/phi_pool_kuramoto.c` | water_glyphs2 | `build_drive_map`, `step_wave`, `extract_dslots`, `update_kuramoto`, `L_amplitude`, `omega_phi`, `one_eff` | Gate 2 → `.asm` |
-| 6 Face | `layer6_face/face_operator.c`, `face_node.h` | Universal-Translator `core/` | `face_realize`, `face_tick`, `face_settle`, `face_checkpoint`, `face_genome`, `face_key`, `face_phi_hash` | Gate 2 → `.asm` |
-| 6 Face | `layer6_face/dialects/c64`, `alpine` | Universal-Translator | C64: `$0326` CHROUT, `$0277` KEYD, `$C6` NDX, screen `$0400`; Alpine: pty console, `lattice_init.sh` | Gate 2 (native dialect tables) |
+| 5 Genome | `layer5_genome/phi_pool_kuramoto.asm` (C original kept as spec) | water_glyphs2 | `pp_precompute`, `pp_build_drive`, `pp_step`, `pp_extract`, `pp_kuramoto`, `pp_run` (θ in u32 turns, A and projections in Q16, spin 64-bit) | Gate 2 done. Single-threaded z,y,x order. A_EPS = 1e-9 kept; t_pace ε = 1/65536 |
+| 6 Face | `layer6_face/face_operator.asm` (C kept as spec) | Universal-Translator `core/` | `face_realize`, `face_tick`, `face_tick_steps`, `face_tick_observe`, `face_settle`, `face_checkpoint`, `face_genome`, `face_key`, `face_phi_hash`; FaceNode layout `FN_*` | Gate 2 done; tick-for-tick identical to the C (tests/face_ref.c) |
+| 6 Face | `layer6_face/dialects/faces.asm` (C dialects kept as reference) | Universal-Translator | C64: `$0326` CHROUT, `$0277` KEYD, `$C6` NDX, `$0400` screen, `$D3/$D6` cursor, `$A0-$A2` jiffy; Alpine: lattice-derived console | Gate 2 done: native asm, no 6502 emulation, no ROMs, no Linux kernel |
+| 6 Face | `layer6_face/face_shell.asm` | new | `c64`, `alpine`, `face [settle]`, `genome`, `field`; checks `chk_field`, `chk_face` | Gate 2 |
 | 7 Audio DMA | `layer7_audio_dma/` | new | Intel HDA (PCI 04:03): GCTL.CRST, CORB/RIRB, BDL, LPIB polled; AC'97 (04:01) NAM/NABM, PICB | Gate 3 |
 | 7 NIC ref | `layer7_audio_dma/hdgl_nic.asm` | HDGL-fabric-0.2 | `.nic_init`, `.nic_tx`, `.nic_rx`, `.nic_tx_zchg` (RCTL 0x8802) | reference |
 | 8 RF modem | `layer8_rf_modem/hdgl_analog_fabric_radio.hdgl` | golden-dome 02 | Schumann / subharmonic ladder spec | Gate 4 |
@@ -41,6 +42,8 @@ combined-substrate.zip` (water_glyphs2, flash, Universal-Translator, ...).
 | 0x50000 | phi-bridge mailbox |
 | 0x60000-0x6FFFF | substrate payload (layers 0,1,3,4 …), header `HDGLSUB1` |
 | 0x101010 / 0x101020 | router64 phi-tick / 128-slot lattice |
+| 0x1800000 | C64 face guest address space (64 KB) |
+| 0x2000000 | phi_pool basin arrays (~19 MB; needs ≥ 64 MB RAM) |
 | 0x105000 | router64 LAT4096 |
 | 0x1FF000 | 64-bit stack |
 | 0x200000 | Omega graph |
@@ -55,3 +58,5 @@ combined-substrate.zip` (water_glyphs2, flash, Universal-Translator, ...).
 | +24 | putc vector, written by runtime64 (`.com1_send`) |
 | +32 | payload size |
 | +40 | payload's own 128-slot lattice |
+| +48 | capture: nonzero → runtime64 hands every shell line to +16 (face mode) |
+| +56 | prompt string pointer, or 0 for `Router64-RF> ` |

@@ -2,10 +2,10 @@
 # Gate 1 — Ring & Substrate Boot
 #   1. standalone ring-test mode exits 161                  (hosted, as given)
 #   2. layers 0,1,3,4 linked into one ELF with ld only:
-#      no undefined symbols, no x87/SSE instructions, 4/4 checks, exit 161
+#      no undefined symbols, no x87/SSE instructions, 6/6 checks, exit 161
 #   3. the same layers as a flat payload, booted by the Router64 chain, on
 #      the 18 hardware profiles from hdgl_router64's README: each must reach
-#      Consensus=LOCK, 4/4 layer checks, and the Router64-RF> prompt
+#      Consensus=LOCK, 6/6 layer checks, and the Router64-RF> prompt
 # Needs: nasm, ld, qemu-system-x86_64. Run from the repo root: sh tests/gate1.sh
 set -u
 B=build
@@ -18,9 +18,9 @@ echo "== Gate 1: hosted"
 $B/substrate_standalone >/dev/null; rc=$?
 [ $rc -eq 161 ] && ok "standalone ring exit $rc" || bad "standalone ring exit $rc"
 
-out=$($B/substrate_linked); rc=$?
+out=$($B/substrate_linked </dev/null); rc=$?
 echo "$out" | sed 's/^/        /'
-[ $rc -eq 161 ] && ok "linked layers 0,1,3,4 exit $rc" || bad "linked exit $rc"
+[ $rc -eq 161 ] && ok "linked layers 0-6 exit $rc" || bad "linked exit $rc"
 u=$(nm -u $B/linked.o | wc -l)
 [ "$u" -eq 0 ] && ok "no undefined symbols (no libc)" || bad "$u undefined symbols"
 f=$(objdump -d $B/substrate_linked | grep -cE 'xmm|ymm|%st|fld|fst|movsd|cvt')
@@ -64,7 +64,7 @@ wait
 j=1
 while [ $j -le $i ]; do
   n=$(cat $P/$j.name); l=$P/$j.log
-  if grep -q "Consensus=LOCK" $l && grep -q "4/4 layer checks pass" $l && grep -q "Router64-RF>" $l; then
+  if grep -q "Consensus=LOCK" $l && grep -q "6/6 layer checks pass" $l && grep -q "Router64-RF>" $l; then
     ok "$n"
   else
     bad "$n"; tail -5 $l | sed 's/^/        /'

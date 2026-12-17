@@ -63,30 +63,31 @@ phi_lattice_consensus:
     xor  eax, eax
     mov  rcx, 128
 .pc_sum:
-    add  eax, dword [rdi]
+    mov  edx, dword [rdi]        ; 64-bit sum: 128 slots up to 0xFFFF0000 overflow
+    add  rax, rdx                ; 32 bits (the router's copy adds in eax and wraps)
     add  rdi, 4
     dec  rcx
     jnz  .pc_sum
-    shr  eax, 7                  ; eax = mean
+    shr  rax, 7                  ; rax = mean
     mov  rdi, r12
     mov  rcx, 128
-    xor  ebx, ebx                ; ebx = max deviation
+    xor  ebx, ebx                ; rbx = max deviation
 .pc_var:
     mov  edx, [rdi]
-    sub  edx, eax
+    sub  rdx, rax
     jns  .pc_pos
-    neg  edx
+    neg  rdx
 .pc_pos:
-    cmp  edx, ebx
+    cmp  rdx, rbx
     jle  .pc_next
-    mov  ebx, edx
+    mov  rbx, rdx
 .pc_next:
     add  rdi, 4
     dec  rcx
     jnz  .pc_var
-    shr  eax, 1                  ; eax = mean/2
+    shr  rax, 1                  ; rax = mean/2
     xor  edx, edx
-    cmp  ebx, eax
+    cmp  rbx, rax
     setl dl                      ; dl = 1 if max_dev < mean/2
     movzx eax, dl
     pop  r12
