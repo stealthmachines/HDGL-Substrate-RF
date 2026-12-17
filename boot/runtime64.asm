@@ -31,6 +31,15 @@
 %define LK_VAULT    0x108300    ; PhiVault (16×64B)
 %define LK_WBUF     0x109000    ; seal work buffer (4KB)
 %define PHI_F       0x9E3779B9  ; Weyl phi constant (32-bit)
+%define SUB_BASE    0x60000     ; HDGL-Substrate-RF payload (layer3_lattice/substrate.asm)
+%define SUB_SEG     0x6000
+%define STAGE2_DRIVE 0x7FD7     ; boot/stage2.asm .drive (0x7E00+0x1D7), checked by make
+%ifndef SUB_LBA
+%define SUB_LBA     256         ; payload's first sector on disk
+%endif
+%ifndef SUB_SECTORS
+%define SUB_SECTORS 128         ; 64KB, multiple of 32
+%endif
 [BITS 16]
 [ORG 0x8000]
 
@@ -41,6 +50,38 @@ runtime_entry:
     mov es, ax
     mov ss, ax
     mov sp, 0x7BF0
+    ; ── HDGL-Substrate-RF: load the substrate payload ───────────────────
+    ; LBA SUB_LBA.. (SUB_SECTORS) → 0x60000, BIOS INT 13h extended read,
+    ; 32 sectors per read. 0x7BF9 = 1 when loaded. Drive = stage2's own .drive byte (STAGE2_DRIVE).
+    mov byte [0x7BF9], 0
+    sti
+    mov dl, [STAGE2_DRIVE]
+    mov ah, 0x41
+    mov bx, 0x55AA
+    int 0x13
+    jc  .sub_noload
+    cmp bx, 0xAA55
+    jne .sub_noload
+    mov cx, SUB_SECTORS / 32
+    mov dword [.sub_dap+8], SUB_LBA
+    mov word  [.sub_dap+6], SUB_SEG
+.sub_rd:
+    push cx
+    mov ah, 0x42
+    mov dl, [STAGE2_DRIVE]
+    mov si, .sub_dap
+    int 0x13
+    pop cx
+    jc  .sub_noload
+    add dword [.sub_dap+8], 32
+    add word  [.sub_dap+6], 0x400       ; +16KB
+    loop .sub_rd
+    mov byte [0x7BF9], 1
+.sub_noload:
+    cli
+    xor ax, ax
+    mov ds, ax
+    mov es, ax
     ; Read COM base from stub probe (0x7FEC)
     mov ax, [0x7FEC]
     mov [.com_base_16], ax
@@ -52,6 +93,11 @@ runtime_entry:
     jmp 0x08:.pm32_transit
 
 .com_base_16 dw 0x3F8
+.sub_dap     db 0x10, 0x00
+             dw 32                       ; sectors per read
+             dw 0x0000                   ; offset
+             dw SUB_SEG                  ; segment
+             dd SUB_LBA, 0               ; LBA
 
 ; ── 32-bit transitional PM: build page tables, enter 64-bit ──────────────
 [BITS 32]
@@ -167,6 +213,7 @@ runtime_entry:
     ; Boot sequence → kernel → shell
     call .hdgl_boot_sequence
     call .kernel_init
+    call .sub_boot_hook          ; HDGL-Substrate-RF layers 0,1,3,4
     call .hdgl_shell
 .idle:
     hlt
@@ -823,9 +870,51 @@ runtime_entry:
     call .sh_cmd_unseal
     cmp  eax, 1
     je   .sh_loop
+    call .sub_shell_hook         ; HDGL-Substrate-RF commands
+    cmp  eax, 1
+    je   .sh_loop
     mov  rsi, .sh_unknown
     call .com1_str
     jmp  .sh_loop
+
+; ── HDGL-Substrate-RF hooks ───────────────────────────────────────────────
+; payload header at SUB_BASE: +0 'HDGLSUB1' +8 sub_boot +16 sub_dispatch
+; +24 putc vector (filled here) +32 size
+.sub_present:                    ; ZF=1 if the payload is in memory
+    push rax
+    push rbx
+    mov  rax, [SUB_BASE]
+    mov  rbx, 'HDGLSUB1'
+    cmp  rax, rbx
+    pop  rbx
+    pop  rax
+    ret
+.sub_boot_hook:
+    call .sub_present
+    jne  .sub_boot_none
+    mov  qword [SUB_BASE+24], .com1_send
+    call [SUB_BASE+8]
+    ret
+.sub_boot_none:
+    mov  rsi, .sub_msg_none
+    call .com1_str
+    ret
+.sub_shell_hook:
+    call .sub_present
+    jne  .sub_sh_no
+    mov  rsi, .sh_buf
+.sub_sh_skip:
+    cmp  byte [rsi], ' '
+    jne  .sub_sh_go
+    inc  rsi
+    jmp  .sub_sh_skip
+.sub_sh_go:
+    call [SUB_BASE+16]
+    ret
+.sub_sh_no:
+    xor  eax, eax
+    ret
+.sub_msg_none db 13,10,'[Substrate] payload not loaded (needs BIOS INT 13h extended read)',13,10,0
 
 ; ── Shell helpers ─────────────────────────────────────────────────────────
 .sh_strcmp_word:
@@ -3623,8 +3712,8 @@ runtime_entry:
 .msg_ana_dn     db '[Analog] Dn(r) lattice: phi-seeded 8-strand 32-slot',13,10,0
 .msg_ana_strands db '  Strand A r=0.3 INIT  Strand H r=1.0 HELIX',13,10,0
 .msg_ana_lock   db '  Kuramoto: PLUCK->SUSTAIN->FINETUNE->LOCK wu-wei',13,10,0
-.sh_banner      db 13,10,'HDGL/64 Router> phi-lattice live (64-bit). help<enter>',13,10,0
-.sh_prompt      db 'Router64> ',0
+.sh_banner      db 13,10,'HDGL-Substrate-RF / Router64-RF> phi-lattice live (64-bit). help<enter>',13,10,0
+.sh_prompt      db 'Router64-RF> ',0
 .sh_unknown     db '?',13,10,0
 .sh_tick_done   db 'tick applied.',13,10,0
 .sh_reset_msg   db 'resetting...',13,10,0
@@ -3689,7 +3778,7 @@ runtime_entry:
     'b4096 N    Base4096 encode node',13,10,\
     'xform N    transform field',13,10,\
     'sectors    disk layout',13,10,\
-    'help       this list',13,10,'boot [N]   phi-bridge + chainload drive N (default 0x81)',13,10,'advance    lk_advance: entropy ratchet, invalidate epoch',13,10,'attest     lk_commit: PCR chain step, print hash',13,10,'cap <name> lk_cap: capability token for name',13,10,'seal <msg> phi_stream_seal: AEAD-encrypt, print hex',13,10,'unseal <h> phi_stream_open: constant-time verify+decrypt',13,10,'nic        list detected router NICs',13,10,'uart       list detected serial ports',13,10,0,0
+    'help       this list',13,10,'boot [N]   phi-bridge + chainload drive N (default 0x81)',13,10,'advance    lk_advance: entropy ratchet, invalidate epoch',13,10,'attest     lk_commit: PCR chain step, print hash',13,10,'cap <name> lk_cap: capability token for name',13,10,'seal <msg> phi_stream_seal: AEAD-encrypt, print hex',13,10,'unseal <h> phi_stream_open: constant-time verify+decrypt',13,10,'nic        list detected router NICs',13,10,'uart       list detected serial ports',13,10,'-- substrate (layers 0,1,3,4) --',13,10,'ring       Z[phi] ring, full run, exit 161',13,10,'f4096      Slot4096 213-word FIRE/WATER check',13,10,'lattice    seed 128 slots, tick to LOCK',13,10,'flash      FIRE 47 ladder, conserved charge N',13,10,'substrate  all layer checks',13,10,0,0
 
 ; Command keyword strings
 ; Router extension strings

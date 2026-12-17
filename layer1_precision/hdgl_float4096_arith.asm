@@ -56,17 +56,19 @@ BINARY_READOUT      equ 0x2A1140
 ; Clobbers: RAX, RCX
 .f4096_add:
     push rcx
+    push rdx
     mov  rax, [rsi]
     add  [rdi], rax               ; word 0: plain add
     mov  ecx, 1
+    mov  edx, CELL_WORDS - 1      ; words left; inc/dec keep CF, cmp does not
 .f4k_add_loop:
-    cmp  ecx, CELL_WORDS
-    jge  .f4k_add_done
     mov  rax, [rsi + rcx*8]
     adc  [rdi + rcx*8], rax       ; words 1..212: add-with-carry
     inc  ecx
-    jmp  .f4k_add_loop
+    dec  edx
+    jnz  .f4k_add_loop
 .f4k_add_done:
+    pop  rdx
     pop  rcx
     ret
 
@@ -74,17 +76,19 @@ BINARY_READOUT      equ 0x2A1140
 ; 213-word unsigned subtraction: DST -= SRC  (DST ≥ SRC assumed)
 .f4096_sub:
     push rcx
+    push rdx
     mov  rax, [rsi]
     sub  [rdi], rax
     mov  ecx, 1
+    mov  edx, CELL_WORDS - 1      ; words left; inc/dec keep CF, cmp does not
 .f4k_sub_loop:
-    cmp  ecx, CELL_WORDS
-    jge  .f4k_sub_done
     mov  rax, [rsi + rcx*8]
     sbb  [rdi + rcx*8], rax
     inc  ecx
-    jmp  .f4k_sub_loop
+    dec  edx
+    jnz  .f4k_sub_loop
 .f4k_sub_done:
+    pop  rdx
     pop  rcx
     ret
 
@@ -107,7 +111,8 @@ BINARY_READOUT      equ 0x2A1140
     jne  .f4k_cmp_done
     dec  ecx
     jge  .f4k_cmp_loop
-    ; All equal
+    ; All equal: leave ZF=1, CF=0 (dec above left ZF=0)
+    cmp  ecx, ecx
 .f4k_cmp_done:
     pop  r8
     pop  rax
@@ -127,6 +132,11 @@ BINARY_READOUT      equ 0x2A1140
     pop  rdx
     ret
 
+; F4096_INTEGER_ONLY: the substrate (layer3_lattice/substrate.asm) links only
+; the integer core above (add / sub / cmp / cmp_sqphi). Everything below
+; bridges to float64 (XMM) and to fixed lattice addresses, so it is left out
+; of the integer-only build.
+%ifndef F4096_INTEGER_ONLY
 ; ── f4096_add_f64_small ───────────────────────────────────────────────────────
 ; Add a small f64 value (|x| < 8.0) to a float4096 cell.
 ; Bridge from f64 wave/resonance inputs to float4096 accumulator.
@@ -521,3 +531,4 @@ BINARY_READOUT      equ 0x2A1140
 ; stub (resolved by hdgl_router64.asm in flat binary)
 .disk_read_n:   ret
 .analog_fold_to_digital: ret
+%endif ; F4096_INTEGER_ONLY

@@ -4,96 +4,720 @@
 ; This file stitches the existing, already-verified asm layers together.
 ; Nothing is invented here. All implementation lives in the included files.
 ;
-;   Layer 0: symbolic-machine3/hdgl.asm        Z[φ] ring (verified: exit 161)
-;   Layer 1: water_glyphs2/hdgl_float4096_arith.asm  Slot4096 (213-word asm)
-;   Layer 3: Universal-Translator/substrate/phi_lattice.asm  phi-tick/consensus
-;   Layer 4: flash/ladder_min.asm              Flash compression (k,N,r)
+;   Layer 0: layer0_ring/hdgl.asm                       Z[φ] ring (exit 161)
+;   Layer 1: layer1_precision/hdgl_float4096_arith.asm  Slot4096 (213 words)
+;   Layer 3: layer3_lattice/phi_lattice.asm             phi-tick/consensus
+;   Layer 4: layer4_flash/ladder_min.asm                FIRE ladder (a, b, N)
 ;
-; Layers 2,5,6,7,8 are specified in .hdgl (hdgl_analog_substrate.hdgl) and
-; have C implementations as a last resort — pending asm migration.
+; Three build modes, one file:
 ;
-; Build (from workspace root):
-;   nasm -f elf64 Universal-Translator/substrate/substrate.asm -o /tmp/substrate.o
-;   ld   /tmp/substrate.o -o /tmp/substrate
-;   /tmp/substrate   →  exit 161 = floor(φ·100) from integers alone
+;   (default) STANDALONE — exactly as given: include the ring, let it run.
+;       nasm -f elf64 -I layer0_ring/ layer3_lattice/substrate.asm -o s.o
+;       ld s.o -o s ; ./s   →  exit 161 = floor(φ·100) from integers alone
 ;
-; Or use the per-layer verifiers:
-;   bash symbolic-machine3/verify.sh              layer 0
-;   nasm -f elf64 Universal-Translator/substrate/phi_lattice.asm -o ...  layer 3
+;   -DHDGL_LINKED — Layers 0,1,3,4 linked into ONE hosted ELF, no libc.
+;       Runs every layer check; exits 161 only if all four pass.
+;
+;   -DHDGL_METAL — the same code as ONE flat 64-bit payload at 0x60000.
+;       boot/runtime64.asm loads it from disk in real mode, hands it the
+;       COM port, and calls sub_boot before printing Router64-RF>.
+;
+; How the layer files stay unchanged: Layers 0 and 4 are hosted programs
+; that print with Linux write and finish with Linux exit. Here their _start
+; is renamed (sub_ring_init, sub_flash_ladder) and the `syscall`
+; instruction is renamed to `call sub_sys`. sub_sys gives a layer the two
+; calls it uses: write(1,buf,len) goes to stdout (LINKED) or COM (METAL);
+; exit(code) unwinds back to whoever ran the layer and hands it `code`.
+; No IDT, no rings, no interrupts.
 ; ============================================================================
 
 BITS 64
 
+%ifndef HDGL_LINKED
+%ifndef HDGL_METAL
+%define HDGL_STANDALONE
+%endif
+%endif
+
+%ifdef HDGL_STANDALONE
 ; ── layer 0: the ring ────────────────────────────────────────────────────────
 ; Include the complete, verified Z[φ] substrate as-is.
 ; It contains _start and will exit 161 = floor(φ·100).
-; When integrating with layers above, replace _start with sub_ring_init
-; and jmp to the boot sequence below.
-; ── (standalone mode: just include the ring and let it run) ──────────────────
-%include "../../symbolic-machine3/hdgl.asm"
+%include "hdgl.asm"
+%else
 
-; ── layer 3: phi-lattice tick and consensus ───────────────────────────────────
-; phi_lattice_tick and phi_lattice_consensus are in phi_lattice.asm.
-; In the full substrate loop these are called from the face_settle path:
-;   face_settle():
-;     fold observed surface → lattice_tick
-;     call phi_lattice_tick(lattice, &lattice_tick)
-;     call phi_lattice_consensus(lattice) → settle_lock
-; phi_lattice.asm is separately assembled and linked as an object.
+; ════════════════════════════════════════════════════════════════════════════
+; LINKED / METAL: one binary, Layers 0,1,3,4
+; ════════════════════════════════════════════════════════════════════════════
+%ifdef HDGL_METAL
+    org 0x60000
+%endif
 
-; ── layer 4: flash compression ───────────────────────────────────────────────
-; flash/ladder_min.asm: entropy seed → FIRE 47 steps → print (a, b, N).
-; N is the conserved charge — the boot-unique norm that identifies the path.
-; In the full substrate: capture (k,N,r) = flash_capture(a,b) for O(1) resume.
-; flash/seeded_final.asm and flash/flashbottle-formal/ carry the deeper proof.
+section .text
+%ifdef HDGL_METAL
+; ── payload header (read by boot/runtime64.asm) ──────────────────────────────
+sub_header:
+    db 'HDGLSUB1'                       ; +0  magic
+    dq sub_boot                         ; +8  run all layer checks at boot
+    dq sub_dispatch                     ; +16 shell hook: rsi=line → eax=1 handled
+io_putc: dq 0                           ; +24 runtime writes its COM putc here
+    dq sub_payload_end - sub_header     ; +32 payload size in bytes
+    dq sub_lattice                      ; +40 payload's own 128-slot lattice
+%endif
 
-; ── substrate boot sequence (comment out %include above and uncomment this
-;    section when integrating all layers into a single linked binary) ─────────
-;
-; global _start
-; extern phi_lattice_tick       ; from phi_lattice.asm
-; extern phi_lattice_consensus  ; from phi_lattice.asm
-;
-; section .bss
-;   lattice       resd 128       ; 128 x 32-bit phi-lattice slots
-;   lattice_tick  resq 1         ; driven by observed surface (Δ)
-;
-; section .text
-; _start:
-;   ; ── seed the lattice from the ring's own φ-hash ──────────────────────
-;   ; slot[i] = phi_hash(0, i) & 0xFFFF | 0x1000  (GUZ floor respected)
-;   mov  rdi, lattice
-;   xor  rcx, rcx
-; .seed:
-;   mov  rax, 0x9E3779B97F4A7C15   ; 2^64/φ — derived, not stored as a constant
-;   xor  rax, rcx
-;   rol  rax, 17
-;   shr  rax, 32
-;   cmp  eax, 0x100
-;   jae  .ok
-;   mov  eax, 0x100                ; GUZ floor
-; .ok:
-;   mov  [rdi + rcx*4], eax
-;   inc  rcx
-;   cmp  rcx, 128
-;   jne  .seed
-;
-;   ; ── run the substrate: tick → consensus → repeat ─────────────────────
-; .loop:
-;   lea  rdi, [rel lattice]
-;   lea  rsi, [rel lattice_tick]
-;   call phi_lattice_tick          ; Ω(n+1) = T(Ω(n))
-;   lea  rdi, [rel lattice]
-;   call phi_lattice_consensus     ; 1 = LOCK (settle_lock)
-;   test eax, eax
-;   jz   .loop                    ; spin until LOCK (wu-wei — do not force)
-;
-;   ; ── LOCK reached: substrate is settled ───────────────────────────────
-;   ; from here: run the face operator, deliver input, observe surface,
-;   ; hash genome, checkpoint the LOCK edge.
-;   ; see: Universal-Translator/core/face_operator.c  (C as last resort,
-;   ;       pending migration of face_settle/face_genome to asm)
-;
-;   mov  rax, 60      ; SYS_exit
-;   mov  rdi, 161     ; floor(φ·100) — the ring's own exit code
-;   syscall
+; ── layer 0 ──────────────────────────────────────────────────────────────────
+%define _start sub_ring_init
+%define syscall call sub_sys
+%include "hdgl.asm"
+%undef _start
+%undef syscall
+
+; ── layer 3 ──────────────────────────────────────────────────────────────────
+section .text
+%include "phi_lattice.asm"
+
+; ── layer 4 ──────────────────────────────────────────────────────────────────
+%define _start sub_flash_ladder
+%define syscall call sub_sys
+%define puts  flash_puts
+%define putn  flash_putn
+%define buf   flash_buf
+%include "ladder_min.asm"
+%undef _start
+%undef syscall
+%undef puts
+%undef putn
+%undef buf
+
+; ── layer 1 ──────────────────────────────────────────────────────────────────
+; The arith file's routines are local labels (.f4096_add …) written to be
+; %included under a host label; `f4096` is that host label.
+section .text
+%define F4096_INTEGER_ONLY
+f4096:
+%include "hdgl_float4096_arith.asm"
+
+; ════════════════════════════════════════════════════════════════════════════
+; the seam: sub_run_layer / sub_sys / output
+; ════════════════════════════════════════════════════════════════════════════
+section .text
+
+; sub_run_layer: rax = layer entry (a renamed _start). Saves the registers a
+; caller expects kept, runs the layer, returns rax = the layer's exit code.
+; r10/r11 are left as the layer last had them (ladder_min keeps a, b there).
+sub_run_layer:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  [rel layer_rsp], rsp
+    call rax
+.back:
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbp
+    pop  rbx
+    ret
+
+; sub_sys: what `syscall` means inside a layer. rax=1 write, rax=60/231 exit.
+sub_sys:
+    cmp  rax, 1
+    je   .write
+    cmp  rax, 60
+    je   .exit
+    cmp  rax, 231
+    je   .exit
+    mov  rax, -38                       ; ENOSYS: nothing else is provided
+    ret
+.exit:
+    mov  rax, rdi
+    mov  rsp, [rel layer_rsp]
+    jmp  sub_run_layer.back
+.write:
+    push rsi
+    push rdx
+    mov  rcx, rdx
+.wl:
+    test rcx, rcx
+    jz   .wd
+    mov  al, [rsi]
+    call sub_putc
+    inc  rsi
+    dec  rcx
+    jmp  .wl
+.wd:
+    pop  rdx
+    pop  rsi
+    mov  rax, rdx
+    ret
+
+; sub_putc: al = byte. Honors the quiet flag. METAL turns \n into \r\n.
+sub_putc:
+    cmp  byte [rel io_quiet], 0
+    jne  .q
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r11
+%ifdef HDGL_METAL
+    cmp  al, 10
+    jne  .one
+    mov  al, 13
+    call [rel io_putc]
+    mov  al, 10
+.one:
+    call [rel io_putc]
+%else
+    mov  [rel io_byte], al
+    mov  eax, 1
+    mov  edi, 1
+    lea  rsi, [rel io_byte]
+    mov  edx, 1
+    db   0x0F, 0x05                     ; the real syscall (hosted build)
+%endif
+    pop  r11
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rax
+.q:
+    ret
+
+; sub_puts: rsi = zero-terminated string
+sub_puts:
+    push rax
+    push rsi
+.l:
+    mov  al, [rsi]
+    test al, al
+    jz   .d
+    call sub_putc
+    inc  rsi
+    jmp  .l
+.d:
+    pop  rsi
+    pop  rax
+    ret
+
+; sub_putdec: rax = unsigned value
+sub_putdec:
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    lea  rsi, [rel dec_buf + 31]
+    mov  byte [rsi], 0
+    mov  rcx, 10
+.dl:
+    xor  edx, edx
+    div  rcx
+    add  dl, '0'
+    dec  rsi
+    mov  [rsi], dl
+    test rax, rax
+    jnz  .dl
+    call sub_puts
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+
+; sub_puthex32: eax
+sub_puthex32:
+    push rax
+    push rcx
+    push rdx
+    mov  edx, eax
+    mov  al, '0'
+    call sub_putc
+    mov  al, 'x'
+    call sub_putc
+    mov  ecx, 8
+.hl:
+    rol  edx, 4
+    mov  al, dl
+    and  al, 0x0F
+    add  al, '0'
+    cmp  al, '9'
+    jbe  .ho
+    add  al, 7
+.ho:
+    call sub_putc
+    dec  ecx
+    jnz  .hl
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+
+; loud variants print even while a layer runs silent
+sub_puts_loud:
+    push rax
+    mov  al, [rel io_quiet]
+    mov  byte [rel io_quiet], 0
+    call sub_puts
+    mov  [rel io_quiet], al
+    pop  rax
+    ret
+sub_putdec_loud:
+    push rcx
+    mov  cl, [rel io_quiet]
+    mov  byte [rel io_quiet], 0
+    call sub_putdec
+    mov  [rel io_quiet], cl
+    pop  rcx
+    ret
+sub_puthex32_loud:
+    push rcx
+    mov  cl, [rel io_quiet]
+    mov  byte [rel io_quiet], 0
+    call sub_puthex32
+    mov  [rel io_quiet], cl
+    pop  rcx
+    ret
+
+; sub_word: rsi = line, rdi = word. eax=1 if the line's first word is `word`.
+sub_word:
+    push rsi
+    push rdi
+.c:
+    mov  al, [rdi]
+    test al, al
+    jz   .end
+    cmp  al, [rsi]
+    jne  .no
+    inc  rsi
+    inc  rdi
+    jmp  .c
+.end:
+    mov  al, [rsi]
+    test al, al
+    jz   .yes
+    cmp  al, ' '
+    je   .yes
+.no:
+    xor  eax, eax
+    pop  rdi
+    pop  rsi
+    ret
+.yes:
+    mov  eax, 1
+    pop  rdi
+    pop  rsi
+    ret
+
+; chk_tail: ZF=1 → print ok, eax=1 ; else print FAIL, eax=0
+chk_tail:
+    jne  .f
+    lea  rsi, [rel m_ok]
+    call sub_puts_loud
+    mov  eax, 1
+    ret
+.f:
+    lea  rsi, [rel m_bad]
+    call sub_puts_loud
+    xor  eax, eax
+    ret
+
+; ════════════════════════════════════════════════════════════════════════════
+; layer checks — each prints one verdict and returns eax=1 pass / 0 fail
+; ════════════════════════════════════════════════════════════════════════════
+
+; ── L0: the ring runs to its own exit and hands back 161 ─────────────────────
+chk_ring:
+    lea  rax, [rel sub_ring_init]
+    call sub_run_layer
+    mov  [rel ring_code], rax
+    lea  rsi, [rel m_l0]
+    call sub_puts_loud
+    mov  rax, [rel ring_code]
+    call sub_putdec_loud
+    cmp  qword [rel ring_code], 161
+    jmp  chk_tail
+
+; ── L1: Slot4096 — FIRE n steps in 213-word cells ────────────────────────────
+;   S = Σ F(k), k=0..n-1 must equal F(n+1) − 1  (a carry ripples through
+;   every word in use), then WATER n steps must return exactly to (1,0).
+F4_N equ 19000
+chk_f4096:
+    push rbx
+    push r12
+    lea  rdi, [rel cell_a]
+    mov  ecx, CELL_WORDS*5
+    xor  eax, eax
+    rep  stosq
+    mov  qword [rel cell_a], 1           ; (a,b) = (F1,F0) = (1,0)
+    mov  qword [rel cell_one], 1
+    mov  r12d, F4_N
+.fire:
+    lea  rsi, [rel cell_b]               ; S += b
+    lea  rdi, [rel cell_s]
+    call f4096.f4096_add
+    lea  rsi, [rel cell_a]               ; T = a
+    lea  rdi, [rel cell_t]
+    call cell_copy
+    lea  rsi, [rel cell_b]               ; a += b
+    lea  rdi, [rel cell_a]
+    call f4096.f4096_add
+    lea  rsi, [rel cell_t]               ; b = T
+    lea  rdi, [rel cell_b]
+    call cell_copy
+    dec  r12d
+    jnz  .fire
+    lea  rsi, [rel cell_one]             ; S + 1 == F(n+1) ?
+    lea  rdi, [rel cell_s]
+    call f4096.f4096_add
+    lea  rsi, [rel cell_s]
+    lea  rdx, [rel cell_a]
+    call f4096.f4096_cmp
+    setne bl
+    mov  ecx, CELL_WORDS-1               ; highest word in use
+    lea  rdx, [rel cell_a]
+.top:
+    cmp  qword [rdx + rcx*8], 0
+    jne  .topd
+    dec  ecx
+    jnz  .top
+.topd:
+    mov  [rel f4_topword], ecx
+    mov  r12d, F4_N
+.water:                                  ; (a,b) -> (b, a-b)
+    lea  rsi, [rel cell_b]
+    lea  rdi, [rel cell_a]
+    call f4096.f4096_sub
+    lea  rsi, [rel cell_a]
+    lea  rdi, [rel cell_t]
+    call cell_copy
+    lea  rsi, [rel cell_b]
+    lea  rdi, [rel cell_a]
+    call cell_copy
+    lea  rsi, [rel cell_t]
+    lea  rdi, [rel cell_b]
+    call cell_copy
+    dec  r12d
+    jnz  .water
+    lea  rsi, [rel cell_a]               ; a == 1 ?
+    lea  rdx, [rel cell_one]
+    call f4096.f4096_cmp
+    setne al
+    or   bl, al
+    lea  rdi, [rel cell_s]               ; b == 0 ?
+    mov  ecx, CELL_WORDS
+    xor  eax, eax
+    rep  stosq
+    lea  rsi, [rel cell_b]
+    lea  rdx, [rel cell_s]
+    call f4096.f4096_cmp
+    setne al
+    or   bl, al
+    lea  rsi, [rel m_l1]
+    call sub_puts_loud
+    mov  eax, [rel f4_topword]
+    call sub_putdec_loud
+    lea  rsi, [rel m_l1b]
+    call sub_puts_loud
+    test bl, bl
+    pop  r12
+    pop  rbx
+    jmp  chk_tail
+
+cell_copy:                               ; [rdi] <- [rsi], CELL_WORDS words
+    push rcx
+    push rsi
+    push rdi
+    mov  ecx, CELL_WORDS
+    rep  movsq
+    pop  rdi
+    pop  rsi
+    pop  rcx
+    ret
+
+; ── L3: seed the lattice (substrate.asm's boot section), tick until LOCK ─────
+chk_lattice:
+    push rbx
+    lea  rdi, [rel sub_lattice]
+    xor  rcx, rcx
+.seed:
+    mov  rax, 0x9E3779B97F4A7C15         ; 2^64/φ
+    xor  rax, rcx
+    rol  rax, 17
+    shr  rax, 32
+    cmp  eax, 0x100
+    jae  .ok
+    mov  eax, 0x100                      ; GUZ floor
+.ok:
+    mov  [rdi + rcx*4], eax
+    inc  rcx
+    cmp  rcx, 128
+    jne  .seed
+    mov  qword [rel sub_lattice_tick], 0
+    xor  ebx, ebx
+.loop:
+    lea  rdi, [rel sub_lattice]
+    lea  rsi, [rel sub_lattice_tick]
+    call phi_lattice_tick                ; Ω(n+1) = T(Ω(n))
+    inc  ebx
+    lea  rdi, [rel sub_lattice]
+    call phi_lattice_consensus           ; 1 = LOCK
+    test eax, eax
+    jnz  .lock
+    cmp  ebx, 1000000
+    jb   .loop
+.lock:
+    mov  [rel lat_lock], eax
+    mov  [rel lat_ticks], ebx
+    lea  rsi, [rel m_l3]
+    call sub_puts_loud
+    mov  eax, ebx
+    call sub_putdec_loud
+    lea  rsi, [rel m_l3b]
+    call sub_puts_loud
+    mov  eax, [rel sub_lattice]
+    call sub_puthex32_loud
+    cmp  dword [rel lat_lock], 1
+    pop  rbx
+    jmp  chk_tail
+
+; ── L4: flash ladder — boot-entropy seed, FIRE 47, conserved charge N ────────
+;   ladder_min leaves a in r10 and b in r11. WATER 47 (the exact reverse)
+;   walks back to its seed (a0,b0). Pass: N(a,b) = −N(a0,b0) (47 rungs flip
+;   the sign 47 times) and the seed is in ladder_min's own range 1..4.
+chk_flash:
+    push rbx
+    lea  rsi, [rel m_l4]
+    call sub_puts_loud
+    lea  rax, [rel sub_flash_ladder]
+    call sub_run_layer
+    mov  [rel fl_a], r10
+    mov  [rel fl_b], r11
+    mov  rax, r10
+    mov  rbx, r11
+    call norm_ab_flash
+    mov  r8, rax                         ; N at rung 47
+    mov  rax, [rel fl_a]
+    mov  rbx, [rel fl_b]
+    mov  ecx, 47
+.w:
+    mov  rdx, rax
+    sub  rdx, rbx
+    mov  rax, rbx
+    mov  rbx, rdx
+    dec  ecx
+    jnz  .w
+    mov  [rel fl_a0], rax
+    mov  [rel fl_b0], rbx
+    call norm_ab_flash
+    mov  r9, rax                         ; N0
+    lea  rsi, [rel m_l4b]
+    call sub_puts_loud
+    mov  rax, [rel fl_a0]
+    call sub_putdec_loud
+    lea  rsi, [rel m_cm]
+    call sub_puts_loud
+    mov  rax, [rel fl_b0]
+    call sub_putdec_loud
+    lea  rsi, [rel m_l4c]
+    call sub_puts_loud
+    mov  rax, r9
+    test rax, rax
+    jns  .p
+    neg  rax
+.p:
+    call sub_putdec_loud
+    pop  rbx
+    mov  rax, r8
+    add  rax, r9
+    jnz  .bad
+    mov  rax, [rel fl_a0]
+    dec  rax
+    cmp  rax, 3
+    ja   .bad
+    mov  rax, [rel fl_b0]
+    dec  rax
+    cmp  rax, 3
+    ja   .bad
+    cmp  eax, eax                        ; ZF=1 pass
+    jmp  chk_tail
+.bad:
+    or   eax, 1                          ; ZF=0 fail
+    jmp  chk_tail
+
+norm_ab_flash:                           ; rax=a rbx=b → rax = b²+ab−a²
+    push rcx
+    push rdx
+    mov  rcx, rax
+    imul rcx, rax
+    mov  rdx, rbx
+    imul rdx, rbx
+    imul rax, rbx
+    add  rax, rdx
+    sub  rax, rcx
+    pop  rdx
+    pop  rcx
+    ret
+
+; ════════════════════════════════════════════════════════════════════════════
+; boot + shell hook
+; ════════════════════════════════════════════════════════════════════════════
+
+; sub_boot: run L0, L1, L3, L4 with the layers' own prints silenced.
+; returns eax = bitmask of passes (0xF = all four).
+sub_boot:
+    push rbx
+    lea  rsi, [rel m_head]
+    call sub_puts_loud
+    xor  ebx, ebx
+    mov  byte [rel io_quiet], 1
+    call chk_ring
+    or   ebx, eax
+    call chk_f4096
+    shl  eax, 1
+    or   ebx, eax
+    call chk_lattice
+    shl  eax, 2
+    or   ebx, eax
+    call chk_flash
+    shl  eax, 3
+    or   ebx, eax
+    mov  byte [rel io_quiet], 0
+    mov  [rel boot_mask], ebx
+    lea  rsi, [rel m_sum]
+    call sub_puts
+    mov  eax, ebx
+    xor  ecx, ecx
+.cnt:
+    test eax, eax
+    jz   .cd
+    mov  edx, eax
+    and  edx, 1
+    add  ecx, edx
+    shr  eax, 1
+    jmp  .cnt
+.cd:
+    mov  eax, ecx
+    call sub_putdec
+    lea  rsi, [rel m_sum2]
+    call sub_puts
+    mov  eax, ebx
+    pop  rbx
+    ret
+
+; sub_dispatch: rsi = shell line. eax = 1 if it was a substrate command.
+;   ring | f4096 | lattice | flash | substrate
+sub_dispatch:
+    push rdi
+    mov  byte [rel io_quiet], 0
+    lea  rdi, [rel c_ring]
+    call sub_word
+    test eax, eax
+    jz   .n1
+    call chk_ring
+    jmp  .done
+.n1:
+    lea  rdi, [rel c_f4096]
+    call sub_word
+    test eax, eax
+    jz   .n2
+    call chk_f4096
+    jmp  .done
+.n2:
+    lea  rdi, [rel c_lattice]
+    call sub_word
+    test eax, eax
+    jz   .n3
+    call chk_lattice
+    jmp  .done
+.n3:
+    lea  rdi, [rel c_flash]
+    call sub_word
+    test eax, eax
+    jz   .n4
+    call chk_flash
+    jmp  .done
+.n4:
+    lea  rdi, [rel c_substrate]
+    call sub_word
+    test eax, eax
+    jz   .no
+    call sub_boot
+.done:
+    mov  byte [rel io_quiet], 0
+    mov  eax, 1
+    pop  rdi
+    ret
+.no:
+    xor  eax, eax
+    pop  rdi
+    ret
+
+; ── hosted entry (LINKED) ─────────────────────────────────────────────────────
+%ifdef HDGL_LINKED
+global _start
+_start:
+    call sub_boot
+    mov  edi, 161
+    cmp  eax, 0xF
+    je   .x
+    mov  edi, 1
+.x:
+    mov  eax, 60
+    db   0x0F, 0x05
+%endif
+
+; ════════════════════════════════════════════════════════════════════════════
+section .rodata
+m_head:  db 10,"[Substrate] layers 0,1,3,4 in one binary (no libc)",10,0
+m_l0:    db "  L0 ring     Z[phi] exit code = ",0
+m_l1:    db "  L1 slot4096 FIRE 19000 in 213-word cells, top word ",0
+m_l1b:   db ", sum F(k)+1 = F(n+1), WATER back to (1,0)",0
+m_l3:    db "  L3 lattice  128 slots LOCK after ",0
+m_l3b:   db " ticks, slot0 = ",0
+m_l4:    db "  L4 flash    FIRE 47 from boot entropy",0
+m_l4b:   db 10,"              seed (a0,b0) = (",0
+m_cm:    db ",",0
+m_l4c:   db "), |N| conserved = ",0
+m_ok:    db "  ok",10,0
+m_bad:   db "  FAIL",10,0
+m_sum:   db "[Substrate] ",0
+m_sum2:  db "/4 layer checks pass",10,0
+c_ring:      db "ring",0
+c_f4096:     db "f4096",0
+c_lattice:   db "lattice",0
+c_flash:     db "flash",0
+c_substrate: db "substrate",0
+%ifdef HDGL_METAL
+sub_payload_end:
+%endif
+
+section .bss
+layer_rsp:        resq 1
+io_quiet:         resb 1
+io_byte:          resb 1
+                  alignb 8
+dec_buf:          resb 32
+ring_code:        resq 1
+boot_mask:        resd 1
+lat_lock:         resd 1
+lat_ticks:        resd 1
+f4_topword:       resd 1
+fl_a:             resq 1
+fl_b:             resq 1
+fl_a0:            resq 1
+fl_b0:            resq 1
+sub_lattice_tick: resq 1
+sub_lattice:      resd 128
+                  alignb 64
+cell_a:           resq CELL_WORDS
+cell_b:           resq CELL_WORDS
+cell_s:           resq CELL_WORDS
+cell_t:           resq CELL_WORDS
+cell_one:         resq CELL_WORDS
+%endif

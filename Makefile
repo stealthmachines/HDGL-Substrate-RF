@@ -1,0 +1,58 @@
+# HDGL-Substrate-RF — built with nasm + ld only (gcc only for the hosted
+# conscious_os_port self-test). `make` → build/hdgl_substrate_rf.img
+NASM ?= nasm
+INC  := -I layer0_ring/ -I layer1_precision/ -I layer3_lattice/ -I layer4_flash/
+B    := build
+SUB_LBA     := 256
+SUB_SECTORS := 128
+
+all: $(B)/hdgl_substrate_rf.img $(B)/substrate_standalone $(B)/substrate_linked
+
+$(B):
+	mkdir -p $(B)
+
+# ── layers 0,1,3,4 payload (flat 64-bit, ORG 0x60000) ─────────────────────
+$(B)/substrate.bin: layer3_lattice/substrate.asm layer0_ring/hdgl.asm layer1_precision/hdgl_float4096_arith.asm layer3_lattice/phi_lattice.asm layer4_flash/ladder_min.asm | $(B)
+	$(NASM) -f bin -w-other -DHDGL_METAL $(INC) $< -o $@
+	@sz=$$(stat -c %s $@); max=$$(( $(SUB_SECTORS) * 512 )); \
+	  echo "  payload $$sz bytes (room $$max)"; test $$sz -le $$max
+
+# ── hosted proofs (no libc: ld only) ─────────────────────────────────────
+$(B)/substrate_standalone: layer3_lattice/substrate.asm layer0_ring/hdgl.asm | $(B)
+	$(NASM) -f elf64 $(INC) $< -o $(B)/standalone.o
+	ld $(B)/standalone.o -o $@
+
+$(B)/substrate_linked: $(B)/substrate.bin | $(B)
+	$(NASM) -f elf64 -DHDGL_LINKED $(INC) layer3_lattice/substrate.asm -o $(B)/linked.o
+	ld $(B)/linked.o -o $@
+
+# ── boot chain ────────────────────────────────────────────────────────────
+$(B)/mbr.bin: boot/mbr.asm | $(B)
+	$(NASM) -f bin $< -o $@
+$(B)/stage2.bin: boot/stage2.asm | $(B)
+	$(NASM) -f bin $< -o $@ -l $(B)/stage2.lst
+	@grep -q '000001D7 80 *\.drive' $(B)/stage2.lst || { echo "stage2 .drive moved: update STAGE2_DRIVE in boot/runtime64.asm"; exit 1; }
+$(B)/runtime64.bin: boot/runtime64.asm | $(B)
+	$(NASM) -f bin -DSUB_LBA=$(SUB_LBA) -DSUB_SECTORS=$(SUB_SECTORS) $< -o $@
+$(B)/BOOTX64.EFI: boot/hdgl_uefi_stub.asm | $(B)
+	$(NASM) -f bin $< -o $@
+
+# disk: LBA0 MBR | LBA1 stage2 | LBA2-65 runtime | LBA66.. firmware glyphs
+#       | LBA256.. substrate payload | 1MB total
+$(B)/hdgl_substrate_rf.img: $(B)/mbr.bin $(B)/stage2.bin $(B)/runtime64.bin $(B)/substrate.bin $(B)/BOOTX64.EFI glyphs/hdgl_firmware.hdgl
+	dd if=/dev/zero bs=512 count=2048 of=$@ 2>/dev/null
+	dd if=$(B)/mbr.bin       bs=512 seek=0  conv=notrunc of=$@ 2>/dev/null
+	dd if=$(B)/stage2.bin    bs=512 seek=1  conv=notrunc of=$@ 2>/dev/null
+	dd if=$(B)/runtime64.bin bs=512 seek=2  conv=notrunc of=$@ 2>/dev/null
+	dd if=glyphs/hdgl_firmware.hdgl bs=512 seek=66 conv=notrunc of=$@ 2>/dev/null
+	dd if=$(B)/substrate.bin bs=512 seek=$(SUB_LBA) conv=notrunc of=$@ 2>/dev/null
+	@echo "  image: $@"
+
+# ── gates ─────────────────────────────────────────────────────────────────
+gate1: all
+	sh tests/gate1.sh
+
+qemu: $(B)/hdgl_substrate_rf.img
+	qemu-system-x86_64 -drive file=$<,format=raw,if=ide -m 64M -serial stdio -display none -no-reboot
+
+.PHONY: all gate1 qemu
