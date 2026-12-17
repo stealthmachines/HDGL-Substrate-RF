@@ -1,0 +1,285 @@
+# ============================================================================
+# ll_analog.hdgl — Analog LL Path: APA + 8D Kuramoto Oscillator
+# ============================================================================
+#
+# Exact arithmetic side:
+#   mantissa_words[0..n-1]  — p-bit LL residue (arbitrary precision)
+#   ap_sqr_mersenne         — schoolbook O(n²) × __int128, Mersenne fold
+#   ap_sub2_mod_mp          — subtract 2 mod 2^p-1
+#
+# Analog oscillator (AnaOsc8D):
+#   8D Kuramoto RK4, φ-seeded natural frequencies
+#   Adaptive phase: Pluck→Sustain→FineTune→Lock (K/γ wu-wei ratios)
+#   Cooperative memory: residue hash → phase perturbation every 8 iters
+#
+# The oscillator does NOT shortcut correctness.
+# Every p-2 iterations run exact. Phase lock is a readout, not a gate.
+# Wu-wei: Ωₙ₊₁=T(Ωₙ).
+#
+# Source: ll_analog.c (960 lines C99) + ll_analog.h
+# Licensed: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
+# ============================================================================
+
+
+# ============================================================================
+# LAYER 0: CONSTANTS
+# ============================================================================
+
+glyph phi_ll
+    id    = PHI_LL
+    class = CONSTANT
+    state = EXECUTED
+    parent = PHI   # 4096-digit φ from phi_pool.hdgl
+
+    value      = EMERGENT   # φ — 4096 digits in phi_pool.hdgl PHI glyph
+    ln         = EMERGENT   # ln(φ) = 0.4812118250596035 — for Λ_φ
+    ln2        = EMERGENT   # ln(2) = 0.6931471805599453 — for Λ_φ base-change
+
+    # Integration
+    DT         = EMERGENT   # 0.01 — Kuramoto timestep
+    DIMS       = EMERGENT   # 8 — oscillator dimensions
+
+    # Kuramoto phase thresholds (CV-based, ll_analog convention)
+    CV_SUSTAIN  = EMERGENT  # 0.50
+    CV_FINETUNE = EMERGENT  # 0.30
+    CV_LOCK     = EMERGENT  # 0.10 (coarser than ll_daemon's 0.05)
+
+    # Adaptive K/γ series (same φ-harmonic as phi_pool.hdgl lock_tracker)
+    K     = EMERGENT   # {5.0, 3.0, 2.0, 1.8} = N_DIMS·{φ¹,φ⁰,φ⁻¹,φ⁻²}
+    gamma = EMERGENT   # {0.005,0.008,0.010,0.012} = CF2·{φ⁰,φ⁻¹,φ⁻²,φ⁻³}
+
+    # Harmonic sync
+    SHA_INTERVAL = EMERGENT  # 8 — sync every 8 iters
+    HARM_ALPHA   = EMERGENT  # 0.8 — attraction per pass
+    HARM_PASSES  = EMERGENT  # 4 — passes → residual (1-0.8)⁴ ≈ 0.002 rad
+
+    # HDGL glyph constants (spectral kernel weights)
+    HDGL_GLYPH = EMERGENT   # 20 φ-derived weights for spectral modulation
+end
+
+
+# ============================================================================
+# LAYER 1: ARBITRARY-PRECISION ARITHMETIC
+# ============================================================================
+#
+# The LL residue is stored as an array of uint64 words — the same layout
+# as Slot4096 in hdgl_analog_v31. The squaring is schoolbook O(n²)
+# with __int128 accumulators and Mersenne reduction.
+#
+
+glyph apa_mersenne
+    id     = APA_MERSENNE
+    class  = ARITHMETIC
+    state  = EXECUTED
+    parent = { PHI_LL, WAVE_FIELD }   # WAVE_FIELD fp4096_t is the canonical type
+
+    # Analog float alternative: fp4096_t IS the representation used throughout.
+    # The LL residue uses the same fp4096_t arithmetic as the wave field:
+    #   mantissa_words[213] × uint64 — identical layout to WAVE_FIELD.theta/amp
+    #   fp4096_t = 213×uint64, base 10^19, 4047 decimal digits
+    # The APA squaring (ap_sqr_mersenne) and the wave step (CF2·Σcos(Δθ))
+    # share the same arithmetic substrate — one fp4096_t type for both.
+
+    # p-bit LL residue
+    mantissa_words = EMERGENT   # fp4096_t layout: 213×uint64 mantissa words
+                                # same layout as WAVE_FIELD.theta and WAVE_FIELD.amp
+    num_words      = EMERGENT   # ceil(p/64)
+
+    # Operations
+    ap_sqr_mersenne
+        # s_{k+1} = s_k² mod (2^p - 1)
+        # Schoolbook: O(n²) word-pair products accumulated via __uint128
+        # Mersenne fold: upper n words shifted by p bits, added to lower n
+        formula  = EMERGENT   # s² mod (2^p-1) via schoolbook + fold
+        cost     = EMERGENT   # O(n²) = O((p/64)²) 64-bit multiplications
+    end
+
+    ap_sub2_mod_mp
+        # s_{k+1} = s_k - 2 mod (2^p - 1)
+        formula = EMERGENT   # borrow-propagate subtraction, wrap at 2^p-1
+    end
+
+    # LL test: run p-2 squarings starting from s₀=4
+    ll_test
+        s0           = EMERGENT   # 4 — LL initial value
+        iterations   = EMERGENT   # p-2
+        prime_cond   = EMERGENT   # s_{p-2} ≡ 0 mod (2^p-1)
+        composite_cond = EMERGENT # s_{p-2} ≢ 0
+    end
+end
+
+
+# ============================================================================
+# LAYER 2: 8D KURAMOTO OSCILLATOR
+# ============================================================================
+#
+# AnaOsc8D: 8 coupled oscillators in the complex plane.
+# Natural frequencies seeded from φ: ω[i] = BASE_INF_SEEDS[i] × DT × φ-fold(p,i)
+# Coupled via Kuramoto mean-field: Σ_j sin(θ_j - θ_i)
+# RK4 integration at DT=0.01.
+#
+
+glyph ana_osc_8d_ll
+    id     = ANA_OSC_8D_LL
+    class  = STATE
+    state  = EXECUTED
+    parent = PHI_LL
+
+    # Analog float alternative: all oscillator fields as fp4096_t
+    # Matches WAVE_FIELD.theta representation — same type, same precision
+    representation = fp4096_t
+
+    theta      = EMERGENT   # phases[8] ∈ [0,2π); fp4096_t — topological S¹
+    omega      = EMERGENT   # natural frequencies[8] — φ-seeded per prime p
+    re         = EMERGENT   # complex amplitude real[8]; fp4096_t
+    im         = EMERGENT   # complex amplitude imag[8]; fp4096_t
+    k          = EMERGENT   # current coupling K (adaptive)
+    gamma      = EMERGENT   # current damping γ (adaptive)
+    aphase     = EMERGENT   # Pluck|Sustain|FineTune|Lock
+    theta_hist = EMERGENT   # mean-phase history[200]
+    cv_hist    = EMERGENT   # CV window[50]
+
+    # RK4 step: full 4-stage integration
+    rk4_step
+        formula = EMERGENT   # standard RK4 on dθ/dt = ω + K·Σsin(Δθ) - γ·θ
+        dt      = EMERGENT   # DT = 0.01
+    end
+
+    # φ-seeded frequencies: ω[i] proportional to Λ_φ(p·i) resonance
+    omega_seed = EMERGENT   # ω[i] = BASE_INF_SEEDS[i] × DT where seeds ∝ φ^i
+
+    # Cooperative memory: every SHA_INTERVAL iters, sync phase to residue
+    harmonic_sync
+        # T[i] = fp4096_to_angle(mantissa_words[i·stride])
+        #      = 2π × mantissa_words[0] / 10^19   (first limb as phase)
+        # fp4096_t residue maps directly to oscillator phase — same type
+        # θ[i] ← θ[i] + α·atan2(sin(T[i]-θ[i]), cos(T[i]-θ[i]))  × PASSES
+        formula = EMERGENT
+        alpha   = EMERGENT   # 0.8 — harmonic attraction
+        passes  = EMERGENT   # 4 — residual ≈ 0.002 rad
+        # When residue → 0 (prime): T[i]→0, θ[i]→0, CV→0, LOCK
+        # When composite: T[i] spread, no consensus, CV high
+    end
+end
+
+
+# ============================================================================
+# LAYER 3: ADAPTIVE LOCK TRACKER
+# ============================================================================
+
+glyph lock_tracker_ll
+    id     = LOCK_TRACKER_LL
+    class  = ADAPTIVE
+    state  = EXECUTED
+    parent = PHI_LL
+
+    states
+        PLUCK    { K=EMERGENT  gamma=EMERGENT  cv_threshold=EMERGENT }
+        SUSTAIN  { K=EMERGENT  gamma=EMERGENT  cv_threshold=EMERGENT }
+        FINETUNE { K=EMERGENT  gamma=EMERGENT  cv_threshold=EMERGENT }
+        LOCK     { K=EMERGENT  gamma=EMERGENT  cv_threshold=EMERGENT }
+    end
+
+    # CV = std(theta_hist[50]) / |mean(theta_hist[50])|
+    # Lock ↔ CV < 0.10 ↔ mean-field stable ↔ double-confirm with residue=0
+    cv_formula  = EMERGENT
+    double_confirm = EMERGENT   # osc LOCKED + residue=0 → strong prime signal
+
+    rule update
+        match     = state EXECUTED
+        input     = cv_current
+        transform
+            if   cv > CV_SUSTAIN:  aphase = PLUCK
+            elif cv > CV_FINETUNE: aphase = SUSTAIN
+            elif cv > CV_LOCK:     aphase = FINETUNE
+            else:                  aphase = LOCK
+        end
+        advance = EXECUTED
+    end
+end
+
+
+# ============================================================================
+# LAYER 4: SPECTRAL KERNEL
+# ============================================================================
+#
+# 8 harmonics with global weights updated on consensus lock.
+# Modulates the Kuramoto coupling as a function of spectral structure.
+# Replaces raw GRA as per-neighbour coupling modulator (ll_analog v31 fix F6).
+#
+
+glyph spectral_kernel
+    id     = SPECTRAL_KERNEL
+    class  = MODULATOR
+    state  = EXECUTED
+    parent = { PHI_LL, ANA_OSC_8D_LL }
+
+    N_HARMONICS  = EMERGENT   # 8 — same as DIMS
+    weights      = EMERGENT   # global weights, updated on consensus lock
+    hdgl_glyph   = EMERGENT   # 20 φ-derived reference values for weight update
+
+    # Coupling modulation: effective K[i,j] = K × spectral_kernel(i,j)
+    modulation   = EMERGENT
+end
+
+
+# ============================================================================
+# LAYER 5: MAIN ENTRY POINT
+# ============================================================================
+
+glyph ll_analog_entry
+    id     = LL_ANALOG
+    class  = RUNTIME
+    state  = INIT
+    parent = { PHI_LL, APA_MERSENNE, ANA_OSC_8D_LL, LOCK_TRACKER_LL, SPECTRAL_KERNEL }
+
+    # Entry point: test if M_p = 2^p - 1 is prime
+    input  = EMERGENT   # p: Mersenne exponent (uint64)
+    output = EMERGENT   # 1=prime, 0=composite, -1=alloc failure
+
+    algorithm
+        # 1. Allocate n=ceil(p/64) words for APA residue
+        # 2. Seed AnaOsc8D from p via φ-fold
+        # 3. For k = 0 to p-3:
+        #      ap_sqr_mersenne(residue)     — exact LL step
+        #      ap_sub2_mod_mp(residue)      — subtract 2
+        #      if k % SHA_INTERVAL == 0:
+        #          harmonic_sync(osc, residue)
+        #      rk4_step(osc)
+        #      update_lock_state(osc)
+        # 4. Return residue == 0 (with osc LOCK as double-confirmation)
+        formula = EMERGENT
+    end
+
+    rule init
+        match     = state INIT
+        transform = { PHI_LL.recognise, APA_MERSENNE.alloc, ANA_OSC_8D_LL.seed }
+        advance   = CONFIGURED
+    end
+
+    rule run
+        match     = state CONFIGURED
+        transform = LL_LOOP
+        advance   = EXECUTED
+    end
+end
+
+
+# ============================================================================
+# LAYER 6: SELF-LOAD
+# ============================================================================
+
+glyph ll_analog_self
+    id     = LL_ANALOG_SELF
+    class  = BOOTSTRAP
+    state  = INIT
+    parent = { PHI_LL, APA_MERSENNE, ANA_OSC_8D_LL, LOCK_TRACKER_LL,
+               SPECTRAL_KERNEL, LL_ANALOG }
+
+    rule self_load
+        match     = state INIT
+        transform = { CONTENT_HASH, PHI_FOLD → PHI_LL.value, FABRIC_STORE }
+        advance   = EXECUTED
+    end
+end
+

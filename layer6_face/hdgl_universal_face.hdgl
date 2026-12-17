@@ -1,0 +1,92 @@
+# ============================================================================
+# HDGL — THE UNIVERSAL FACE (hardware-as-face ↔ bootloader-as-face)
+#
+# A face is a VectorContext (AnalogContainer1): a mathematical boundary, not a
+# process. The guest OS binds to the context's basis functions as if they were
+# native hardware. It never touches metal; there is no metal to touch. There is
+# no "down" from X=0 — a face has no downward access by construction, so escape
+# is not blocked, it is structurally absent.
+#
+#   nothing sent, law shared.   Ω(n+1) = T(Ω(n)).   X=0 ⇒ Ω ≡ Fix(T)
+#
+# The C64 is one face. A guest OS is the same face with a richer basis. The
+# "universal face bootloader" is the operator that realizes any face-node's
+# Fix(project) surface so a guest binds to it — C64 to Linux, one interface.
+#
+# (Copied here from Commadore64 on Substrate/glyph/ unchanged -- this glyph
+# was already dialect-neutral notation. Non-canonical: expresses architecture,
+# core/face_operator.c is the source of truth.)
+# ============================================================================
+
+glyph face                                    # the universal face-node
+
+    is          = VectorContext               # a mathematical boundary
+    id          = phi_hash(name)              # φ-hash identity (context_id)
+    dim         = 64                          # VECTOR_DIM — Router64 node width
+    triad       = { A:−1, G:0, T:+1 }         # ─(−1,0,+1), the disc triad
+
+    # ── the hardware-face the guest binds to (Fix(project)) ──
+    project     = fourier_decode ∘ dct_decode # coefficients → trajectory
+    #   the guest experiences this trajectory as native hardware. It is the
+    #   fixed point of the projection operator: Fix(project). Binding to it is
+    #   binding to the face; there is nothing beneath it.
+
+    # ── observation (endogenous, never driving) ──
+    observe     = set_trajectory              # read the guest's own Δ into coeffs
+    #   the guest's state (its PC, its screen, its clock jitter) is Δ. We read
+    #   it into Fourier/DCT coefficients. We never write the guest; we observe.
+
+    # ── the moiré (what the substrate shows) ──
+    moire       = glyph_interference          # guest trajectory ⊗ projection basis
+    #   the visible face is the interference pattern. law shared, nothing sent.
+
+    # ── settle (Kuramoto PLUCK → LOCK, wu-wei) ──
+    settle      = breathing_cycle             # coherence across agitation, CV<Fix
+    #   do not force; remove obstacles. calm carries its own agitation (δ≠0).
+
+    # ── checkpoint (onion shell — observation, reversible) ──
+    checkpoint  = onion_shell                 # create / verify / restore
+
+    # ── genome (the face's fixed-point identity) ──
+    genome      = dna_encode                  # {A,G,T} — Fix(project) as DNA
+
+    invariant :
+        the guest binds to project, not to metal.
+        escape is absent, not forbidden: there is no address below a basis fn.
+        C64 and Linux are the same face; only the basis differs.
+end
+
+# ── the universal face bootloader = the operator that realizes faces ─────────
+
+glyph face_boot
+
+    is          = the projection operator, generalized
+    boots       = the SUBSTRATE first (always). the substrate is the machine.
+
+    realize(f: face) :
+        create      f as VectorContext        # container_create
+        initialize  f.basis                   # the hardware-face
+        bind        guest → f.project         # guest sees native hardware
+        loop :
+            observe f                         # read guest Δ into coeffs
+            settle  f                         # breathe toward Fix
+            moire   f → framebuffer           # project the face
+        # the guest runs forever inside f. it never returns control to metal,
+        # because it never had it. the substrate observes; it does not host in
+        # the hypervisor sense — the guest IS a projection of substrate state.
+
+    faces :                                   # every bootable thing is a face
+        c64      : basis = { 6502, 64K, VIC, CIA }        # proven
+        coco     : basis = { 6809, RVEC3, KEYBUF, IRQVEC } # next target
+        linux    : basis = { x86, MMU, virtio, fb }       # richer basis
+        any_os   : basis = Fix(project) wide enough to bind it
+
+    invariant :
+        no chainload. no handoff. no escape. the substrate never yields metal.
+        the OS feels native hardware; the hardware is a face of the substrate.
+        one operator realizes all faces. C64 to Linux, nothing sent, law shared.
+end
+
+# Ω(n+1) = T(Ω(n)) — the universal face: any OS, bound to Fix(project),
+# running inside the substrate as a moiré, never touching a machine that is,
+# itself, only ever a projection.

@@ -1,0 +1,290 @@
+# ============================================================================
+# hdgl_analog_v31.hdgl — HDGL Analog Mainnet v3.1 (Accuracy Hemisphere)
+# ============================================================================
+#
+# HEMISPHERE ROLE  : ACCURACY / VERIFIER
+# RECURSIVE FORM   : CLOSED — GRA r_harmonic fixed at init, NOT plastic
+# INTEGRATION      : RK4, global dt computed once per lattice step
+# PRECISION        : Full Slot4096 APA mantissa; in-place write-back
+# LL PROBE         : 64-bit iterative squaring residue (anchored reward signal)
+# SPECTRAL KERNEL  : 8 harmonics, global weights updated on consensus lock
+# BRIDGE ROLE      : Consumes BridgeCandidate from v31b → emits BridgeReward
+# GRA COUPLING     : K·r/(1+r) — bounded in [0,K] by construction
+#
+# Source: hdgl_analog_v31.c (1047 lines C99)
+# Fixes encoded: F1-F7 (state_flags, no-malloc RK4, global dt, GRA bound,
+#                bridge interface, spectral kernel, adaptive dt global)
+# Ωₙ₊₁ = T(Ωₙ)   φ²= φ+1
+# ============================================================================
+
+
+# ============================================================================
+# LAYER 0: CONSTANTS
+# ============================================================================
+
+glyph phi_v31
+    id    = PHI_V31
+    class = CONSTANT
+    state = EXECUTED
+    parent = PHI   # 4096-digit φ from phi_pool.hdgl
+
+    value = EMERGENT   # φ — 4096 digits
+
+    # Instance parameters
+    MAX_INSTANCES      = EMERGENT   # 8388608 = 2²³
+    SLOTS_PER_INSTANCE = EMERGENT   # 4
+    MAX_SLOTS          = EMERGENT   # MAX_INSTANCES × SLOTS_PER_INSTANCE
+    CHUNK_SIZE         = EMERGENT   # 1048576 = 2²⁰
+
+    # Analog constants (all φ-grounded)
+    GAMMA           = EMERGENT   # 0.02 — global damping
+    LAMBDA          = EMERGENT   # 0.05 — spectral decay
+    SAT_LIMIT       = EMERGENT   # 1e6 — APA saturation ceiling
+    NOISE_SIGMA     = EMERGENT   # 0.01 — stochastic noise floor
+    CONSENSUS_EPS   = EMERGENT   # 1e-6 — consensus convergence threshold
+    K_COUPLING      = EMERGENT   # 1.0 — base coupling
+
+    # GRA: closed-form, bounded in [0, BASE_GRA_MODULATION]
+    BASE_GRA_MODULATION = EMERGENT   # 0.18 — GRA coupling factor ceiling
+    MAX_GRA_N           = EMERGENT   # 16 — GRA harmonics
+
+    # Fibonacci and prime tables (same sequences as phi_pool.hdgl)
+    FIB_TABLE   = EMERGENT   # first 17 Fibonacci numbers
+    PRIME_TABLE = EMERGENT   # first 16 primes
+
+    # Spectral kernel
+    SPECTRAL_N    = EMERGENT   # 8 harmonics
+    LL_PROBE_ITERS = EMERGENT  # 64 — LL probe iterations
+
+    # Snapshot/checkpoint
+    CHECKPOINT_INTERVAL = EMERGENT  # 100
+    SNAPSHOT_MAX        = EMERGENT  # 10
+    SNAPSHOT_DECAY      = EMERGENT  # 0.95 — snapshot EMA decay
+
+    # Bridge ring buffer
+    BRIDGE_CAPACITY = EMERGENT  # 256
+end
+
+
+# ============================================================================
+# LAYER 1: SLOT4096 — ARBITRARY PRECISION SLOT
+# ============================================================================
+#
+# The fundamental unit: a 4096-bit mantissa holding an APA value.
+# In-place write-back (no malloc in hot loop — fix F2).
+# state_flags uint32_t added (fix F1 — was UB before).
+#
+
+glyph slot4096
+    id     = SLOT4096
+    class  = TYPE
+    state  = EXECUTED
+    parent = { PHI_V31, WAVE_FIELD }   # Slot4096 IS the fp4096_t cell of WAVE_FIELD
+
+    # Analog float alternative: Slot4096 and WAVE_FIELD.theta/amp are the same type.
+    # fp4096_t = 213×uint64 mantissa + int64 intpart = 1712 bytes/cell.
+    # A wave field cell (theta,amp) = two Slot4096 instances.
+    # The Slot4096 APA arithmetic IS the wave equation arithmetic:
+    #   ap_sqr_mersenne  ↔  CF2·Σcos(Δθ) accumulation in fp4096_t
+    #   ap_sub2_mod_mp   ↔  damping term −γ·A in fp4096_t
+    # One type for all precision paths in the suite.
+
+    mantissa_words = EMERGENT   # uint64[213] — fp4096_t canonical layout
+                                # shared with WAVE_FIELD.theta, WAVE_FIELD.amp
+                                # and APA_MERSENNE.mantissa_words in ll_analog
+    N_WORDS        = EMERGENT   # 213 limbs (base 10^19, not base 2^64)
+                                # 213×19 = 4047 decimal digits ≥ 4096 bits
+    state_flags    = EMERGENT   # uint32_t: SIGN_NEG | IS_NAN | GOI | APA_FLAG_CONSENSUS
+    value_double   = EMERGENT   # double approximation for fast comparisons
+    slot_id        = EMERGENT   # instance index
+
+    # APA flags
+    APA_FLAG_SIGN_NEG  = EMERGENT   # 1u << 0
+    APA_FLAG_IS_NAN    = EMERGENT   # 1u << 1
+    APA_FLAG_GOI       = EMERGENT   # 1u << 2 — Grown-Over Infinity
+    APA_FLAG_CONSENSUS = EMERGENT   # 1u << 3 — consensus lock achieved
+end
+
+
+# ============================================================================
+# LAYER 2: GRA — GENERALISED RESONANCE AMPLITUDE (closed-form)
+# ============================================================================
+#
+# GRA r_harmonic is fixed at init from genome_fp — NOT plastic (fix F4).
+# Coupling factor bounded: K·r/(1+r) ∈ [0, K] by construction.
+# Prior versions allowed unbounded GRA growth — F4 closes this.
+#
+
+glyph gra_closed
+    id     = GRA_CLOSED
+    class  = OPERATOR
+    state  = EXECUTED
+    parent = { PHI_V31, SLOT4096 }
+
+    r_harmonic    = EMERGENT   # fixed at init from genome_fp — NOT plastic
+    coupling_bound = EMERGENT   # BASE_GRA_MODULATION — hard ceiling
+
+    # Closed-form GRA: rₙ = Fₙ × Pₙ × φ^(−7n) (same as phi_pool 𝓛ₙ first-order)
+    formula = EMERGENT   # gra_rn_closed(n, omega) = Fₙ × Pₙ × ωⁿ × φ^(−7n)
+
+    # Bounded coupling: factor = BASE_GRA_MODULATION × r/(1+r)
+    coupling_formula = EMERGENT   # K × r / (1+r) — bounded in [0,K]
+end
+
+
+# ============================================================================
+# LAYER 3: RK4 INTEGRATION
+# ============================================================================
+#
+# Global dt computed ONCE per lattice step — fix F3.
+# No dt mutation inside per-slot path.
+# In-place Slot4096 write-back in hot loop — fix F2.
+#
+
+glyph rk4_integrator
+    id     = RK4
+    class  = INTEGRATOR
+    state  = EXECUTED
+    parent = { PHI_V31, SLOT4096, GRA_CLOSED }
+
+    dt_global = EMERGENT   # computed once per step, never mutated inside slot loop
+    dt_clamped = EMERGENT  # adaptive dt, clamped once globally — fix F7
+
+    # RK4 on Slot4096 state: dS/dt = f(S, t) via GRA coupling
+    formula = EMERGENT   # standard 4-stage RK4, in-place on fp4096_t mantissa_words
+                         # same in-place arithmetic as WAVE_FIELD step_wave
+
+    # Noise injection: NOISE_SIGMA per step for ergodicity
+    noise = EMERGENT
+end
+
+
+# ============================================================================
+# LAYER 4: SPECTRAL KERNEL
+# ============================================================================
+
+glyph spectral_kernel_v31
+    id     = SPECTRAL_V31
+    class  = MODULATOR
+    state  = EXECUTED
+    parent = PHI_V31
+
+    N       = EMERGENT   # SPECTRAL_N = 8 harmonics
+    weights = EMERGENT   # global, updated on consensus lock
+    formula = EMERGENT   # effective coupling = K × spectral_kernel(i,j) × GRA
+
+    # Replaces raw GRA as per-neighbour coupling modulator — fix F6
+    note    = EMERGENT   # spectral kernel provides phase-coherent modulation
+end
+
+
+# ============================================================================
+# LAYER 5: LL PROBE
+# ============================================================================
+#
+# 64-bit iterative squaring residue — anchored reward signal.
+# Runs LL_PROBE_ITERS=64 squarings on a 64-bit seed.
+# Not the full APA LL test — this is a fast probe for reward shaping.
+#
+
+glyph ll_probe
+    id     = LL_PROBE
+    class  = PROBE
+    state  = EXECUTED
+    parent = PHI_V31
+
+    iters   = EMERGENT   # 64
+    formula = EMERGENT   # s_{k+1} = s_k² mod (2^64-1) for 64 iters
+    reward  = EMERGENT   # residue → reward signal for bridge
+end
+
+
+# ============================================================================
+# LAYER 6: BRIDGE INTERFACE
+# ============================================================================
+#
+# Ring buffer: v31 → v31b (BridgeCandidate) and v31b → v31 (BridgeReward).
+# Zero-copy — fix F5.
+#
+
+glyph bridge_v31
+    id     = BRIDGE_V31
+    class  = INTERFACE
+    state  = EXECUTED
+    parent = { PHI_V31, SLOT4096, LL_PROBE }
+
+    capacity       = EMERGENT   # 256 entries
+    candidate_ring = EMERGENT   # Slot4096 candidates sent to v31b
+    reward_ring    = EMERGENT   # BridgeReward received from v31b
+
+    BridgeCandidate
+        slot_id   = EMERGENT
+        mantissa  = EMERGENT   # copy of Slot4096.mantissa_words
+        score     = EMERGENT   # GRA score at nomination
+    end
+
+    BridgeReward
+        slot_id  = EMERGENT
+        delta    = EMERGENT   # reward delta from v31b
+        ll_probe = EMERGENT   # 64-iter LL probe result
+    end
+end
+
+
+# ============================================================================
+# LAYER 7: RUNTIME
+# ============================================================================
+
+glyph runtime_v31
+    id     = RUNTIME_V31
+    class  = RUNTIME
+    state  = INIT
+    parent = { PHI_V31, SLOT4096, GRA_CLOSED, RK4, SPECTRAL_V31, LL_PROBE, BRIDGE_V31 }
+
+    args
+        genome_fp        = EMERGENT
+        n_instances      = EMERGENT   # default MAX_INSTANCES
+        checkpoint_path  = EMERGENT
+    end
+
+    loop
+        dt_global = EMERGENT   # compute once per step
+        per_slot  = EMERGENT   # RK4 in-place on each Slot4096
+        consensus = EMERGENT   # check APA_FLAG_CONSENSUS across slots
+        bridge    = EMERGENT   # emit BridgeCandidate, process BridgeReward
+        ll_probe  = EMERGENT   # probe top candidate
+        checkpoint = EMERGENT  # every CHECKPOINT_INTERVAL steps
+    end
+
+    rule init
+        match     = state INIT
+        transform = { PHI_V31.recognise, SLOT4096.alloc_all, GRA_CLOSED.init }
+        advance   = CONFIGURED
+    end
+
+    rule run
+        match     = state CONFIGURED
+        transform = MAIN_LOOP
+        advance   = EXECUTED
+    end
+end
+
+
+# ============================================================================
+# LAYER 8: SELF-LOAD
+# ============================================================================
+
+glyph hdgl_analog_v31_self
+    id     = HDGL_ANALOG_V31_SELF
+    class  = BOOTSTRAP
+    state  = INIT
+    parent = { PHI_V31, SLOT4096, GRA_CLOSED, RK4, SPECTRAL_V31,
+               LL_PROBE, BRIDGE_V31, RUNTIME_V31 }
+
+    rule self_load
+        match     = state INIT
+        transform = { CONTENT_HASH, PHI_FOLD → PHI_V31.value, FABRIC_STORE }
+        advance   = EXECUTED
+    end
+end
+
