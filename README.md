@@ -53,14 +53,29 @@ console shows on an analog TV.
 
 ### Run it yourself in QEMU (Windows)
 
-Install QEMU for Windows, then in the folder with the image:
+Once: `winget install SoftwareFreedomConservancy.QEMU` (or the installer
+from qemu.weilnetz.de). Then, in the unzipped release folder:
 
-    qemu-system-x86_64 -drive file=hdgl_substrate_rf.img,format=raw -m 256 ^
-      -audiodev dsound,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0
+    & "C:\Program Files\qemu\qemu-system-x86_64.exe" -drive file=build\hdgl_substrate_rf.img,format=raw -m 256 -snapshot -audiodev dsound,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0
 
-A window opens with the console; click into it and type (`rf cal`, `rf send 1`
-play the tones through your speakers). Add `-snapshot` to keep the image file
-unchanged.
+A window opens with the console; click into it and type (`rf cal`,
+`rf send 1` play the tones through your speakers). `-snapshot` leaves the
+image file unchanged.
+
+### Boot it on a real PC
+
+Write `build\hdgl_substrate_rf.img` to a USB stick with Rufus (it asks:
+choose **DD image** mode) or `dd`. In the BIOS boot menu pick the stick's
+**legacy** entry (not "UEFI:"), CSM on. The screen shows each boot step:
+
+    HDGL mbr: drive 80 lba -> stage2
+    HDGL runtime: payload loaded -> long mode
+    [runtime] 64-bit long mode, 1 GB identity map, no IDT
+    [runtime] seeding lattice4096, entropy ratchet
+    [Omega] BOOT ...
+
+The last line shown tells where a machine stops. For `sql`, set SATA to
+IDE/legacy mode.
 
 ## Shell commands added by the substrate
 

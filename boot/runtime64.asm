@@ -78,6 +78,14 @@ runtime_entry:
     loop .sub_rd
     mov byte [0x7BF9], 1
 .sub_noload:
+    mov si, .rm_m1                      ; breadcrumbs on the screen (BIOS teletype)
+    call .rm_puts
+    mov si, .rm_ok
+    cmp byte [0x7BF9], 1
+    je  .rm_p
+    mov si, .rm_miss
+.rm_p:
+    call .rm_puts
     cli
     xor ax, ax
     mov ds, ax
@@ -93,6 +101,19 @@ runtime_entry:
     jmp 0x08:.pm32_transit
 
 .com_base_16 dw 0x3F8
+.rm_puts:
+    lodsb
+    cmp al, 0
+    je  .rm_pd
+    mov ah, 0x0E
+    mov bx, 0x0007
+    int 0x10
+    jmp .rm_puts
+.rm_pd:
+    ret
+.rm_m1   db 'HDGL runtime: payload ',0
+.rm_ok   db 'loaded -> long mode',13,10,0
+.rm_miss db 'NOT LOADED (no INT13 ext / read error) -> long mode',13,10,0
 .sub_dap     db 0x10, 0x00
              dw 32                       ; sectors per read
              dw 0x0000                   ; offset
@@ -196,6 +217,11 @@ runtime_entry:
     mov   al, 0xC7
     out   dx, al
 .com_skip:
+    mov  rsi, .lm_m1                 ; first words from 64-bit (screen + COM)
+    call .com1_str
+%ifdef HALT_AFTER_LM
+    jmp $                            ; test build: stop here to read the breadcrumbs
+%endif
 
     ; ── Zero Omega graph region: 64 nodes × 128B = 8KB at 0x200000 ───────
     ; phi-neutral: explicit store loop
@@ -208,6 +234,8 @@ runtime_entry:
     jnz  .omega_zero
 
     ; Security layer init (phi-lattice4096 seed + sbox + PCR zero)
+    mov  rsi, .lm_m2
+    call .com1_str
     call .phi_lattice4096_init
     call .lk_advance          ; initial entropy ratchet
     ; Boot sequence → kernel → shell
@@ -331,6 +359,8 @@ runtime_entry:
 ; ── VGA text console (80x25 at 0xB8000, as the BIOS left it): every
 ;    character the console sends is mirrored here, so the machine is usable
 ;    with a monitor (or HDMI/AV → RF modulator → TV) and no serial cable.
+.lm_m1      db '[runtime] 64-bit long mode, 1 GB identity map, no IDT',13,10,0
+.lm_m2      db '[runtime] seeding lattice4096, entropy ratchet',13,10,0
 .vga_row    db 0
 .vga_col    db 0
 .vga_used   db 0
@@ -340,15 +370,21 @@ runtime_entry:
     push rdx
     push rdi
     push rsi
-    cmp  byte [.vga_used], 0     ; first character: clear the BIOS's screen
-    jne  .vg_go
+    cmp  byte [.vga_used], 0     ; first character: carry on below the
+    jne  .vg_go                  ;   BIOS/boot lines (cursor from the BDA)
     mov  byte [.vga_used], 1
-    push rax
-    mov  rdi, 0xB8000
-    mov  rax, 0x0A200A200A200A20
-    mov  ecx, 80*25*2/8
-    rep  stosq
-    pop  rax
+    mov  cl, [0x451]
+    cmp  cl, 24
+    jbe  .vg_r
+    mov  cl, 24
+.vg_r:
+    mov  [.vga_row], cl
+    mov  cl, [0x450]
+    cmp  cl, 79
+    jbe  .vg_c
+    mov  cl, 0
+.vg_c:
+    mov  [.vga_col], cl
 .vg_go:
     cmp  al, 13
     je   .vg_cr
