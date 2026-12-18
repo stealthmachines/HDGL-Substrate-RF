@@ -15,8 +15,8 @@ section .text
 ; fs_mem_init: point the big regions at memory (METAL: fixed addresses)
 fs_mem_init:
 %ifdef HDGL_METAL
-    mov  qword [rel pp_mem], 0x2000000   ; 32 MB: phi_pool basin (~19 MB)
-    mov  qword [rel c64_mem], 0x1800000  ; 24 MB: C64 guest 64 KB
+    mov  qword [rel pp_mem], 0x4000000   ; 64 MB: phi_pool basin (~19 MB)
+    mov  qword [rel c64_mem], 0x0C00000  ; 12 MB: C64 guest 64 KB
 %else
     lea  rax, [rel fs_pp_space]
     mov  [rel pp_mem], rax

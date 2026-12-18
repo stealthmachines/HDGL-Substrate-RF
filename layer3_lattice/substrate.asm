@@ -65,6 +65,7 @@ io_putc: dq 0                           ; +24 runtime writes its COM putc here
     dq sub_lattice                      ; +40 payload's own 128-slot lattice
 sub_capture: dq 0                       ; +48 nonzero: every shell line goes to sub_dispatch
 sub_prompt:  dq 0                       ; +56 nonzero: prompt string to print instead
+sub_sqlcall: dq 0                       ; +64 runtime writes its `sql` entry here
 %else
 section .data
 sub_capture: dq 0
@@ -117,6 +118,12 @@ section .text
 %include "face_operator.asm"
 %include "faces.asm"
 %include "face_shell.asm"
+
+; ── layer 8: ΔΩ packets + octave-ladder modem ────────────────────────────────
+section .text
+%include "hdgl_delta.asm"
+%include "rf_ladder_modem.asm"
+%include "rf_shell.asm"
 
 ; ── layer 7: soundcard DMA (bare metal only: port I/O and MMIO) ─────────────
 %ifdef HDGL_METAL
@@ -700,14 +707,14 @@ sub_dispatch:
     call as_audio_cmd
     jmp  .done
 .f6:
+%endif
     lea  rdi, [rel c_rf]
     call sub_word
     test eax, eax
     jz   .f7
-    call as_rf_cmd
+    call rf_cmd
     jmp  .done
 .f7:
-%endif
     lea  rdi, [rel c_ring]
     call sub_word
     test eax, eax

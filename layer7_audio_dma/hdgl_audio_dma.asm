@@ -17,17 +17,17 @@
 ; The stream source is a generator: au_gen(rdi = dst, ecx = frames) writes
 ; ecx stereo 16-bit frames. au_play runs it for au_total frames.
 ;
-; Memory (bare metal): 0x1600000 DMA area (CORB, RIRB, BDLs, 16 KB ring),
-; 0x1700000 page-table pool for MMIO above the first GB.
+; Memory (bare metal): 0x0C10000 DMA area (CORB, RIRB, BDLs, 16 KB ring),
+; 0x0C40000 page-table pool for MMIO above the first GB.
 ; ============================================================================
 
-AU_DMA      equ 0x1600000
+AU_DMA      equ 0x0C10000
 AU_CORB     equ AU_DMA + 0x0000          ; 256 × 4 B
 AU_RIRB     equ AU_DMA + 0x0400          ; 256 × 8 B
 AU_BDL      equ AU_DMA + 0x0C00          ; HDA: 4 × 16 B
 AU_BDL97    equ AU_DMA + 0x1000          ; AC'97: 32 × 8 B
 AU_RING     equ AU_DMA + 0x10000         ; 4 periods × 4096 B
-AU_PT_POOL  equ 0x1700000                ; 8 × 4 KB page tables
+AU_PT_POOL  equ 0x0C40000                ; 8 × 4 KB page tables
 AU_PER      equ 4096                     ; bytes per period (1024 frames)
 AU_NPER     equ 4
 AU_RINGSZ   equ AU_PER*AU_NPER
@@ -846,6 +846,7 @@ au_play:
     mov  r12, AU_RINGSZ                  ; written (absolute bytes)
     xor  r13d, r13d                      ; read (absolute bytes)
     xor  r14d, r14d                      ; last ring position
+    xor  r15d, r15d                      ; handed to the receiver (absolute bytes)
     mov  eax, 1
     call au_ptt
     cmp  dword [rel au_card], 2
@@ -874,12 +875,39 @@ au_play:
     mov  r14d, ecx
     add  r13, rax                        ; engine's absolute read position
     cmp  r13, r12
-    jbe  .nu
+    jbe  .rx
     inc  dword [rel au_underruns]        ; engine passed the writer
     mov  rax, r13
     and  rax, ~(AU_PER - 1)
     add  rax, AU_PER
     mov  r12, rax
+.rx:
+    ; receiver: the stretch the engine consumed since the last poll, read
+    ; out of the ring before the refill below overwrites it
+    cmp  qword [rel au_rx], 0
+    je   .nu
+.rxl:
+    mov  rax, r13
+    cmp  rax, r12
+    jbe  .rx1
+    mov  rax, r12
+.rx1:
+    sub  rax, r15                        ; bytes not yet handed over
+    jbe  .nu
+    mov  rcx, r15
+    and  ecx, AU_RINGSZ - 1
+    mov  edx, AU_RINGSZ
+    sub  edx, ecx                        ; up to the ring's end
+    cmp  rax, rdx
+    jbe  .rx2
+    mov  rax, rdx
+.rx2:
+    add  r15, rax
+    lea  rsi, [rcx + AU_RING]
+    mov  ecx, eax
+    shr  ecx, 2
+    call [rel au_rx]
+    jmp  .rxl
 .nu:
     ; refill every period the engine has left behind
     mov  rax, r12
@@ -1005,6 +1033,7 @@ section .bss
 alignb 8
 au_bar:        resq 1
 au_gen:        resq 1
+au_rx:         resq 1                ; nonzero: rsi = consumed frames, ecx = count
 au_total:      resq 1
 au_tail:       resq 1
 au_lead:       resq 1

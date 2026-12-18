@@ -6,10 +6,14 @@ layers as one flat payload. Built with `nasm` and `ld` only.
 
 ## Build and run
 
-    make                 # build/hdgl_substrate_rf.img (1 MB raw disk)
+    make                 # build/hdgl_substrate_rf.img (40 MB raw disk: boot, payload, HDGL-SQL store)
     make gate1           # hosted proofs + 18 QEMU hardware profiles
     make gate2           # genome basin + faces, hosted and in QEMU
     make gate3           # soundcard ladder into rf_out.wav (HDA + AC'97, QEMU)
+    make gate4           # ΔΩ frames over the ladder modem, loopback + soundcard + HDGL-SQL
+
+Run the gates one at a time: QEMU's wav capture follows host timing, and a
+busy host (two gates at once) can bend the ladder's rung lengths in the file.
     make qemu            # boot it; serial console on stdio
 
 Write to a USB stick / CF / mSATA (whole device, not a partition):
@@ -33,6 +37,11 @@ Serial console: first UART found, 9600 8N1, prompt `Router64-RF>`.
 | `face [settle]` | status of both faces; `settle` runs observe/settle until each face's lattice makes its next UNLOCK→LOCK edge and prints the checkpoint (core / dna / combined φ-hashes) |
 | `audio` | Layer 7: find the soundcard (PCI 04:03 Intel HDA, else 04:01 AC'97), reset it, walk the HDA codec (AFG, DAC, ADC, pins); prints what it found |
 | `rf cal [44] [ac97]` | Layer 7: plays the S0..S6 calibration ladder (f0 = 187.5 Hz × 2^k, 0.25 s each, after 0.25 s lead-in) at 48 kHz (or 44.1 kHz), 16-bit stereo, through a cyclic DMA ring that is refilled by polling the position register inside the lattice tick loop; PTT = RTS+DTR on the console UART while playing; reports underruns |
+| `rf loop [n]` | Layer 8: modulates frame n (no n: frames 0..3) and feeds the samples straight back into the receiver `rf_demod_poll`; reconstructs the block and compares it bit for bit |
+| `rf send [n] [ac97] [44]` | Layer 8: plays frame n through the soundcard; the receiver reads each stretch of the DMA ring the card's engine has consumed (before it is refilled), reconstructs and compares; a good frame is stored in HDGL-SQL table `rf` |
+| `rf get [n]` | Layer 8: reads row n back out of HDGL-SQL, decodes its ΔΩ packet and compares with block n |
+| `rf regs` | the `/dev/rf_audio`-style register view: MAGIC, F0, RATE, BAUD, BPS, SNR, LOCK, OK, BAD, UNDER, LEN, ATOM, TXSYM, RXSYM, OFFSET |
+| `sql …` | the HDGL-SQL store (v0.6 asm, metal build, loaded from LBA 2048 on first use); needs a legacy IDE/ATA channel (not Q35's AHCI) |
 | `substrate` | all boot checks (L0, L1, L2, L3, L4, L6) |
 
 ### What the faces are
@@ -64,7 +73,7 @@ All Router64 v0.4 commands are unchanged (`help` lists them).
 | 1 Ring & substrate boot | passes: `tests/gate1.sh` |
 | 2 Genome + faces | passes: `tests/gate2.sh` (and Gate 1 still passes with layers 2, 5, 6 in) |
 | 3 Audio DMA + carrier | passes: `tests/gate3.sh` (HDA ICH6/ICH9, three codecs, AC'97, 48 k and 44.1 k, 128 MB and 3 GB) |
-| 4 RF loopback + SQL | not started |
+| 4 RF modem + ΔΩ + SQL | passes: `tests/gate4.sh` (hdgl_delta.asm = ZCHG-hole C; loopback; HDA ICH6/ICH9 + AC'97, 48 k and 44.1 k; host decodes the wav; rows survive a reboot) |
 
 ### Hearing it in QEMU
 
@@ -75,5 +84,34 @@ All Router64 v0.4 commands are unchanged (`help` lists them).
     Router64-RF> rf cal
 
 (`-device AC97,audiodev=snd0` instead of the two HDA devices for AC'97.)
+
+### Layer 8: what is on the air, plainly
+
+* **Modem**: 7 tones at f0·2^k, f0 = rate/256 (187.5 Hz at 48 kHz, 172.3 Hz
+  at 44.1 kHz). One symbol = 256 samples; each tone makes a whole number of
+  turns per symbol, so the seven Goertzel detectors don't see each other.
+  Each tone is on or off: 7 bits a symbol, 1312.5 bit/s at 48 kHz. The
+  receiver aligns on the first all-on preamble symbol, sets each tone's
+  threshold from the preamble, and reads SNR from the preamble's on/off power.
+* **Frame**: `'Z' 'R'`, atom, length, symbol (8 bytes), ΔΩ packet, check
+  (8 bytes = phimix(session key, header + packet)). The atom is ZCHG-hole's
+  `atom_for_symbol`: carried and checked at the receiver, not applied as an
+  envelope to the tones.
+* **ΔΩ packet**: ZCHG-hole's `hdgl_delta` (EXACT / SPARSE / RAW / RUN residual
+  against a keyed prediction from the shared dictionary), ported to asm and
+  byte-identical to the C, including its substrate mix with the 2^61 − 1 tower
+  exactly as ZCHG-hole has it.
+* **Loopback**: digital. `rf loop` hands the generated samples to the
+  receiver; `rf send` hands it the samples the card's DMA engine has already
+  read from the ring. In QEMU nothing goes through a DAC/ADC pair; the
+  captured wav is decoded separately on the host (`tests/wavdemod.py`) as a
+  check that the frame really is in the audio.
+* **flash_capture** per frame n: (a, b) = FIRE^n of L4's boot-entropy seed,
+  k = ⌊Λφ(a)⌋, N = b² + ab − a² (alternates sign, |N| conserved),
+  r = {Λφ(a)}·10^6. Λφ is computed exactly up to n = 40; past that it is
+  Λφ(a_40) + (n − 40), so r stays at a_40's value.
+* **Store**: frame n's row is `(n, k, N, r, symbol, atom, ΔΩ packet as hex)`
+  in table `rf`. The store module uses SSE inside itself (`sql open` turns it
+  on); the payload stays integer only.
 
 See `docs/LAYER_MAP.md` for the file/symbol map and memory map.

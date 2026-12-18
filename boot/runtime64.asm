@@ -751,7 +751,7 @@ runtime_entry:
     je   .sh_got
     cmp  al, 8
     je   .sh_bs
-    cmp  rcx, 63
+    cmp  rcx, 255
     jge  .sh_read
     call .com1_send
     mov  byte [rdi], al
@@ -884,6 +884,9 @@ runtime_entry:
     call .sh_cmd_unseal
     cmp  eax, 1
     je   .sh_loop
+    call .sh_cmd_sql           ; HDGL-SQL store (hdgl_store.asm, HDGL-SQL asm/metal)
+    cmp  eax, 1
+    je   .sh_loop
     call .sub_shell_hook         ; HDGL-Substrate-RF commands
     cmp  eax, 1
     je   .sh_loop
@@ -895,6 +898,7 @@ runtime_entry:
 ; payload header at SUB_BASE: +0 'HDGLSUB1' +8 sub_boot +16 sub_dispatch
 ; +24 putc vector (filled here) +32 size +40 lattice
 ; +48 capture (nonzero: every line goes to +16) +56 prompt string or 0
+; +64 filled here: .sh_cmd_sql (rsi = 'sql ...' line), so the payload can use the store
 .sub_present:                    ; ZF=1 if the payload is in memory
     push rax
     push rbx
@@ -908,6 +912,7 @@ runtime_entry:
     call .sub_present
     jne  .sub_boot_none
     mov  qword [SUB_BASE+24], .com1_send
+    mov  qword [SUB_BASE+64], .sh_cmd_sql   ; the payload may reach the SQL store
     call [SUB_BASE+8]
     ret
 .sub_boot_none:
@@ -1558,6 +1563,76 @@ runtime_entry:
 .cmd_reset_no:
     mov  eax, 0
     ret
+
+; sql ... — the HDGL-SQL store (one sign per statement).
+; Its code is a module on the disk (sectors 2048+, hdgl_store.bin), read in
+; on the first "sql" to 0xF00000; it reaches the runtime through a vector.
+.sh_cmd_sql:
+    mov  rdi, .sh_cmd_sql_s
+    call .sh_strcmp_word
+    test eax, eax
+    jz   .cmd_sql_no
+    push rsi
+    mov  rax, 0xF00000
+    cmp  dword [rax], 'HSQL'
+    je   .sql_go
+    movzx edx, word [.ata_base]         ; the store needs a legacy IDE/ATA
+    add  edx, 7                         ;   channel (Q35's AHCI has none):
+    in   al, dx                         ;   status 0xFF = nothing there
+    cmp  al, 0xFF
+    je   .sql_noata
+    cmp  qword [0xEFF000], 0           ; the vector (a payload may have set
+    jne  .sql_vs                        ;   the console routine already)
+    mov  rax, .com1_send
+    mov  [0xEFF000], rax
+.sql_vs:
+    mov  rax, .disk_read
+    mov  [0xEFF008], rax
+    mov  rax, .disk_write
+    mov  [0xEFF010], rax
+    mov  rax, .disk_flush
+    mov  [0xEFF018], rax
+    mov  eax, 2048                      ; the module's first sector holds its length
+    mov  rdi, 0xF00000
+    mov  cl, 1
+    call .disk_read
+    mov  rdx, 0xF00000
+    cmp  dword [rdx], 'HSQL'
+    jne  .sql_missing
+    mov  ecx, [rdx + 4]
+.sql_ld:
+    dec  ecx
+    jz   .sql_go
+    inc  eax
+    add  rdi, 512
+    push rcx
+    mov  cl, 1
+    call .disk_read
+    pop  rcx
+    jmp  .sql_ld
+.sql_go:
+    pop  rsi
+    mov  rax, 0xF00008
+    jmp  rax                            ; returns EAX to the dispatcher
+.sql_noata:
+    pop  rsi
+    mov  rsi, .sh_sql_noata
+    call .com1_str
+    mov  eax, 1
+    ret
+.sql_missing:
+    pop  rsi
+    mov  rsi, .sh_sql_missing
+    call .com1_str
+    mov  eax, 1
+    ret
+.cmd_sql_no:
+    mov  eax, 0
+    ret
+.sh_cmd_sql_s     db 'sql',0
+.sh_sql_missing   db 'sql: no store module on this disk (sectors 2048+)',13,10,0
+.sh_sql_noata     db 'sql: no IDE/ATA disk channel (the store writes sectors by ATA PIO)',13,10,0
+
 
 .sh_cmd_help:
     mov  rdi, .sh_cmd_help_s
@@ -2258,6 +2333,81 @@ runtime_entry:
     pop   rcx
     pop   rax
     ret
+
+; ── SEAM 1: .disk_write — ATA PIO write, symmetric to .disk_read ─────────
+; EAX = LBA, CL = sector count (one sector a command), RSI = source
+.disk_write:
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    ; device/head (identical to disk_read up to command byte)
+    push rax
+    movzx edx, word [.ata_base]
+    add   edx, 6
+    shr   eax, 24
+    and   al, 0x0F
+    or    al, 0xE0
+    out   dx, al
+    pop   rax
+    push  rax
+    movzx edx, word [.ata_base]
+    add   edx, 2
+    mov   al, cl          ; sector count
+    out   dx, al
+    pop   rax
+    push  rax
+    movzx edx, word [.ata_base]
+    add   edx, 3          ; LBAlo
+    out   dx, al
+    shr   eax, 8
+    inc   edx             ; LBAmid
+    out   dx, al
+    shr   eax, 8
+    inc   edx             ; LBAhi
+    out   dx, al
+    pop   rax
+    movzx edx, word [.ata_base]
+    add   edx, 7
+    mov   al, 0x30        ; WRITE SECTORS command
+    out   dx, al
+.dw_w:
+    in    al, dx
+    test  al, 0x80        ; BSY
+    jnz   .dw_w
+    test  al, 0x08        ; DRQ
+    jz    .dw_w
+    mov   ecx, 256
+    movzx edx, word [.ata_base]
+    rep   outsw           ; write 512 bytes from [RSI]
+    movzx edx, word [.ata_base]
+    add   edx, 7
+.dw_done:
+    in    al, dx          ; the drive takes the sector
+    test  al, 0x80
+    jnz   .dw_done
+    pop   rsi
+    pop   rdx
+    pop   rcx
+    pop   rax
+    ret
+
+; .disk_flush — FLUSH CACHE: the sectors are on the medium when it returns
+.disk_flush:
+    push  rax
+    push  rdx
+    movzx edx, word [.ata_base]
+    add   edx, 7
+    mov   al, 0xE7
+    out   dx, al
+.df_w:
+    in    al, dx
+    test  al, 0x80
+    jnz   .df_w
+    pop   rdx
+    pop   rax
+    ret
+
 
 .ata_detect:
     push rax
@@ -3793,7 +3943,7 @@ runtime_entry:
     'b4096 N    Base4096 encode node',13,10,\
     'xform N    transform field',13,10,\
     'sectors    disk layout',13,10,\
-    'help       this list',13,10,'boot [N]   phi-bridge + chainload drive N (default 0x81)',13,10,'advance    lk_advance: entropy ratchet, invalidate epoch',13,10,'attest     lk_commit: PCR chain step, print hash',13,10,'cap <name> lk_cap: capability token for name',13,10,'seal <msg> phi_stream_seal: AEAD-encrypt, print hex',13,10,'unseal <h> phi_stream_open: constant-time verify+decrypt',13,10,'nic        list detected router NICs',13,10,'uart       list detected serial ports',13,10,'-- substrate (layers 0-6) --',13,10,'ring       Z[phi] ring, full run, exit 161',13,10,'f4096      Slot4096 213-word FIRE/WATER check',13,10,'field      L2 fixed-point constants check',13,10,'lattice    seed 128 slots, tick to LOCK',13,10,'flash      FIRE 47 ladder, conserved charge N',13,10,'genome [h] L5 64^3 basin settle+update, GENOME64',13,10,'c64        enter the C64 face (exit leaves)',13,10,'alpine     enter the Alpine face (exit leaves)',13,10,'face [settle] face status / settle to LOCK edge',13,10,'substrate  all layer checks',13,10,0,0
+    'help       this list',13,10,'boot [N]   phi-bridge + chainload drive N (default 0x81)',13,10,'advance    lk_advance: entropy ratchet, invalidate epoch',13,10,'attest     lk_commit: PCR chain step, print hash',13,10,'cap <name> lk_cap: capability token for name',13,10,'seal <msg> phi_stream_seal: AEAD-encrypt, print hex',13,10,'unseal <h> phi_stream_open: constant-time verify+decrypt',13,10,'nic        list detected router NICs',13,10,'uart       list detected serial ports',13,10,'-- substrate (layers 0-6) --',13,10,'ring       Z[phi] ring, full run, exit 161',13,10,'f4096      Slot4096 213-word FIRE/WATER check',13,10,'field      L2 fixed-point constants check',13,10,'lattice    seed 128 slots, tick to LOCK',13,10,'flash      FIRE 47 ladder, conserved charge N',13,10,'genome [h] L5 64^3 basin settle+update, GENOME64',13,10,'c64        enter the C64 face (exit leaves)',13,10,'alpine     enter the Alpine face (exit leaves)',13,10,'face [settle] face status / settle to LOCK edge',13,10,'audio      find soundcard, walk HDA codec',13,10,'rf cal|send|get|loop|regs  ladder modem (rf help)',13,10,'sql ...    HDGL-SQL store: open <secret>|put|get|del|begin|end|stat|close|<SQL>',13,10,'substrate  all layer checks',13,10,0,0
 
 ; Command keyword strings
 ; Router extension strings
@@ -3872,7 +4022,7 @@ align 8
 .sh_cmd_b4096_s   db 'b4096',0
 .sh_cmd_xform_s   db 'xform',0
 
-.sh_buf           times 64  db 0
+.sh_buf           times 256 db 0
 .sh_dec_buf       times 24  db 0
 
 ; Phi-seed table (from conscious ll_analog.c, verified)

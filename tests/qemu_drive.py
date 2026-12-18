@@ -3,6 +3,7 @@
 # usage: qemu_drive.py IMG LOG "line1" "line2" ...  [-- extra qemu args]
 # Waits for a prompt (Router64-RF> / c64> / alpine> ) before each line, types
 # it one character at a time (the router echoes), and writes the whole serial
+# (QD_PERSIST=1 drops -snapshot so the disk keeps what the guest wrote)
 # transcript to LOG. Exit 0 when every line got its next prompt.
 import os, sys, time, subprocess, select
 
@@ -13,7 +14,9 @@ def main():
         k = args.index("--"); extra = args[k+1:]; args = args[:k]
     img, log, lines = args[0], args[1], args[2:]
     cmd = ["qemu-system-x86_64", "-display", "none", "-no-reboot", "-monitor", "none",
-           "-snapshot", "-drive", f"file={img},format=raw,if=ide", "-serial", "stdio"]
+           "-drive", f"file={img},format=raw,if=ide", "-serial", "stdio"]
+    if not os.environ.get("QD_PERSIST"):      # QD_PERSIST=1: writes reach the image
+        cmd.insert(cmd.index("-drive"), "-snapshot")
     cmd += extra if extra else ["-m", "128"]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(os.environ["QD_STDERR"], "wb") if os.environ.get("QD_STDERR") else subprocess.DEVNULL)
     buf = bytearray()
