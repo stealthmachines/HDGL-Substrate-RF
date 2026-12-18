@@ -1,0 +1,1045 @@
+; ============================================================================
+; hdgl_audio_dma.asm — Layer 7: the soundcard as the RF transport, polled.
+;
+; No interrupts anywhere: no IDT, no PIC/APIC, no MSI. The CPU reads the
+; controller's position registers (HDA LPIB, AC'97 CIV/PICB) inside the
+; substrate's tick loop and refills the ring behind the DMA engine.
+;
+;   PCI      config mechanism #1 (0xCF8/0xCFC), class 04:03 HDA, 04:01 AC'97
+;   HDA      BAR0 MMIO (32- or 64-bit BAR, mapped by au_map_mmio with 2 MB
+;            uncached pages if above the boot identity map), GCTL.CRST reset,
+;            CORB/RIRB verbs, codec walk (AFG → DAC / ADC / pin complexes),
+;            output stream 0: cyclic BDL, 48 kHz or 44.1 kHz, 16-bit stereo
+;   AC'97    NAM (mixer) + NABM (bus master) I/O BARs, PCM-out box,
+;            32-entry cyclic BDL, VRA rate, CIV/PICB position
+;   PTT      serial modem-control: RTS+DTR up while transmitting
+;
+; The stream source is a generator: au_gen(rdi = dst, ecx = frames) writes
+; ecx stereo 16-bit frames. au_play runs it for au_total frames.
+;
+; Memory (bare metal): 0x1600000 DMA area (CORB, RIRB, BDLs, 16 KB ring),
+; 0x1700000 page-table pool for MMIO above the first GB.
+; ============================================================================
+
+AU_DMA      equ 0x1600000
+AU_CORB     equ AU_DMA + 0x0000          ; 256 × 4 B
+AU_RIRB     equ AU_DMA + 0x0400          ; 256 × 8 B
+AU_BDL      equ AU_DMA + 0x0C00          ; HDA: 4 × 16 B
+AU_BDL97    equ AU_DMA + 0x1000          ; AC'97: 32 × 8 B
+AU_RING     equ AU_DMA + 0x10000         ; 4 periods × 4096 B
+AU_PT_POOL  equ 0x1700000                ; 8 × 4 KB page tables
+AU_PER      equ 4096                     ; bytes per period (1024 frames)
+AU_NPER     equ 4
+AU_RINGSZ   equ AU_PER*AU_NPER
+AU_PERFR    equ AU_PER/4
+
+; HDA registers
+HDA_GCAP    equ 0x00
+HDA_GCTL    equ 0x08
+HDA_STATESTS equ 0x0E
+HDA_CORBLBASE equ 0x40
+HDA_CORBUBASE equ 0x44
+HDA_CORBWP  equ 0x48
+HDA_CORBRP  equ 0x4A
+HDA_CORBCTL equ 0x4C
+HDA_CORBSIZE equ 0x4E
+HDA_RIRBLBASE equ 0x50
+HDA_RIRBUBASE equ 0x54
+HDA_RIRBWP  equ 0x58
+HDA_RINTCNT equ 0x5A
+HDA_RIRBCTL equ 0x5C
+HDA_RIRBSTS equ 0x5D
+HDA_RIRBSIZE equ 0x5E
+; stream descriptor fields (offset from SD base)
+SD_CTL      equ 0x00
+SD_STS      equ 0x03
+SD_LPIB     equ 0x04
+SD_CBL      equ 0x08
+SD_LVI      equ 0x0C
+SD_FMT      equ 0x12
+SD_BDPL     equ 0x18
+SD_BDPU     equ 0x1C
+
+section .text
+
+; ── PCI config: eax = bus<<16 | dev<<11 | fn<<8 (bdf), ecx = register ───────
+pci_rd32:
+    push rdx
+    or   eax, 0x80000000
+    and  ecx, 0xFC
+    or   eax, ecx
+    mov  dx, 0xCF8
+    out  dx, eax
+    mov  dx, 0xCFC
+    in   eax, dx
+    pop  rdx
+    ret
+pci_wr32:                                ; eax = bdf, ecx = reg, esi = value
+    push rdx
+    or   eax, 0x80000000
+    and  ecx, 0xFC
+    or   eax, ecx
+    mov  dx, 0xCF8
+    out  dx, eax
+    mov  eax, esi
+    mov  dx, 0xCFC
+    out  dx, eax
+    pop  rdx
+    ret
+
+; au_probe: first HDA (04:03) and first AC'97 (04:01) on buses 0..7
+au_probe:
+    push rbx
+    push r12
+    mov  dword [rel au_hda_bdf], -1
+    mov  dword [rel au_ac97_bdf], -1
+    xor  ebx, ebx                        ; bdf
+.l:
+    mov  eax, ebx
+    xor  ecx, ecx
+    call pci_rd32
+    cmp  ax, 0xFFFF
+    je   .next
+    mov  r12d, eax                       ; device:vendor
+    mov  eax, ebx
+    mov  ecx, 8
+    call pci_rd32
+    shr  eax, 16                         ; class:subclass
+    cmp  ax, 0x0403
+    jne  .a97
+    cmp  dword [rel au_hda_bdf], -1
+    jne  .next
+    mov  [rel au_hda_bdf], ebx
+    mov  [rel au_hda_id], r12d
+    jmp  .next
+.a97:
+    cmp  ax, 0x0401
+    jne  .next
+    cmp  dword [rel au_ac97_bdf], -1
+    jne  .next
+    mov  [rel au_ac97_bdf], ebx
+    mov  [rel au_ac97_id], r12d
+.next:
+    add  ebx, 0x100                      ; next function
+    cmp  ebx, 8 << 16                    ; buses 0..7
+    jb   .l
+    pop  r12
+    pop  rbx
+    ret
+
+; au_enable: eax = bdf → PCI command |= IO | MEM | bus master
+au_enable:
+    push rbx
+    mov  ebx, eax
+    mov  ecx, 4
+    call pci_rd32
+    or   eax, 7
+    and  eax, 0xFFFF
+    mov  esi, eax
+    mov  eax, ebx
+    mov  ecx, 4
+    call pci_wr32
+    pop  rbx
+    ret
+
+; au_map_mmio: rax = physical address. If its 1 GB region has no page
+; directory yet, build one (2 MB pages, PCD|PWT) and reload CR3.
+au_map_mmio:
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    mov  rsi, rax
+    mov  rbx, cr3
+    and  rbx, ~0xFFF                     ; PML4
+    mov  rcx, rsi
+    shr  rcx, 39
+    and  ecx, 511
+    mov  rax, [rbx + rcx*8]
+    test al, 1
+    jnz  .pdpt
+    call au_pt_alloc
+    or   rax, 3
+    mov  [rbx + rcx*8], rax
+.pdpt:
+    and  rax, ~0xFFF
+    mov  rbx, 0x000FFFFFFFFFF000
+    and  rax, rbx
+    mov  rbx, rax                        ; PDPT
+    mov  rcx, rsi
+    shr  rcx, 30
+    and  ecx, 511
+    test byte [rbx + rcx*8], 1
+    jnz  .done                           ; already mapped (boot's first GB, …)
+    call au_pt_alloc
+    mov  rdi, rax
+    mov  rdx, rsi
+    shr  rdx, 30
+    shl  rdx, 30                         ; 1 GB base
+    or   rdx, 0x9B                       ; P | RW | PWT | PCD | PS (2 MB)
+    xor  r8d, r8d
+.pd:
+    mov  [rdi + r8*8], rdx
+    add  rdx, 0x200000
+    inc  r8d
+    cmp  r8d, 512
+    jb   .pd
+    or   rdi, 3
+    mov  [rbx + rcx*8], rdi
+    mov  rax, cr3
+    mov  cr3, rax                        ; flush
+.done:
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
+au_pt_alloc:                             ; → rax = zeroed 4 KB page
+    push rcx
+    push rdi
+    mov  eax, [rel au_pt_used]
+    inc  dword [rel au_pt_used]
+    shl  rax, 12
+    add  rax, AU_PT_POOL
+    mov  rdi, rax
+    push rax
+    mov  ecx, 512
+    xor  eax, eax
+    rep  stosq
+    pop  rax
+    pop  rdi
+    pop  rcx
+    ret
+
+; ════════════════════════════════════════════════════════════════════════════
+; Intel HDA
+; ════════════════════════════════════════════════════════════════════════════
+
+; hda_init: eax = 1 ok (controller reset, CORB/RIRB running, codec found)
+hda_init:
+    push rbx
+    push r12
+    mov  eax, [rel au_hda_bdf]
+    call au_enable
+    mov  eax, [rel au_hda_bdf]
+    mov  ecx, 0x10
+    call pci_rd32
+    mov  ebx, eax
+    and  ebx, ~0xF
+    xor  edx, edx
+    and  eax, 6
+    cmp  eax, 4                          ; 64-bit memory BAR
+    jne  .b32
+    mov  eax, [rel au_hda_bdf]
+    mov  ecx, 0x14
+    call pci_rd32
+    mov  edx, eax
+    mov  byte [rel au_bar64], 1
+.b32:
+    shl  rdx, 32
+    or   rbx, rdx
+    mov  [rel au_bar], rbx
+    mov  rax, rbx
+    call au_map_mmio
+    ; controller reset: CRST 0 → 1
+    and  dword [rbx + HDA_GCTL], ~1
+    mov  ecx, 1000000
+.r0:
+    test dword [rbx + HDA_GCTL], 1
+    jz   .r0d
+    dec  ecx
+    jnz  .r0
+.r0d:
+    or   dword [rbx + HDA_GCTL], 1
+    mov  ecx, 1000000
+.r1:
+    test dword [rbx + HDA_GCTL], 1
+    jnz  .r1d
+    dec  ecx
+    jnz  .r1
+    jmp  .fail
+.r1d:
+    mov  ecx, 4000000                    ; codecs announce themselves
+.st:
+    movzx eax, word [rbx + HDA_STATESTS]
+    test eax, eax
+    jnz  .std
+    dec  ecx
+    jnz  .st
+    jmp  .fail
+.std:
+    mov  [rel au_statests], eax
+    bsf  eax, eax
+    mov  [rel au_cad], eax
+    movzx eax, word [rbx + HDA_GCAP]
+    mov  [rel au_gcap], eax
+    shr  eax, 8
+    and  eax, 15                         ; ISS
+    shl  eax, 5
+    add  eax, 0x80
+    mov  [rel au_sd], eax                ; output stream 0 descriptor
+    ; CORB
+    mov  byte [rbx + HDA_CORBCTL], 0
+    mov  ecx, 100000
+.cs:
+    test byte [rbx + HDA_CORBCTL], 2
+    jz   .csd
+    dec  ecx
+    jnz  .cs
+.csd:
+    mov  dword [rbx + HDA_CORBLBASE], AU_CORB
+    mov  dword [rbx + HDA_CORBUBASE], 0
+    mov  byte [rbx + HDA_CORBSIZE], 2    ; 256 entries
+    mov  word [rbx + HDA_CORBRP], 0x8000
+    mov  ecx, 1000
+.cr:
+    test word [rbx + HDA_CORBRP], 0x8000
+    jnz  .crd
+    dec  ecx
+    jnz  .cr
+.crd:
+    mov  word [rbx + HDA_CORBRP], 0
+    mov  ecx, 100000
+.cr2:
+    test word [rbx + HDA_CORBRP], 0x8000
+    jz   .cr2d
+    dec  ecx
+    jnz  .cr2
+.cr2d:
+    mov  word [rbx + HDA_CORBWP], 0
+    mov  dword [rel au_corbwp], 0
+    ; RIRB
+    mov  byte [rbx + HDA_RIRBCTL], 0
+    mov  ecx, 100000
+.rs:
+    test byte [rbx + HDA_RIRBCTL], 2
+    jz   .rsd
+    dec  ecx
+    jnz  .rs
+.rsd:
+    mov  dword [rbx + HDA_RIRBLBASE], AU_RIRB
+    mov  dword [rbx + HDA_RIRBUBASE], 0
+    mov  byte [rbx + HDA_RIRBSIZE], 2
+    mov  word [rbx + HDA_RIRBWP], 0x8000 ; reset write pointer
+    mov  word [rbx + HDA_RINTCNT], 255
+    mov  dword [rel au_rirbrp], 0
+    mov  byte [rbx + HDA_RIRBCTL], 2     ; DMA run (no interrupt enable)
+    mov  byte [rbx + HDA_CORBCTL], 2     ; DMA run
+    ; codec: vendor id, function groups
+    xor  esi, esi                        ; nid 0
+    mov  edi, 0xF00
+    mov  edx, 0x00                       ; parameter: vendor id
+    call hda_verb
+    mov  [rel au_codec_vid], eax
+    cmp  eax, -1
+    je   .fail
+    call hda_walk
+    mov  eax, 1
+    pop  r12
+    pop  rbx
+    ret
+.fail:
+    xor  eax, eax
+    pop  r12
+    pop  rbx
+    ret
+
+; hda_verb: esi = nid, edi = 12-bit verb (or 4-bit verb << 8 for 16-bit
+; payloads: pass edi = verb4 << 8 and edx = 16-bit payload), edx = payload.
+; → eax = response, or -1 on timeout
+hda_verb:
+    push rbx
+    push rcx
+    push r8
+    mov  rbx, [rel au_bar]
+    mov  eax, [rel au_cad]
+    shl  eax, 28
+    mov  ecx, esi
+    shl  ecx, 20
+    or   eax, ecx
+    mov  ecx, edi
+    shl  ecx, 8
+    or   eax, ecx
+    or   eax, edx
+    mov  ecx, [rel au_corbwp]
+    inc  ecx
+    and  ecx, 255
+    mov  [rel au_corbwp], ecx
+    mov  r8d, AU_CORB
+    mov  [r8 + rcx*4], eax
+    mov  [rbx + HDA_CORBWP], cx
+    mov  ecx, 4000000
+.w:
+    movzx eax, word [rbx + HDA_RIRBWP]
+    and  eax, 255
+    cmp  eax, [rel au_rirbrp]
+    jne  .got
+    dec  ecx
+    jnz  .w
+    mov  eax, -1
+    jmp  .x
+.got:
+    mov  ecx, [rel au_rirbrp]
+    inc  ecx
+    and  ecx, 255
+    mov  [rel au_rirbrp], ecx
+    mov  r8d, AU_RIRB
+    mov  eax, [r8 + rcx*8]
+    mov  byte [rbx + HDA_RIRBSTS], 5     ; clear, so the response count restarts
+.x:
+    pop  r8
+    pop  rcx
+    pop  rbx
+    ret
+
+hda_param:                               ; esi = nid, edx = parameter → eax
+    mov  edi, 0xF00
+    jmp  hda_verb
+
+; hda_walk: find the audio function group, DAC, ADC, output and input pins
+hda_walk:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov  dword [rel au_dac], 0
+    mov  dword [rel au_adc], 0
+    mov  dword [rel au_opin], 0
+    mov  dword [rel au_ipin], 0
+    xor  esi, esi
+    mov  edx, 0x04                       ; subordinate node count
+    call hda_param
+    mov  r12d, eax
+    shr  r12d, 16
+    and  r12d, 0xFF                      ; first FG
+    movzx r13d, al                       ; count
+.fg:
+    test r13d, r13d
+    jz   .x
+    mov  esi, r12d
+    mov  edx, 0x05                       ; function group type
+    call hda_param
+    and  eax, 0xFF
+    cmp  eax, 1                          ; audio FG
+    je   .afg
+    inc  r12d
+    dec  r13d
+    jmp  .fg
+.afg:
+    mov  [rel au_afg], r12d
+    mov  esi, r12d
+    mov  edi, 0x705                      ; power D0
+    xor  edx, edx
+    call hda_verb
+    mov  esi, r12d
+    mov  edx, 0x04
+    call hda_param
+    mov  r13d, eax
+    shr  r13d, 16
+    and  r13d, 0xFF                      ; first widget
+    movzx r14d, al                       ; widget count
+.wg:
+    test r14d, r14d
+    jz   .x
+    mov  esi, r13d
+    mov  edx, 0x09                       ; audio widget caps
+    call hda_param
+    mov  ebx, eax
+    shr  ebx, 20
+    and  ebx, 15                         ; widget type
+    cmp  ebx, 0
+    jne  .n0
+    cmp  dword [rel au_dac], 0
+    jne  .nx
+    mov  [rel au_dac], r13d
+    jmp  .nx
+.n0:
+    cmp  ebx, 1
+    jne  .n1
+    cmp  dword [rel au_adc], 0
+    jne  .nx
+    mov  [rel au_adc], r13d
+    jmp  .nx
+.n1:
+    cmp  ebx, 4
+    jne  .nx
+    mov  esi, r13d
+    mov  edx, 0x0C                       ; pin caps
+    call hda_param
+    test eax, 1 << 4                     ; output capable
+    jz   .pi
+    cmp  dword [rel au_opin], 0
+    jne  .pi
+    mov  [rel au_opin], r13d
+    jmp  .nx
+.pi:
+    test eax, 1 << 5                     ; input capable
+    jz   .nx
+    cmp  dword [rel au_ipin], 0
+    jne  .nx
+    mov  [rel au_ipin], r13d
+.nx:
+    inc  r13d
+    dec  r14d
+    jmp  .wg
+.x:
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; hda_out_gain: esi = nid → eax = output amp offset (0 dB step). A widget
+; without its own amp caps (param 0x12 = 0) uses the function group's.
+hda_out_gain:
+    push rsi
+    mov  edx, 0x12
+    call hda_param
+    test eax, eax
+    jnz  .g
+    mov  esi, [rel au_afg]
+    mov  edx, 0x12
+    call hda_param
+.g:
+    and  eax, 0x7F
+    pop  rsi
+    ret
+
+; hda_fmt: au_rate → SDnFMT / converter format word (16-bit, 2 channels)
+hda_fmt:
+    mov  eax, 0x0011                     ; 48 kHz base, 16 bits, 2 ch
+    cmp  dword [rel au_rate], 44100
+    jne  .x
+    mov  eax, 0x4011                     ; 44.1 kHz base
+.x:
+    ret
+
+; hda_start: program DAC + pin, stream 0 with a 4-entry cyclic BDL, RUN
+hda_start:
+    push rbx
+    push r12
+    mov  rbx, [rel au_bar]
+    mov  r12d, [rel au_sd]
+    add  r12, rbx                        ; SD base
+    ; converter: stream tag 1, channel 0; format; power; amp unmute
+    mov  esi, [rel au_dac]
+    mov  edi, 0x705
+    xor  edx, edx
+    call hda_verb
+    mov  esi, [rel au_dac]
+    mov  edi, 0x706
+    mov  edx, 0x10
+    call hda_verb
+    call hda_fmt
+    mov  edx, eax
+    mov  esi, [rel au_dac]
+    mov  edi, 0x200                      ; set converter format (4-bit verb 2)
+    call hda_verb
+    mov  esi, [rel au_dac]
+    call hda_out_gain                    ; output amp caps → 0 dB offset
+    mov  edx, eax
+    or   edx, 0xB000                     ; output, left + right, unmuted
+    mov  esi, [rel au_dac]
+    mov  edi, 0x300
+    call hda_verb
+    mov  esi, [rel au_opin]
+    test esi, esi
+    jz   .nopin
+    mov  edi, 0x705
+    xor  edx, edx
+    call hda_verb
+    mov  esi, [rel au_opin]
+    mov  edi, 0x707                      ; pin control: out enable
+    mov  edx, 0x40
+    call hda_verb
+    mov  esi, [rel au_opin]
+    mov  edx, 0x09
+    call hda_param
+    test eax, 1 << 2                     ; pin has its own output amp?
+    jz   .nopin
+    mov  esi, [rel au_opin]
+    call hda_out_gain
+    mov  edx, eax
+    or   edx, 0xB000
+    mov  esi, [rel au_opin]
+    mov  edi, 0x300
+    call hda_verb
+.nopin:
+    ; stream reset
+    mov  eax, [r12 + SD_CTL]
+    and  eax, 0x00FFFFFF
+    or   eax, 1
+    mov  [r12 + SD_CTL], eax
+    mov  ecx, 1000000
+.s1:
+    test byte [r12 + SD_CTL], 1
+    jnz  .s1d
+    dec  ecx
+    jnz  .s1
+.s1d:
+    mov  eax, [r12 + SD_CTL]
+    and  eax, 0x00FFFFFE
+    mov  [r12 + SD_CTL], eax
+    mov  ecx, 1000000
+.s0:
+    test byte [r12 + SD_CTL], 1
+    jz   .s0d
+    dec  ecx
+    jnz  .s0
+.s0d:
+    ; BDL: 4 periods, each one entry
+    mov  rdi, AU_BDL
+    xor  ecx, ecx
+.bd:
+    mov  eax, ecx
+    imul eax, AU_PER
+    add  eax, AU_RING
+    mov  [rdi], rax
+    mov  dword [rdi + 8], AU_PER
+    mov  dword [rdi + 12], 0             ; no IOC: nothing interrupts
+    add  rdi, 16
+    inc  ecx
+    cmp  ecx, AU_NPER
+    jb   .bd
+    mov  dword [r12 + SD_BDPL], AU_BDL
+    mov  dword [r12 + SD_BDPU], 0
+    mov  dword [r12 + SD_CBL], AU_RINGSZ
+    mov  word [r12 + SD_LVI], AU_NPER - 1
+    call hda_fmt
+    mov  [r12 + SD_FMT], ax
+    ; CTL is written as one dword (some controllers, QEMU's among them,
+    ; decode only whole registers): stream tag 1 in bits 23:20, status
+    ; bits 28:26 written 1 to clear them, then RUN.
+    mov  eax, [r12 + SD_CTL]
+    and  eax, 0x000FFFFC
+    or   eax, 0x1C100000
+    mov  [r12 + SD_CTL], eax
+    or   eax, 2
+    and  eax, 0x00FFFFFF
+    mov  [r12 + SD_CTL], eax
+    pop  r12
+    pop  rbx
+    ret
+
+hda_stop:
+    mov  rax, [rel au_bar]
+    mov  ecx, [rel au_sd]
+    add  rax, rcx
+    mov  ecx, [rax + SD_CTL]
+    and  ecx, 0x00FFFFFD
+    mov  [rax + SD_CTL], ecx
+    ret
+
+hda_pos:                                 ; → eax = LPIB (bytes into the ring)
+    mov  rax, [rel au_bar]
+    mov  ecx, [rel au_sd]
+    mov  eax, [rax + rcx + SD_LPIB]
+    ret
+
+; ════════════════════════════════════════════════════════════════════════════
+; AC'97
+; ════════════════════════════════════════════════════════════════════════════
+ac97_init:
+    push rbx
+    mov  eax, [rel au_ac97_bdf]
+    call au_enable
+    mov  eax, [rel au_ac97_bdf]
+    mov  ecx, 0x10
+    call pci_rd32
+    and  eax, ~3
+    mov  [rel au_nam], eax
+    mov  eax, [rel au_ac97_bdf]
+    mov  ecx, 0x14
+    call pci_rd32
+    and  eax, ~3
+    mov  [rel au_nabm], eax
+    ; cold reset via global control, then codec register reset
+    mov  edx, [rel au_nabm]
+    add  edx, 0x2C
+    mov  eax, 2
+    out  dx, eax
+    mov  ecx, 100000
+.w:
+    mov  edx, [rel au_nabm]
+    add  edx, 0x30                       ; global status: primary codec ready
+    in   eax, dx
+    test eax, 1 << 8
+    jnz  .rdy
+    dec  ecx
+    jnz  .w
+.rdy:
+    mov  edx, [rel au_nam]
+    xor  eax, eax
+    out  dx, ax                          ; reset register
+    mov  edx, [rel au_nam]
+    add  edx, 0x02                       ; master volume: 0 dB, unmuted
+    xor  eax, eax
+    out  dx, ax
+    mov  edx, [rel au_nam]
+    add  edx, 0x18                       ; PCM out volume
+    mov  eax, 0x0808
+    out  dx, ax
+    mov  edx, [rel au_nam]
+    add  edx, 0x2A                       ; extended audio: VRA on
+    in   ax, dx
+    or   eax, 1
+    out  dx, ax
+    mov  edx, [rel au_nam]
+    add  edx, 0x2C                       ; front DAC rate
+    mov  eax, [rel au_rate]
+    out  dx, ax
+    mov  eax, 1
+    pop  rbx
+    ret
+
+ac97_start:
+    ; reset the PCM-out box, 32-entry BDL over the 4 periods, run
+    mov  edx, [rel au_nabm]
+    add  edx, 0x1B
+    mov  al, 2
+    out  dx, al
+    mov  ecx, 100000
+.r:
+    in   al, dx
+    test al, 2
+    jz   .rd
+    dec  ecx
+    jnz  .r
+.rd:
+    mov  rdi, AU_BDL97
+    xor  ecx, ecx
+.bd:
+    mov  eax, ecx
+    and  eax, AU_NPER - 1
+    imul eax, AU_PER
+    add  eax, AU_RING
+    mov  [rdi], eax
+    mov  word [rdi + 4], AU_PER/2        ; 16-bit samples
+    mov  word [rdi + 6], 0               ; no IOC, no BUP
+    add  rdi, 8
+    inc  ecx
+    cmp  ecx, 32
+    jb   .bd
+    mov  edx, [rel au_nabm]
+    add  edx, 0x10
+    mov  eax, AU_BDL97
+    out  dx, eax
+    mov  edx, [rel au_nabm]
+    add  edx, 0x15
+    mov  al, 31
+    out  dx, al                          ; LVI
+    mov  edx, [rel au_nabm]
+    add  edx, 0x1B
+    mov  al, 1
+    out  dx, al                          ; RUN
+    ret
+
+ac97_stop:
+    mov  edx, [rel au_nabm]
+    add  edx, 0x1B
+    xor  eax, eax
+    out  dx, al
+    ret
+
+ac97_pos:                                ; → eax = bytes into the 4-period ring
+    push rcx
+    push rdx
+.again:
+    mov  edx, [rel au_nabm]
+    add  edx, 0x14
+    in   al, dx                          ; CIV
+    movzx ecx, al
+    mov  edx, [rel au_nabm]
+    add  edx, 0x18
+    in   ax, dx                          ; PICB: samples left in this entry
+    movzx eax, ax
+    push rax
+    mov  edx, [rel au_nabm]
+    add  edx, 0x14
+    in   al, dx                          ; CIV again: PICB must belong to it
+    movzx edx, al
+    pop  rax
+    cmp  edx, ecx
+    jne  .again
+    add  eax, eax
+    neg  eax
+    add  eax, AU_PER
+    cmp  eax, AU_PER
+    jb   .o
+    xor  eax, eax
+.o:
+    mov  edx, ecx
+    and  edx, AU_NPER - 1
+    imul edx, AU_PER
+    add  eax, edx
+    ; keep the engine from reaching the last valid index
+    add  ecx, 30
+    and  ecx, 31
+    mov  edx, [rel au_nabm]
+    add  edx, 0x15
+    push rax
+    mov  al, cl
+    out  dx, al
+    pop  rax
+    pop  rdx
+    pop  rcx
+    ret
+
+; ════════════════════════════════════════════════════════════════════════════
+; PTT: RTS + DTR on the serial port's modem-control register
+; ════════════════════════════════════════════════════════════════════════════
+au_ptt:                                  ; eax = 1 key, 0 unkey
+    push rdx
+    push rcx
+    mov  ecx, eax
+    mov  edx, [rel au_ptt_port]
+    test edx, edx
+    jz   .x
+    add  edx, 4                          ; MCR
+    in   al, dx
+    and  al, ~3
+    test ecx, ecx
+    jz   .w
+    or   al, 3                           ; DTR | RTS
+.w:
+    out  dx, al
+    in   al, dx
+    movzx eax, al
+    mov  [rel au_mcr], eax
+    test ecx, ecx
+    jz   .x
+    mov  [rel au_mcr_on], eax
+.x:
+    pop  rcx
+    pop  rdx
+    ret
+
+; ════════════════════════════════════════════════════════════════════════════
+; au_play: run the generator for au_total frames through the selected card.
+; The fill happens inside the substrate tick loop: every poll iteration does
+; one phi_lattice_tick on the payload's lattice, reads the DMA position, and
+; refills each period the engine has finished. Underrun = the engine read past
+; what was written. → eax = underruns
+; ════════════════════════════════════════════════════════════════════════════
+au_play:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  dword [rel au_underruns], 0
+    mov  qword [rel au_polls], 0
+    mov  qword [rel au_gen_done], 0
+    ; prefill the whole ring
+    xor  r15d, r15d
+.pf:
+    mov  eax, r15d
+    imul eax, AU_PER
+    lea  rdi, [rax + AU_RING]
+    call au_fill_period
+    inc  r15d
+    cmp  r15d, AU_NPER
+    jb   .pf
+    mov  r12, AU_RINGSZ                  ; written (absolute bytes)
+    xor  r13d, r13d                      ; read (absolute bytes)
+    xor  r14d, r14d                      ; last ring position
+    mov  eax, 1
+    call au_ptt
+    cmp  dword [rel au_card], 2
+    je   .s97
+    call hda_start
+    jmp  .loop
+.s97:
+    call ac97_start
+.loop:
+    lea  rdi, [rel sub_lattice]          ; one substrate tick per poll
+    lea  rsi, [rel sub_lattice_tick]
+    call phi_lattice_tick
+    inc  qword [rel au_polls]
+    cmp  dword [rel au_card], 2
+    je   .p97
+    call hda_pos
+    jmp  .pos
+.p97:
+    call ac97_pos
+.pos:
+    mov  ecx, eax
+    sub  eax, r14d
+    jns  .d
+    add  eax, AU_RINGSZ
+.d:
+    mov  r14d, ecx
+    add  r13, rax                        ; engine's absolute read position
+    cmp  r13, r12
+    jbe  .nu
+    inc  dword [rel au_underruns]        ; engine passed the writer
+    mov  rax, r13
+    and  rax, ~(AU_PER - 1)
+    add  rax, AU_PER
+    mov  r12, rax
+.nu:
+    ; refill every period the engine has left behind
+    mov  rax, r12
+    sub  rax, r13
+    cmp  rax, AU_RINGSZ - AU_PER
+    ja   .chk
+    mov  rax, r12
+    and  eax, AU_RINGSZ - 1
+    lea  rdi, [rax + AU_RING]
+    call au_fill_period
+    add  r12, AU_PER
+    jmp  .nu
+.chk:
+    ; done when every generated frame has been read by the engine
+    mov  rax, [rel au_total]             ; + a silent tail, so the card's own
+    add  rax, [rel au_tail]              ;   output buffering drains before stop
+    shl  rax, 2
+    cmp  r13, rax
+    jb   .loop
+    cmp  dword [rel au_card], 2
+    je   .x97
+    call hda_stop
+    jmp  .end
+.x97:
+    call ac97_stop
+.end:
+    xor  eax, eax
+    call au_ptt
+    mov  eax, [rel au_underruns]
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; au_fill_period: rdi = destination. Generator frames while any remain,
+; silence after.
+au_fill_period:
+    push rbx
+    push r12
+    mov  rbx, rdi
+    mov  r12d, AU_PERFR
+    mov  rax, [rel au_total]
+    sub  rax, [rel au_gen_done]
+    jle  .sil
+    cmp  rax, r12
+    jae  .g
+    mov  r12d, eax
+.g:
+    mov  rdi, rbx
+    mov  ecx, r12d
+    call [rel au_gen]
+    add  [rel au_gen_done], r12
+    lea  rbx, [rbx + r12*4]
+    mov  eax, AU_PERFR
+    sub  eax, r12d
+    mov  r12d, eax
+.sil:
+    mov  rdi, rbx
+    mov  ecx, r12d
+    xor  eax, eax
+    rep  stosd
+    pop  r12
+    pop  rbx
+    ret
+
+; ════════════════════════════════════════════════════════════════════════════
+; generator: f0 calibration ladder. Rung k = f0·2^k for k = 0..6, each held
+; au_rung_frames frames, DDS phase in u32 turns, sine from field.asm's table.
+; f0 = 187.5 Hz → at 48 kHz the phase step is exactly 2^24 << k.
+; ════════════════════════════════════════════════════════════════════════════
+au_gen_ladder:                           ; rdi = dst, ecx = frames
+    push rbx
+    push r12
+    push r13
+    mov  rbx, rdi
+    mov  r12d, ecx
+.f:
+    test r12d, r12d
+    jz   .x
+    mov  rax, [rel au_lad_i]             ; generator frame index
+    sub  rax, [rel au_lead]
+    jae  .on
+    xor  eax, eax                        ; lead-in: silence while the card's
+    mov  [rbx], eax                      ;   output path opens
+    add  rbx, 4
+    inc  qword [rel au_lad_i]
+    dec  r12d
+    jmp  .f
+.on:
+    xor  edx, edx
+    mov  ecx, [rel au_rung_frames]
+    div  rcx                             ; rax = rung
+    cmp  eax, 6
+    jbe  .r
+    mov  eax, 6
+.r:
+    mov  [rel au_rung], eax
+    mov  r13d, [rel au_lad_phase]
+    mov  eax, r13d
+    call fx_sin
+    imul rax, 16383                      ; half scale
+    sar  rax, 30
+    mov  [rbx], ax
+    mov  [rbx + 2], ax
+    add  rbx, 4
+    mov  ecx, [rel au_rung]
+    mov  rax, [rel au_inc0]
+    shl  rax, cl
+    add  r13d, eax
+    mov  [rel au_lad_phase], r13d
+    inc  qword [rel au_lad_i]
+    dec  r12d
+    jmp  .f
+.x:
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+section .bss
+alignb 8
+au_bar:        resq 1
+au_gen:        resq 1
+au_total:      resq 1
+au_tail:       resq 1
+au_lead:       resq 1
+au_gen_done:   resq 1
+au_polls:      resq 1
+au_inc0:       resq 1
+au_lad_i:      resq 1
+au_lad_i0:     resq 1
+au_hda_bdf:    resd 1
+au_hda_id:     resd 1
+au_ac97_bdf:   resd 1
+au_ac97_id:    resd 1
+au_card:       resd 1                    ; 1 HDA, 2 AC'97
+au_rate:       resd 1
+au_gcap:       resd 1
+au_statests:   resd 1
+au_cad:        resd 1
+au_sd:         resd 1
+au_corbwp:     resd 1
+au_rirbrp:     resd 1
+au_codec_vid:  resd 1
+au_afg:        resd 1
+au_dac:        resd 1
+au_adc:        resd 1
+au_opin:       resd 1
+au_ipin:       resd 1
+au_nam:        resd 1
+au_nabm:       resd 1
+au_pt_used:    resd 1
+au_underruns:  resd 1
+au_ptt_port:   resd 1
+au_mcr:        resd 1
+au_mcr_on:     resd 1
+au_rung:       resd 1
+au_rung_frames: resd 1
+au_lad_phase:  resd 1
+au_bar64:      resb 1
+section .text

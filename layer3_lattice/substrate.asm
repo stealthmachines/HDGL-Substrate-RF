@@ -118,6 +118,13 @@ section .text
 %include "faces.asm"
 %include "face_shell.asm"
 
+; ── layer 7: soundcard DMA (bare metal only: port I/O and MMIO) ─────────────
+%ifdef HDGL_METAL
+section .text
+%include "hdgl_audio_dma.asm"
+%include "audio_shell.asm"
+%endif
+
 ; ════════════════════════════════════════════════════════════════════════════
 ; the seam: sub_run_layer / sub_sys / output
 ; ════════════════════════════════════════════════════════════════════════════
@@ -685,6 +692,22 @@ sub_dispatch:
     call chk_field
     jmp  .done
 .f5:
+%ifdef HDGL_METAL
+    lea  rdi, [rel c_audio]
+    call sub_word
+    test eax, eax
+    jz   .f6
+    call as_audio_cmd
+    jmp  .done
+.f6:
+    lea  rdi, [rel c_rf]
+    call sub_word
+    test eax, eax
+    jz   .f7
+    call as_rf_cmd
+    jmp  .done
+.f7:
+%endif
     lea  rdi, [rel c_ring]
     call sub_word
     test eax, eax
@@ -829,6 +852,8 @@ c_alpine:    db "alpine",0
 c_face:      db "face",0
 c_genome:    db "genome",0
 c_field:     db "field",0
+c_audio:     db "audio",0
+c_rf:        db "rf",0
 %ifdef HDGL_LINKED
 m_prompt:    db "Router64-RF> ",0
 m_unknown:   db "?",10,0

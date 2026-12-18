@@ -2,7 +2,7 @@
 # conscious_os_port self-test). `make` → build/hdgl_substrate_rf.img
 NASM ?= nasm
 INC  := -I layer0_ring/ -I layer1_precision/ -I layer2_field/ -I layer3_lattice/ -I layer4_flash/ \
-        -I layer5_genome/ -I layer6_face/ -I layer6_face/dialects/
+        -I layer5_genome/ -I layer6_face/ -I layer6_face/dialects/ -I layer7_audio_dma/
 SRC  := $(wildcard layer*/*.asm layer6_face/dialects/*.asm)
 B    := build
 SUB_LBA     := 256
@@ -57,7 +57,10 @@ gate1: all
 gate2: all
 	sh tests/gate2.sh
 
+gate3: all
+	sh tests/gate3.sh
+
 qemu: $(B)/hdgl_substrate_rf.img
 	qemu-system-x86_64 -drive file=$<,format=raw,if=ide -m 128M -serial stdio -display none -no-reboot
 
-.PHONY: all gate1 gate2 qemu
+.PHONY: all gate1 gate2 gate3 qemu

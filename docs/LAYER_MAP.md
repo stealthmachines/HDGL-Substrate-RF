@@ -23,7 +23,7 @@ combined-substrate.zip` (water_glyphs2, flash, Universal-Translator, ...).
 | 6 Face | `layer6_face/face_operator.asm` (C kept as spec) | Universal-Translator `core/` | `face_realize`, `face_tick`, `face_tick_steps`, `face_tick_observe`, `face_settle`, `face_checkpoint`, `face_genome`, `face_key`, `face_phi_hash`; FaceNode layout `FN_*` | Gate 2 done; tick-for-tick identical to the C (tests/face_ref.c) |
 | 6 Face | `layer6_face/dialects/faces.asm` (C dialects kept as reference) | Universal-Translator | C64: `$0326` CHROUT, `$0277` KEYD, `$C6` NDX, `$0400` screen, `$D3/$D6` cursor, `$A0-$A2` jiffy; Alpine: lattice-derived console | Gate 2 done: native asm, no 6502 emulation, no ROMs, no Linux kernel |
 | 6 Face | `layer6_face/face_shell.asm` | new | `c64`, `alpine`, `face [settle]`, `genome`, `field`; checks `chk_field`, `chk_face` | Gate 2 |
-| 7 Audio DMA | `layer7_audio_dma/` | new | Intel HDA (PCI 04:03): GCTL.CRST, CORB/RIRB, BDL, LPIB polled; AC'97 (04:01) NAM/NABM, PICB | Gate 3 |
+| 7 Audio DMA | `layer7_audio_dma/hdgl_audio_dma.asm`, `audio_shell.asm` (new) | — | `au_probe` (PCI 0xCF8), `au_map_mmio` (2 MB UC pages above the first GB), `hda_init` (CRST, CORB/RIRB, `hda_verb`, `hda_walk`), `hda_start` (cyclic 4-entry BDL, stream tag 1, 48 k / 44.1 k), `ac97_init`/`ac97_start` (NAM/NABM, VRA, 32-entry BDL), `au_play` (poll LPIB or CIV/PICB inside the `phi_lattice_tick` loop, refill, count underruns), `au_ptt` (MCR RTS+DTR), `au_gen_ladder` (DDS, step 2^24·2^k at 48 kHz) | Gate 3 done |
 | 7 NIC ref | `layer7_audio_dma/hdgl_nic.asm` | HDGL-fabric-0.2 | `.nic_init`, `.nic_tx`, `.nic_rx`, `.nic_tx_zchg` (RCTL 0x8802) | reference |
 | 8 RF modem | `layer8_rf_modem/hdgl_analog_fabric_radio.hdgl` | golden-dome 02 | Schumann / subharmonic ladder spec | Gate 4 |
 | 8 RF modem | ladder (S0..S6, f_k = f0·2^k, w_k = Ω(f_k), detector bank) | forum /t/437 posts 27-32 | — | Gate 4. `ladder_mod.py` / `ladder_detect.py` were not found in any repo, archive or forum post; the modem follows the S0–S6 octave ladder described in /t/437 |
@@ -42,6 +42,8 @@ combined-substrate.zip` (water_glyphs2, flash, Universal-Translator, ...).
 | 0x50000 | phi-bridge mailbox |
 | 0x60000-0x6FFFF | substrate payload (layers 0,1,3,4 …), header `HDGLSUB1` |
 | 0x101010 / 0x101020 | router64 phi-tick / 128-slot lattice |
+| 0x1600000 | soundcard DMA: CORB, RIRB, BDLs, 16 KB ring |
+| 0x1700000 | page tables for MMIO above 1 GB |
 | 0x1800000 | C64 face guest address space (64 KB) |
 | 0x2000000 | phi_pool basin arrays (~19 MB; needs ≥ 64 MB RAM) |
 | 0x105000 | router64 LAT4096 |

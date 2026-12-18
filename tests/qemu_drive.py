@@ -15,7 +15,7 @@ def main():
     cmd = ["qemu-system-x86_64", "-display", "none", "-no-reboot", "-monitor", "none",
            "-snapshot", "-drive", f"file={img},format=raw,if=ide", "-serial", "stdio"]
     cmd += extra if extra else ["-m", "128"]
-    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL)
+    p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(os.environ["QD_STDERR"], "wb") if os.environ.get("QD_STDERR") else subprocess.DEVNULL)
     buf = bytearray()
     prompts = (b"Router64-RF> ", b"c64> ", b"alpine> ")
 
@@ -40,7 +40,10 @@ def main():
             p.stdin.write(bytes([ch])); p.stdin.flush(); time.sleep(0.01)
         limit = 1800 if ln.startswith("genome") else 120
         ok = wait_prompt(start + len(ln), limit)
-    p.kill(); p.wait()
+    time.sleep(1.0)                      # let the audio backend drain
+    p.terminate()
+    try: p.wait(timeout=10)
+    except subprocess.TimeoutExpired: p.kill(); p.wait()
     open(log, "wb").write(bytes(buf))
     sys.exit(0 if ok else 1)
 

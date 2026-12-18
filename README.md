@@ -9,6 +9,7 @@ layers as one flat payload. Built with `nasm` and `ld` only.
     make                 # build/hdgl_substrate_rf.img (1 MB raw disk)
     make gate1           # hosted proofs + 18 QEMU hardware profiles
     make gate2           # genome basin + faces, hosted and in QEMU
+    make gate3           # soundcard ladder into rf_out.wav (HDA + AC'97, QEMU)
     make qemu            # boot it; serial console on stdio
 
 Write to a USB stick / CF / mSATA (whole device, not a partition):
@@ -30,6 +31,8 @@ Serial console: first UART found, 9600 8N1, prompt `Router64-RF>`.
 | `c64` | Layer 6: enter the C64 face. Lines go to the face until `exit` |
 | `alpine` | Layer 6: enter the Alpine face. Lines go to the face until `exit` |
 | `face [settle]` | status of both faces; `settle` runs observe/settle until each face's lattice makes its next UNLOCK→LOCK edge and prints the checkpoint (core / dna / combined φ-hashes) |
+| `audio` | Layer 7: find the soundcard (PCI 04:03 Intel HDA, else 04:01 AC'97), reset it, walk the HDA codec (AFG, DAC, ADC, pins); prints what it found |
+| `rf cal [44] [ac97]` | Layer 7: plays the S0..S6 calibration ladder (f0 = 187.5 Hz × 2^k, 0.25 s each, after 0.25 s lead-in) at 48 kHz (or 44.1 kHz), 16-bit stereo, through a cyclic DMA ring that is refilled by polling the position register inside the lattice tick loop; PTT = RTS+DTR on the console UART while playing; reports underruns |
 | `substrate` | all boot checks (L0, L1, L2, L3, L4, L6) |
 
 ### What the faces are
@@ -60,7 +63,17 @@ All Router64 v0.4 commands are unchanged (`help` lists them).
 |---|---|
 | 1 Ring & substrate boot | passes: `tests/gate1.sh` |
 | 2 Genome + faces | passes: `tests/gate2.sh` (and Gate 1 still passes with layers 2, 5, 6 in) |
-| 3 Audio DMA + carrier | not started |
+| 3 Audio DMA + carrier | passes: `tests/gate3.sh` (HDA ICH6/ICH9, three codecs, AC'97, 48 k and 44.1 k, 128 MB and 3 GB) |
 | 4 RF loopback + SQL | not started |
+
+### Hearing it in QEMU
+
+    qemu-system-x86_64 -drive file=build/hdgl_substrate_rf.img,format=raw -m 128 \
+      -serial stdio -display none \
+      -audiodev wav,id=snd0,path=rf_out.wav,out.frequency=48000 \
+      -device intel-hda -device hda-duplex,audiodev=snd0
+    Router64-RF> rf cal
+
+(`-device AC97,audiodev=snd0` instead of the two HDA devices for AC'97.)
 
 See `docs/LAYER_MAP.md` for the file/symbol map and memory map.
