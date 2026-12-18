@@ -170,16 +170,6 @@ All Router64 v0.4 commands are unchanged (`help` lists them).
   between them only as sound on a cable. In Gate 5 that cable is a host
   audio server that resamples it twice; on the bench it is the 3.5 mm cord.
 
-### Two machines, one cable
-
-    # machine A (or Windows QEMU, -audiodev dsound): line-out
-    Router64-RF> rf send 1
-    # machine B: line-in, start first
-    Router64-RF> rf recv 30
-
-On the H81 the HD Audio controller must be enabled in the BIOS (`audio pci`
-says so if the chipset has it switched off). Cable: sender green (line-out)
-→ receiver blue (line-in) or pink (mic).
 * **flash_capture** per frame n: (a, b) = FIRE^n of L4's boot-entropy seed,
   k = ⌊Λφ(a)⌋, N = b² + ab − a² (alternates sign, |N| conserved),
   r = {Λφ(a)}·10^6. Λφ is computed exactly up to n = 40; past that it is
@@ -189,6 +179,44 @@ says so if the chipset has it switched off). Cable: sender green (line-out)
   on); the payload stays integer only.
 
 See `docs/LAYER_MAP.md` for the file/symbol map and memory map.
+
+## Bench status (2026-12-18) and the next test
+
+**Where it stands**
+* Boots on the H81 Pro BTC from USB (gate4c and later) and in QEMU on Windows.
+* H81 sound works since gate5b: Intel HDA 8086:8C20 at 0:27.0, Realtek
+  ALC662 codec (vendor 0x10EC0662), DAC nid 2 → out pin nid 20 (green);
+  `rf cal` plays S0..S6 with 0 underruns. (Fix: the Intel chipset only sees
+  the CPU's cache when snooping is switched on, DEVC bit 11; QEMU hides this.)
+* Line-in receiver `rf recv` (Gate 5) passes between two QEMUs joined by an
+  audio cable; not yet tried on a real cable.
+
+**The real-cable test.** Both ends run this OS, no Windows program in the
+signal path. QEMU on Windows (`dsound`) plays to and records from Windows'
+*default* playback and recording devices, set in Windows Sound settings.
+
+1. H81 → Windows (cable: H81 green → Roxio USB "Line" input). Set
+   "Line (Roxio Video Capture USB)" as the default recording device, then:
+
+       & "C:\Program Files\qemu\qemu-system-x86_64.exe" -drive file=build\hdgl_substrate_rf.img,format=raw `
+         -m 256 -snapshot -audiodev dsound,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0
+       Router64-RF> rf recv 60        # in the QEMU window, first
+       Router64-RF> rf send 1         # then on the H81 keyboard
+
+   QEMU should print `[rx] heard ...` and `rf frame 1: ... reconstructed bit-exact`.
+2. Windows → H81 (cable: Windows green → H81 **blue** line-in; `rf recv`
+   picks the Line In jack first, then the mic). Default playback device =
+   the Windows green jack. Type `rf recv 60` on the H81, then `rf send 2`
+   in Windows QEMU.
+3. If nothing is heard: `[rx] heard N frames, peak level P`. P near 0 = no
+   signal (wrong jack/default device, volume); "a signal, but no good frame"
+   = too loud (clipping) or too quiet: change the Windows volume and retry.
+
+**After that**: Overlord's raw-Ethernet protocol inside the OS (RTL8168 at
+H81 3:0.0 ↔ Windows "Ethernet 8"), as a sealed hatch removable for the final
+immutable build; faces private per key, handed off ZCHG-hole style. Windows
+bench: QEMU 11.1 (not on PATH, use the full path), Npcap running, scapy only
+in Python 3.13, Roxio video driver failed to install (audio works).
 
 ## Licensing
 
