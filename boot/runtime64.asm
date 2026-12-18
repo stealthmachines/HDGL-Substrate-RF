@@ -240,7 +240,7 @@ runtime_entry:
 .cs_done:
     pop  rax
     pop  rdx
-    ret
+    jmp  .vga_putc               ; the same character on the screen
 
 .com1_str:
     push rax
@@ -257,24 +257,164 @@ runtime_entry:
     pop  rax
     ret
 
-.com1_recv:
+.com1_recv:                     ; next key: serial line OR the PC keyboard
     push rdx
+.cr_poll:
     mov  rdx, [.com_base]
     test rdx, rdx
-    jz   .cr_spin
-    push rdx
+    jz   .cr_kbd
     add  rdx, 5
-.cr_w:
     in   al, dx
+    cmp  al, 0xFF               ; no UART there (floating bus)
+    je   .cr_kbd
     test al, 0x01
-    jz   .cr_w
-    pop  rdx
+    jz   .cr_kbd
+    sub  rdx, 5
     in   al, dx
     pop  rdx
     ret
-.cr_spin:
-    hlt
-    jmp  .cr_spin
+.cr_kbd:
+    call .kbd_poll
+    test al, al
+    jz   .cr_poll
+    pop  rdx
+    ret
+
+; ── PC keyboard, polled (8042 port 0x60/0x64, scan set 1 as the BIOS left
+;    it; USB keyboards appear here through the BIOS's legacy emulation).
+;    al = ASCII, or 0 if no key is ready. No IRQ.
+.kbd_shift  db 0
+.kbd_poll:
+    push rbx
+    in   al, 0x64
+    test al, 0x01               ; output buffer full?
+    jz   .kp_none
+    test al, 0x20               ; from the mouse: drop it
+    jnz  .kp_drop
+    in   al, 0x60
+    cmp  al, 0x2A               ; shift down
+    je   .kp_sd
+    cmp  al, 0x36
+    je   .kp_sd
+    cmp  al, 0xAA               ; shift up
+    je   .kp_su
+    cmp  al, 0xB6
+    je   .kp_su
+    test al, 0x80               ; other releases, E0 prefixes
+    jnz  .kp_none
+    cmp  al, 0x3A
+    jae  .kp_none
+    movzx ebx, al
+    cmp  byte [.kbd_shift], 0
+    jne  .kp_s
+    mov  al, [.kbd_map + rbx]
+    jmp  .kp_x
+.kp_s:
+    mov  al, [.kbd_map_s + rbx]
+    jmp  .kp_x
+.kp_sd:
+    mov  byte [.kbd_shift], 1
+    jmp  .kp_none
+.kp_su:
+    mov  byte [.kbd_shift], 0
+    jmp  .kp_none
+.kp_drop:
+    in   al, 0x60
+.kp_none:
+    xor  eax, eax
+.kp_x:
+    pop  rbx
+    ret
+.kbd_map   db 0,27,'1234567890-=',8,9,'qwertyuiop[]',13,0,'asdfghjkl;',39,'`',0,92,'zxcvbnm,./',0,'*',0,' '
+.kbd_map_s db 0,27,'!@#$%^&*()_+',8,9,'QWERTYUIOP{}',13,0,'ASDFGHJKL:"~',0,'|ZXCVBNM<>?',0,'*',0,' '
+
+; ── VGA text console (80x25 at 0xB8000, as the BIOS left it): every
+;    character the console sends is mirrored here, so the machine is usable
+;    with a monitor (or HDMI/AV → RF modulator → TV) and no serial cable.
+.vga_row    db 0
+.vga_col    db 0
+.vga_used   db 0
+.vga_putc:
+    push rax
+    push rcx
+    push rdx
+    push rdi
+    push rsi
+    cmp  byte [.vga_used], 0     ; first character: clear the BIOS's screen
+    jne  .vg_go
+    mov  byte [.vga_used], 1
+    push rax
+    mov  rdi, 0xB8000
+    mov  rax, 0x0A200A200A200A20
+    mov  ecx, 80*25*2/8
+    rep  stosq
+    pop  rax
+.vg_go:
+    cmp  al, 13
+    je   .vg_cr
+    cmp  al, 10
+    je   .vg_lf
+    cmp  al, 8
+    je   .vg_bs
+    cmp  al, 32
+    jb   .vg_x
+    movzx ecx, byte [.vga_row]
+    imul ecx, ecx, 80
+    movzx edx, byte [.vga_col]
+    add  ecx, edx
+    mov  ah, 0x0A               ; light green on black
+    mov  [0xB8000 + rcx*2], ax
+    inc  byte [.vga_col]
+    cmp  byte [.vga_col], 80
+    jb   .vg_cur
+    mov  byte [.vga_col], 0
+    jmp  .vg_nl
+.vg_cr:
+    mov  byte [.vga_col], 0
+    jmp  .vg_cur
+.vg_bs:
+    cmp  byte [.vga_col], 0
+    je   .vg_cur
+    dec  byte [.vga_col]
+    jmp  .vg_cur
+.vg_lf:
+    mov  byte [.vga_col], 0
+.vg_nl:
+    inc  byte [.vga_row]
+    cmp  byte [.vga_row], 25
+    jb   .vg_cur
+    mov  byte [.vga_row], 24
+    mov  rsi, 0xB8000 + 160     ; scroll one line
+    mov  rdi, 0xB8000
+    mov  ecx, 80*24*2/8
+    rep  movsq
+    mov  rax, 0x0A200A200A200A20
+    mov  ecx, 80*2/8
+    rep  stosq
+.vg_cur:
+    movzx ecx, byte [.vga_row]   ; hardware cursor
+    imul ecx, ecx, 80
+    movzx eax, byte [.vga_col]
+    add  ecx, eax
+    mov  dx, 0x3D4
+    mov  al, 0x0F
+    out  dx, al
+    inc  dx
+    mov  al, cl
+    out  dx, al
+    dec  dx
+    mov  al, 0x0E
+    out  dx, al
+    inc  dx
+    mov  al, ch
+    out  dx, al
+.vg_x:
+    pop  rsi
+    pop  rdi
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
 
 ; ── BOOT SEQUENCE — Omega graph evolution ────────────────────────────────
 ; Omega node (128 bytes):

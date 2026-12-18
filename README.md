@@ -45,7 +45,22 @@ Write to a USB stick / CF / mSATA (whole device, not a partition):
 
     dd if=build/hdgl_substrate_rf.img of=/dev/sdX bs=512 oflag=sync
 
-Serial console: first UART found, 9600 8N1, prompt `Router64-RF>`.
+Console: the screen (VGA text, 80×25) and the PC keyboard (USB keyboards
+work through the BIOS's legacy emulation), and also the first UART found
+(9600 8N1) when there is one. Prompt `Router64-RF>`. A monitor and a
+keyboard are enough; through an HDMI → AV converter or RF modulator the
+console shows on an analog TV.
+
+### Run it yourself in QEMU (Windows)
+
+Install QEMU for Windows, then in the folder with the image:
+
+    qemu-system-x86_64 -drive file=hdgl_substrate_rf.img,format=raw -m 256 ^
+      -audiodev dsound,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0
+
+A window opens with the console; click into it and type (`rf cal`, `rf send 1`
+play the tones through your speakers). Add `-snapshot` to keep the image file
+unchanged.
 
 ## Shell commands added by the substrate
 
