@@ -4,6 +4,31 @@ One bare-metal x86-64 image built from the HDGL repos: the Router64 boot
 chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
 layers as one flat payload. Built with `nasm` and `ld` only.
 
+## What it is, at the macro level
+
+A whole computer, from power-on to radio, written as one stack of the HDGL
+pieces and nothing else: no Linux, no libc, no interrupts, no privilege rings,
+no third-party code in the image.
+
+    BIOS → Router64 boot chain (long mode, 1 GB identity map, serial shell)
+      L0 Z[φ] ring · L1 float4096 · L2 fixed-point field · L3 128-slot phi-lattice
+      L4 flash ladder · L5 64³ genome basin · L6 faces (C64, Alpine)
+      L7 soundcard DMA (Intel HDA / AC'97, polled) · L8 octave-ladder modem
+      store: HDGL-SQL (signed statements) on the same disk
+
+* **One clock**: everything runs inside the lattice tick loop. The soundcard
+  is polled on each tick instead of interrupting the CPU.
+* **Faces, not emulators**: a guest OS is a projection onto the lattice
+  (the C64's memory contract, an Alpine-style console). No CPU is emulated.
+* **The sound card is the radio**: ΔΩ packets (ZCHG-hole's predictive
+  residual coder) go out as seven octave tones S0..S6, with PTT keyed on the
+  serial port's RTS/DTR, so the line-out can feed a transmitter. (Tested in
+  QEMU only: no real DAC → radio → ADC path yet.) Stored frames carry their
+  flash (k, N, r) coordinates.
+* **Every gate is checked against the originals**: the asm ports are
+  compared byte for byte or tick for tick with the C/asm they came from
+  (`tests/gate1.sh` … `gate4.sh`).
+
 ## Build and run
 
     make                 # build/hdgl_substrate_rf.img (40 MB raw disk: boot, payload, HDGL-SQL store)
@@ -115,3 +140,13 @@ All Router64 v0.4 commands are unchanged (`help` lists them).
   on); the payload stays integer only.
 
 See `docs/LAYER_MAP.md` for the file/symbol map and memory map.
+
+## Licensing
+
+LICENSING - ALL LICENSING, AS APPLICABLE, for original authors retain their original licensing.
+
+All other files at time of publication of this repo remain property of ZCHG.org persuant but not limited to - https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
+
+This repo does not have the authority to usurp its parent licensing, that of https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
+
+(Also in `LICENSE`.)
