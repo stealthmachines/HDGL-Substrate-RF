@@ -11,7 +11,7 @@ ok()  { pass=$((pass+1)); echo "  ok    $1"; }
 bad() { fail=$((fail+1)); echo "  FAIL  $1"; }
 prof() { # name rate shell-cmd qemu-args...
   n=$1; r=$2; c=$3; shift 3
-  w=$B/rf_out_$(echo "$n" | tr -c 'A-Za-z0-9' _).wav; rm -f "$w"
+  w=$B/rf_out_$(printf '%s' "$n" | tr -c 'A-Za-z0-9' _).wav; rm -f "$w"
   python3 tests/qemu_drive.py $IMG $B/gate3.raw "$c" "$c" -- -audiodev wav,id=snd0,path=$w,out.frequency=$r,out.channels=2 "$@"
   t=$(tr -d '\r' < $B/gate3.raw)
   u=$(echo "$t" | grep -c "underruns 0$")
