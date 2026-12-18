@@ -14,9 +14,11 @@ as_card:
     cmp  dword [rel au_hda_bdf], -1
     je   .try97
     mov  dword [rel au_card], 1
+    mov  dword [rel au_hda_step], 0
     call hda_init
     test eax, eax
     jnz  .ok
+    call as_hda_why
 .try97:
     cmp  dword [rel au_ac97_bdf], -1
     je   .none
@@ -25,13 +27,70 @@ as_card:
     test eax, eax
     jnz  .ok
 .none:
+    cmp  dword [rel au_hda_step], 0
+    jne  .nopci                          ; an HDA is there and said why above
     lea  rsi, [rel as_m_none]
     call sub_puts
     call as_pci_list                     ; show what the machine does have
+.nopci:
     xor  eax, eax
     ret
+
 .ok:
     mov  eax, 1
+    ret
+
+; as_hda_why: the HDA controller is there but did not start; say where
+as_hda_why:
+    push rbx
+    lea  rsi, [rel as_m_hda]
+    call sub_puts
+    mov  eax, [rel au_hda_id]
+    and  eax, 0xFFFF
+    call as_hex4
+    mov  al, ':'
+    call sub_putc
+    mov  eax, [rel au_hda_id]
+    shr  eax, 16
+    call as_hex4
+    lea  rsi, [rel as_m_at]
+    call sub_puts
+    mov  eax, [rel au_hda_bdf]
+    call as_bdf
+    lea  rsi, [rel as_m_bar]
+    call sub_puts
+    mov  rax, [rel au_bar]
+    call sub_puthex32
+    lea  rsi, [rel as_m_why0]
+    call sub_puts
+    mov  eax, [rel au_hda_step]
+    lea  rsi, [rel as_m_why1]
+    cmp  eax, 1
+    je   .p
+    lea  rsi, [rel as_m_why2]
+    cmp  eax, 2
+    je   .p
+    lea  rsi, [rel as_m_why3]
+    cmp  eax, 3
+    je   .p
+    lea  rsi, [rel as_m_why4]
+.p: call sub_puts
+    lea  rsi, [rel as_m_why5]
+    call sub_puts
+    mov  rbx, [rel au_bar]
+    mov  eax, [rbx + HDA_GCTL]
+    call sub_puthex32
+    lea  rsi, [rel as_m_why6]
+    call sub_puts
+    mov  eax, [rel au_statests]
+    call as_hex4
+    lea  rsi, [rel as_m_why7]
+    call sub_puts
+    mov  eax, [rel au_codec_vid]
+    call sub_puthex32
+    mov  al, 10
+    call sub_putc
+    pop  rbx
     ret
 
 as_bdf:                                  ; eax = bdf → "bb:dd.f"
@@ -359,6 +418,14 @@ as_rf_cmd:
 section .rodata
 as_m_none:  db "[audio] no Intel HDA (04:03) or AC'97 (04:01) controller found",10,0
 as_m_hda:   db "[audio] Intel HDA ",0
+as_m_why0:  db 10,"        did not start: ",0
+as_m_why1:  db "controller stays in reset (GCTL.CRST)",0
+as_m_why2:  db "no codec announced itself (STATESTS 0): nothing on the HD Audio link?",0
+as_m_why3:  db "codec does not answer commands (CORB/RIRB)",0
+as_m_why4:  db "codec has no audio function group",0
+as_m_why5:  db 10,"        GCTL ",0
+as_m_why6:  db "  STATESTS ",0
+as_m_why7:  db "  codec vendor ",0
 as_m_pci:   db "[pci] functions present (bus:dev.fn vendor:device class):",10,0
 as_m_cls:   db "  class ",0
 as_m_fd:    db "[pci] Intel chipset Function Disable (RCBA+0x3418) = ",0

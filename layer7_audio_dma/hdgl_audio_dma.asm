@@ -225,8 +225,35 @@ au_pt_alloc:                             ; → rax = zeroed 4 KB page
 hda_init:
     push rbx
     push r12
+    mov  dword [rel au_hda_step], 0
+    mov  dword [rel au_statests], 0
+    mov  dword [rel au_codec_vid], 0
     mov  eax, [rel au_hda_bdf]
     call au_enable
+    ; Intel chipset HD Audio (PCH): DMA is not snooped unless asked, so the
+    ; controller would read stale CORB/BDL lines out of memory while ours sit
+    ; in the CPU cache. Clear DEVC (0x78) bit 11 NSNPEN and TCSEL (0x44) 2:0,
+    ; as the PCH datasheet says. QEMU snoops anyway.
+    cmp  word [rel au_hda_id], 0x8086
+    jne  .nointel
+    mov  eax, [rel au_hda_bdf]
+    mov  ecx, 0x78
+    call pci_rd32
+    mov  esi, eax
+    and  esi, ~(1 << 11)
+    and  esi, 0xFFFF                     ; DEVS (upper half) written as 0
+    mov  eax, [rel au_hda_bdf]
+    mov  ecx, 0x78
+    call pci_wr32
+    mov  eax, [rel au_hda_bdf]
+    mov  ecx, 0x44
+    call pci_rd32
+    mov  esi, eax
+    and  esi, ~7
+    mov  eax, [rel au_hda_bdf]
+    mov  ecx, 0x44
+    call pci_wr32
+.nointel:
     mov  eax, [rel au_hda_bdf]
     mov  ecx, 0x10
     call pci_rd32
@@ -257,6 +284,7 @@ hda_init:
     jnz  .r0
 .r0d:
     or   dword [rbx + HDA_GCTL], 1
+    mov  dword [rel au_hda_step], 1      ; 1: controller stays in reset
     mov  ecx, 1000000
 .r1:
     test dword [rbx + HDA_GCTL], 1
@@ -265,6 +293,7 @@ hda_init:
     jnz  .r1
     jmp  .fail
 .r1d:
+    mov  dword [rel au_hda_step], 2      ; 2: no codec announced itself
     mov  ecx, 4000000                    ; codecs announce themselves
 .st:
     movzx eax, word [rbx + HDA_STATESTS]
@@ -274,6 +303,11 @@ hda_init:
     jnz  .st
     jmp  .fail
 .std:
+    mov  ecx, 200000                     ; let every codec finish announcing
+.st2:
+    movzx eax, word [rbx + HDA_STATESTS]
+    dec  ecx
+    jnz  .st2
     mov  [rel au_statests], eax
     bsf  eax, eax
     mov  [rel au_cad], eax
@@ -331,14 +365,28 @@ hda_init:
     mov  dword [rel au_rirbrp], 0
     mov  byte [rbx + HDA_RIRBCTL], 2     ; DMA run (no interrupt enable)
     mov  byte [rbx + HDA_CORBCTL], 2     ; DMA run
-    ; codec: vendor id, function groups
+    ; codec: vendor id, function groups. Try each codec that announced
+    ; itself until one answers with an audio function group.
+    mov  dword [rel au_hda_step], 3      ; 3: codec does not answer verbs
+    mov  r12d, [rel au_statests]
+.cad:
+    test r12d, r12d
+    jz   .fail
+    bsf  eax, r12d
+    btr  r12d, eax
+    mov  [rel au_cad], eax
     xor  esi, esi                        ; nid 0
     mov  edi, 0xF00
     mov  edx, 0x00                       ; parameter: vendor id
     call hda_verb
     mov  [rel au_codec_vid], eax
     cmp  eax, -1
-    je   .fail
+    je   .cad
+    mov  dword [rel au_hda_step], 4      ; 4: codec has no audio function group
+    call hda_walk
+    cmp  dword [rel au_afg], 0
+    je   .cad
+    mov  dword [rel au_hda_step], 0
     call hda_walk
     mov  eax, 1
     pop  r12
@@ -373,6 +421,8 @@ hda_verb:
     mov  [rel au_corbwp], ecx
     mov  r8d, AU_CORB
     mov  [r8 + rcx*4], eax
+    clflush [r8 + rcx*4]
+    mfence
     mov  [rbx + HDA_CORBWP], cx
     mov  ecx, 4000000
 .w:
@@ -390,6 +440,8 @@ hda_verb:
     and  ecx, 255
     mov  [rel au_rirbrp], ecx
     mov  r8d, AU_RIRB
+    clflush [r8 + rcx*8]
+    mfence
     mov  eax, [r8 + rcx*8]
     mov  byte [rbx + HDA_RIRBSTS], 5     ; clear, so the response count restarts
 .x:
@@ -408,6 +460,7 @@ hda_walk:
     push r12
     push r13
     push r14
+    mov  dword [rel au_afg], 0
     mov  dword [rel au_dac], 0
     mov  dword [rel au_adc], 0
     mov  dword [rel au_opin], 0
@@ -1622,6 +1675,7 @@ au_card:       resd 1                    ; 1 HDA, 2 AC'97
 au_rate:       resd 1
 au_gcap:       resd 1
 au_statests:   resd 1
+au_hda_step:   resd 1
 au_cad:        resd 1
 au_sd:         resd 1
 au_corbwp:     resd 1
