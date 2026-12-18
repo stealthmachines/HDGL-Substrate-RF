@@ -693,9 +693,27 @@ hda_stop:
     ret
 
 hda_pos:                                 ; → eax = LPIB (bytes into the ring)
+    ; real Intel parts can return a passing value mid-update: read until
+    ; two reads agree and the value lies inside the ring
+    push rdx
+    push r8
     mov  rax, [rel au_bar]
     mov  ecx, [rel au_sd]
-    mov  eax, [rax + rcx + SD_LPIB]
+    lea  r8, [rax + rcx + SD_LPIB]
+    mov  ecx, 64
+.again:
+    mov  eax, [r8]
+    mov  edx, [r8]
+    cmp  eax, edx
+    jne  .n
+    cmp  eax, AU_RINGSZ
+    jb   .ok
+.n: dec  ecx
+    jnz  .again
+    xor  eax, eax
+.ok:
+    pop  r8
+    pop  rdx
     ret
 
 ; ════════════════════════════════════════════════════════════════════════════
@@ -1038,9 +1056,27 @@ hda_rec_stop:
     ret
 
 hda_rec_pos:                             ; → eax = LPIB of the capture stream
+    ; real Intel parts can return a passing value mid-update: read until
+    ; two reads agree and the value lies inside the ring
+    push rdx
+    push r8
     mov  rax, [rel au_bar]
     mov  ecx, [rel au_isd]
-    mov  eax, [rax + rcx + SD_LPIB]
+    lea  r8, [rax + rcx + SD_LPIB]
+    mov  ecx, 64
+.again:
+    mov  eax, [r8]
+    mov  edx, [r8]
+    cmp  eax, edx
+    jne  .n
+    cmp  eax, AU_RINGSZ
+    jb   .ok
+.n: dec  ecx
+    jnz  .again
+    xor  eax, eax
+.ok:
+    pop  r8
+    pop  rdx
     ret
 
 ; AC'97 capture: PCM In box (NABM + 0x00), record select line in, gain 0 dB

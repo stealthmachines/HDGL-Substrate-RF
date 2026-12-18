@@ -330,16 +330,35 @@ runtime_entry:
     je   .kp_su
     test al, 0x80               ; other releases, E0 prefixes
     jnz  .kp_none
-    cmp  al, 0x3A
-    jae  .kp_none
+    cmp  al, 0x3A               ; Caps Lock: toggles letters only
+    je   .kp_caps
+    ja   .kp_none
     movzx ebx, al
     cmp  byte [.kbd_shift], 0
     jne  .kp_s
     mov  al, [.kbd_map + rbx]
-    jmp  .kp_x
+    jmp  .kp_l
 .kp_s:
     mov  al, [.kbd_map_s + rbx]
+.kp_l:
+    cmp  al, 13                 ; Enter: forget shift, so a lost shift
+    jne  .kp_cl                 ;   release can't stick (a held shift
+    mov  byte [.kbd_shift], 0   ;   repeats its make code anyway)
     jmp  .kp_x
+.kp_cl:
+    cmp  byte [.kbd_caps], 0
+    je   .kp_x
+    mov  bl, al                 ; caps: swap the case of letters
+    or   bl, 0x20
+    cmp  bl, 'a'
+    jb   .kp_x
+    cmp  bl, 'z'
+    ja   .kp_x
+    xor  al, 0x20
+    jmp  .kp_x
+.kp_caps:
+    xor  byte [.kbd_caps], 1
+    jmp  .kp_none
 .kp_sd:
     mov  byte [.kbd_shift], 1
     jmp  .kp_none
@@ -353,6 +372,7 @@ runtime_entry:
 .kp_x:
     pop  rbx
     ret
+.kbd_caps  db 0
 .kbd_map   db 0,27,'1234567890-=',8,9,'qwertyuiop[]',13,0,'asdfghjkl;',39,'`',0,92,'zxcvbnm,./',0,'*',0,' '
 .kbd_map_s db 0,27,'!@#$%^&*()_+',8,9,'QWERTYUIOP{}',13,0,'ASDFGHJKL:"~',0,'|ZXCVBNM<>?',0,'*',0,' '
 
