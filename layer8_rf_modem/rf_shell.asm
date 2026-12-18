@@ -468,6 +468,8 @@ rf_cmd:
     je   .send
     cmp  word [r12], 'ge'
     je   .get
+    cmp  dword [r12], 'recv'
+    je   .recv
     cmp  word [r12], 'ca'
     jne  .h
     mov  rsi, r12
@@ -515,6 +517,10 @@ rf_cmd:
 .get:
     lea  rsi, [r12 + 3]
     call rf_get_cmd
+    jmp  .x
+.recv:
+    lea  rsi, [r12 + 4]
+    call rf_recv_cmd
 %endif
 .x:
     pop  r12
@@ -969,6 +975,189 @@ rf_nib:
     stc
     ret
 
+; rf_recv_cmd: rsi = "[secs] [ac97] [44]". Listens on the sound card's input
+; (line in, else mic): the samples the ADC wrote go to the same receiver.
+; First a quarter second of the line's own noise sets the onset level.
+rf_recv_cmd:
+    push rbx
+    push r12
+    call rf_parse_num
+    mov  ebx, eax
+    cmp  ebx, -1
+    jne  .o
+    mov  ebx, 20                         ; default: listen 20 s
+.o:
+    mov  r12, rsi
+    xor  ecx, ecx
+.op:
+    cmp  byte [r12], 0
+    je   .go
+    cmp  dword [r12], 'ac97'
+    jne  .o4
+    or   ecx, 1
+.o4:
+    cmp  word [r12], '44'
+    jne  .on
+    or   ecx, 2
+.on:
+    inc  r12
+    jmp  .op
+.go:
+    mov  r12d, ecx
+    mov  dword [rel au_rate], 48000
+    test r12d, 2
+    jz   .r
+    mov  dword [rel au_rate], 44100
+.r:
+    push rbx
+    mov  ebx, r12d
+    call as_card
+    pop  rbx
+    test eax, eax
+    jz   .x
+    call as_show
+    call rf_sh_init
+    mov  eax, [rel au_rate]
+    call rf_init
+    ; the line's own noise: a quarter second, nobody listening
+    mov  qword [rel au_rx], 0
+    mov  qword [rel au_rx_done], 0
+    mov  eax, [rel au_rate]
+    shr  eax, 2
+    mov  [rel au_rec_limit], rax
+    call au_record
+    test eax, eax
+    jz   .nocap
+    mov  eax, [rel au_peak]
+    mov  [rel rf_noise], eax
+    imul eax, eax, 4                     ; onset: 4 × the noise peak, ≥ 300
+    cmp  eax, 300
+    jae  .t
+    mov  eax, 300
+.t:
+    mov  [rel rf_onset], eax
+    lea  rsi, [rel rf_m_listen]
+    call sub_puts
+    mov  eax, [rel au_ipin_pick]
+    call sub_putdec
+    lea  rsi, [rel rf_m_kline]
+    cmp  dword [rel au_ipin_kind], 8
+    je   .k
+    lea  rsi, [rel rf_m_kmic]
+    cmp  dword [rel au_ipin_kind], 0xA
+    je   .k
+    lea  rsi, [rel rf_m_kother]
+.k:
+    call sub_puts
+    mov  eax, [rel rf_noise]
+    call sub_putdec
+    lea  rsi, [rel rf_m_onset]
+    call sub_puts
+    mov  eax, [rel rf_onset]
+    call sub_putdec
+    lea  rsi, [rel rf_m_for]
+    call sub_puts
+    mov  eax, ebx
+    call sub_putdec
+    lea  rsi, [rel rf_m_secs]
+    call sub_puts
+    ; listen
+    call rf_rx_reset
+    mov  dword [rel rf_rx_good], 0
+    mov  dword [rel au_peak], 0
+    lea  rax, [rel rf_rx_feed]
+    mov  [rel au_rx], rax
+    lea  rax, [rel rf_rx_isdone]
+    mov  [rel au_rx_done], rax
+    mov  eax, [rel au_rate]
+    imul rax, rbx
+    mov  [rel au_rec_limit], rax
+    call au_record
+    mov  qword [rel au_rx], 0
+    mov  qword [rel au_rx_done], 0
+    lea  rsi, [rel rf_m_heard]
+    call sub_puts
+    mov  rax, [rel au_rec_frames]
+    call sub_putdec
+    lea  rsi, [rel rf_m_peak]
+    call sub_puts
+    mov  eax, [rel au_peak]
+    call sub_putdec
+    mov  al, 10
+    call sub_putc
+    cmp  dword [rel rf_st], 0
+    jne  .some
+    lea  rsi, [rel rf_m_nothing]
+    call sub_puts
+    jmp  .x
+.some:
+    cmp  dword [rel rf_rx_good], 0
+    jne  .good
+    lea  rsi, [rel rf_m_rxbad]
+    call sub_puts
+    mov  eax, [rel rf_st]
+    call sub_putdec
+    lea  rsi, [rel rf_m_rxbad2]
+    call sub_puts
+    mov  eax, [rel rf_rxn]
+    call sub_putdec
+    lea  rsi, [rel rf_m_rxbad3]
+    call sub_puts
+    mov  eax, [rel rf_regs + RF_SNR]
+    shr  eax, 16
+    call sub_putdec
+    lea  rsi, [rel rf_m_db]
+    call sub_puts
+    mov  al, 10
+    call sub_putc
+    jmp  .x
+.good:
+    ; what came off the air, described the way rf send describes a frame
+    mov  rax, [rel rf_rx_symbol]
+    mov  [rel rf_cur], eax
+    movzx ecx, word [rel rf_rxb + 3]
+    mov  [rel rf_pktlen], ecx
+    lea  rsi, [rel rf_rxb + 13]
+    lea  rdi, [rel zd_pkt]
+    rep  movsb
+    mov  ecx, [rel rf_rxn]
+    mov  [rel rf_txn], ecx
+    lea  rsi, [rel rf_rxb]
+    lea  rdi, [rel rf_txb]
+    rep  movsb
+    mov  eax, [rel rf_rxn]
+    shl  eax, 3
+    add  eax, 6
+    xor  edx, edx
+    mov  ecx, 7
+    div  ecx
+    add  eax, RF_PRE + 2
+    mov  [rel rf_nsym], eax
+    movzx eax, byte [rel rf_rxb + 2]
+    mov  [rel rf_regs + RF_ATOM], eax
+    mov  eax, [rel rf_cur]
+    call rf_block                        ; the block that symbol stands for
+    call rf_verify
+    mov  ebx, eax
+    call rf_report
+    test ebx, ebx
+    jz   .x
+    call rf_store
+    jmp  .x
+.nocap:
+    lea  rsi, [rel rf_m_nocap]
+    call sub_puts
+.x:
+    pop  r12
+    pop  rbx
+    ret
+
+rf_rx_isdone:
+    xor  eax, eax
+    cmp  dword [rel rf_st], 5
+    sete al
+    ret
+
 ; rf_rx_feed: rsi = ring bytes the engine has consumed, ecx = frames
 rf_rx_feed:
     jmp  rf_demod_poll
@@ -1003,7 +1192,7 @@ rf_m_play2:  db ", receiver read ",0
 rf_m_play3:  db " samples from the ring",10,0
 rf_m_help:   db "rf loop [n] | rf regs"
 %ifdef HDGL_METAL
-             db " | rf send [n] [ac97] [44] | rf get [n] | rf cal [44] [ac97]"
+             db " | rf send [n] [ac97] [44] | rf recv [secs] [ac97] [44] | rf get [n] | rf cal [44] [ac97]"
 %endif
              db 10,0
 rf_m_fk:     db ", flash k=",0
@@ -1015,6 +1204,20 @@ rf_q_open:   db "sql open zchg-rf-link",0
 rf_q_create: db "sql CREATE TABLE IF NOT EXISTS rf (n INTEGER PRIMARY KEY, k INTEGER, nq INTEGER, r INTEGER, sym INTEGER, atom INTEGER, dlt TEXT)",0
 rf_q_ins:    db "sql INSERT OR REPLACE INTO rf VALUES (",0
 rf_q_sel:    db "sql SELECT k, nq, r, sym, atom, dlt FROM rf WHERE n = ",0
+rf_m_listen: db "[rx] listening on input pin ",0
+rf_m_kline:  db " (line in), noise peak ",0
+rf_m_kmic:   db " (mic), noise peak ",0
+rf_m_kother: db " (input), noise peak ",0
+rf_m_onset:  db ", onset level ",0
+rf_m_for:    db ", for up to ",0
+rf_m_secs:   db " s",10,0
+rf_m_heard:  db "[rx] heard ",0
+rf_m_peak:   db " frames, peak level ",0
+rf_m_nothing: db "[rx] no frame: nothing rose above the onset level",10,0
+rf_m_rxbad:  db "[rx] a signal, but no good frame (receiver state ",0
+rf_m_rxbad2: db ", bytes ",0
+rf_m_rxbad3: db ", preamble SNR ",0
+rf_m_nocap:  db "[rx] this card has no capture stream / ADC",10,0
 rf_m_nosql:  db "rf: no HDGL-SQL store in this runtime",10,0
 rf_m_notst:  db "rf: no store: ",0
 rf_m_above:  db "the runtime said why, above",0
@@ -1048,6 +1251,7 @@ rf_fk:       resq 1
 rf_fN:       resq 1
 rf_fr:       resq 1
 %ifdef HDGL_METAL
+rf_noise:    resd 1
 RF_SQLOUT    equ 2048
 rf_sqlok:    resd 1
 rf_sqln:     resd 1

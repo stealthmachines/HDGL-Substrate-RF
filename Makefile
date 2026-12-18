@@ -71,7 +71,10 @@ gate3: all
 gate4: all
 	sh tests/gate4.sh
 
+gate5: all
+	sh tests/gate5.sh
+
 qemu: $(B)/hdgl_substrate_rf.img
 	qemu-system-x86_64 -drive file=$<,format=raw,if=ide -m 128M -serial stdio -display none -no-reboot
 
-.PHONY: all gate1 gate2 gate3 gate4 qemu
+.PHONY: all gate1 gate2 gate3 gate4 gate5 qemu

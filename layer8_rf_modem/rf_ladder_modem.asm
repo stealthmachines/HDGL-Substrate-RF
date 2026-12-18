@@ -24,7 +24,9 @@
 
 RF_SYM      equ 256
 RF_AMP      equ 4096                     ; per rung: 7 rungs ≤ 28672
-RF_ONSET    equ 2000
+RF_ONSET    equ 2000                     ; default onset level (digital loopback)
+RF_ALIGN    equ 65                       ; offsets tried before the onset: a weak
+                                         ;   analog onset crosses the level late
 RF_PRE      equ 8
 RF_MAXB     equ 320                      ; frame bytes
 RF_CAPMAX   equ 786432                   ; samples kept for the receiver
@@ -209,6 +211,10 @@ rf_gen:
 
 ; ── RX ──────────────────────────────────────────────────────────────────────
 rf_rx_reset:
+    cmp  dword [rel rf_onset], 0
+    jne  .o
+    mov  dword [rel rf_onset], RF_ONSET
+.o:
     mov  dword [rel rf_st], 0
     mov  qword [rel rf_ncap], 0
     mov  qword [rel rf_scan], 0
@@ -219,6 +225,25 @@ rf_rx_reset:
 ; channel, then runs the receiver over every whole symbol now available.
 rf_demod_poll:
     push rbx
+    ; still searching for an onset: keep only the last 128 samples, so a
+    ; receiver can listen for as long as it likes
+    cmp  dword [rel rf_st], 0
+    jne  .k
+    mov  rax, [rel rf_ncap]
+    cmp  rax, 65536
+    jb   .k
+    push rsi
+    push rcx
+    mov  rsi, [rel rf_cap]
+    lea  rsi, [rsi + rax*2 - 256]
+    mov  rdi, [rel rf_cap]
+    mov  ecx, 128
+    rep  movsw
+    pop  rcx
+    pop  rsi
+    mov  qword [rel rf_ncap], 128
+    mov  qword [rel rf_scan], 128
+.k:
     mov  rdi, [rel rf_cap]
     mov  rax, [rel rf_ncap]
 .c:
@@ -348,7 +373,7 @@ rf_rx_run:
     cdq
     xor  eax, edx
     sub  eax, edx
-    cmp  eax, RF_ONSET
+    cmp  eax, [rel rf_onset]
     jae  .on
     inc  rcx
     jmp  .s
@@ -362,17 +387,17 @@ rf_rx_run:
 .align:
     ; candidates t0−8 … t0: the one with the most power on all rungs
     mov  rax, [rel rf_scan]
-    add  rax, RF_SYM + 8
+    add  rax, RF_SYM + RF_ALIGN
     cmp  rax, [rel rf_ncap]
     ja   .x
     mov  r12, [rel rf_scan]
-    sub  r12, 8
+    sub  r12, RF_ALIGN - 1
     jns  .a0
     xor  r12d, r12d
 .a0:
     mov  r13, r12                        ; best offset
     xor  r14, r14                        ; best power
-    mov  r15d, 9
+    mov  r15d, RF_ALIGN
 .ac:
     mov  rsi, [rel rf_cap]
     lea  rsi, [rsi + r12*2]
@@ -622,6 +647,7 @@ rf_init:
 section .bss
 alignb 8
 rf_regs:     resb RF_REGS_SZ
+rf_onset:    resd 1                      ; |x| that starts a frame search
 rf_cap:      resq 1                      ; capture buffer (mono s16)
 rf_ncap:     resq 1
 rf_scan:     resq 1

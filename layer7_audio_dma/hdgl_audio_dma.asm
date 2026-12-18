@@ -27,6 +27,9 @@ AU_RIRB     equ AU_DMA + 0x0400          ; 256 × 8 B
 AU_BDL      equ AU_DMA + 0x0C00          ; HDA: 4 × 16 B
 AU_BDL97    equ AU_DMA + 0x1000          ; AC'97: 32 × 8 B
 AU_RING     equ AU_DMA + 0x10000         ; 4 periods × 4096 B
+AU_BDL_IN   equ AU_DMA + 0x0E00          ; HDA capture: 4 × 16 B
+AU_RING_IN  equ AU_DMA + 0x20000         ; capture ring, 4 periods × 4096 B
+AU_BDL97_IN equ AU_DMA + 0x1400          ; AC'97 PCM in: 32 × 8 B
 AU_PT_POOL  equ 0x0C40000                ; 8 × 4 KB page tables
 AU_PER      equ 4096                     ; bytes per period (1024 frames)
 AU_NPER     equ 4
@@ -430,6 +433,7 @@ hda_walk:
     jmp  .fg
 .afg:
     mov  [rel au_afg], r12d
+    mov  dword [rel au_ipin_pick], 0
     mov  esi, r12d
     mov  edi, 0x705                      ; power D0
     xor  edx, edx
@@ -441,6 +445,8 @@ hda_walk:
     shr  r13d, 16
     and  r13d, 0xFF                      ; first widget
     movzx r14d, al                       ; widget count
+    mov  [rel au_wfirst], r13d
+    mov  [rel au_wcount], r14d
 .wg:
     test r14d, r14d
     jz   .x
@@ -637,6 +643,572 @@ hda_pos:                                 ; → eax = LPIB (bytes into the ring)
     mov  rax, [rel au_bar]
     mov  ecx, [rel au_sd]
     mov  eax, [rax + rcx + SD_LPIB]
+    ret
+
+; ════════════════════════════════════════════════════════════════════════════
+; capture (line-in / mic → ADC → DMA ring), polled like playback.
+; The samples the ADC writes are handed to [au_rx] as they arrive.
+; ════════════════════════════════════════════════════════════════════════════
+
+; hda_pick_in: the input pin to record from: a connected Line In jack first,
+; then a Mic jack, else the first input-capable pin (pin default config,
+; verb 0xF1C: device bits 23:20, connectivity bits 31:30, 01 = none).
+hda_pick_in:
+    push rbx
+    push r12
+    push r13
+    mov  r12d, [rel au_wfirst]
+    mov  r13d, [rel au_wcount]
+    xor  ebx, ebx                        ; best score
+.w:
+    test r13d, r13d
+    jz   .d
+    mov  esi, r12d
+    mov  edx, 0x09
+    call hda_param
+    shr  eax, 20
+    and  eax, 15
+    cmp  eax, 4                          ; pin
+    jne  .n
+    mov  esi, r12d
+    mov  edx, 0x0C
+    call hda_param
+    test eax, 1 << 5                     ; input capable
+    jz   .n
+    mov  esi, r12d
+    mov  edi, 0xF1C
+    xor  edx, edx
+    call hda_verb
+    mov  ecx, eax
+    shr  ecx, 30
+    cmp  ecx, 1                          ; no physical connection
+    je   .n
+    shr  eax, 20
+    and  eax, 15
+    mov  ecx, 1
+    cmp  eax, 0xA                        ; mic
+    jne  .l
+    mov  ecx, 2
+.l:
+    cmp  eax, 8                          ; line in
+    jne  .s
+    mov  ecx, 3
+.s:
+    cmp  ecx, ebx
+    jbe  .n
+    mov  ebx, ecx
+    mov  [rel au_ipin_pick], r12d
+    mov  [rel au_ipin_kind], eax
+.n:
+    inc  r12d
+    dec  r13d
+    jmp  .w
+.d:
+    cmp  dword [rel au_ipin_pick], 0
+    jne  .x
+    mov  eax, [rel au_ipin]
+    mov  [rel au_ipin_pick], eax
+.x:
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; hda_conn_index: esi = widget, edx = nid → eax = index in its connection
+; list, or -1 (short-form lists, 4 entries per 0xF02 response)
+hda_conn_index:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov  r12d, esi
+    mov  r13d, edx
+    mov  edx, 0x0E
+    call hda_param
+    and  eax, 0x7F
+    mov  r14d, eax                       ; list length
+    xor  ebx, ebx
+.e:
+    cmp  ebx, r14d
+    jae  .no
+    mov  esi, r12d
+    mov  edi, 0xF02
+    mov  edx, ebx
+    and  edx, ~3
+    call hda_verb
+    mov  ecx, ebx
+    and  ecx, 3
+    shl  ecx, 3
+    shr  eax, cl
+    and  eax, 0xFF
+    cmp  eax, r13d
+    je   .y
+    inc  ebx
+    jmp  .e
+.y:
+    mov  eax, ebx
+    jmp  .x
+.no:
+    mov  eax, -1
+.x:
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; hda_route_in: connect au_adc to au_ipin_pick, directly or through one
+; selector/mixer widget in the ADC's list; unmute input amps on the way
+hda_route_in:
+    push rbx
+    push r12
+    push r13
+    mov  dword [rel au_rec_mixer], 0
+    mov  esi, [rel au_adc]
+    mov  edx, [rel au_ipin_pick]
+    call hda_conn_index
+    cmp  eax, -1
+    je   .via
+    mov  ebx, eax
+    mov  esi, [rel au_adc]
+    mov  edi, 0x701                      ; select it
+    mov  edx, ebx
+    call hda_verb
+    mov  esi, [rel au_adc]
+    mov  edx, ebx
+    call hda_in_unmute
+    jmp  .x
+.via:
+    ; each entry of the ADC's list: a widget that itself lists the pin
+    mov  esi, [rel au_adc]
+    mov  edx, 0x0E
+    call hda_param
+    and  eax, 0x7F
+    mov  r13d, eax
+    xor  r12d, r12d
+.e:
+    cmp  r12d, r13d
+    jae  .x
+    mov  esi, [rel au_adc]
+    mov  edi, 0xF02
+    mov  edx, r12d
+    and  edx, ~3
+    call hda_verb
+    mov  ecx, r12d
+    and  ecx, 3
+    shl  ecx, 3
+    shr  eax, cl
+    and  eax, 0xFF
+    mov  ebx, eax                        ; candidate widget
+    mov  esi, ebx
+    mov  edx, [rel au_ipin_pick]
+    call hda_conn_index
+    cmp  eax, -1
+    jne  .found
+    inc  r12d
+    jmp  .e
+.found:
+    mov  [rel au_rec_mixer], ebx
+    push rax
+    mov  esi, ebx                        ; power the middle widget
+    mov  edi, 0x705
+    xor  edx, edx
+    call hda_verb
+    mov  esi, ebx                        ; selector: pick the pin
+    mov  edi, 0x701
+    mov  edx, [rsp]
+    call hda_verb
+    mov  esi, ebx                        ; mixer: unmute the pin's input
+    pop  rdx
+    call hda_in_unmute
+    mov  esi, ebx                        ; its output amp, if any
+    call hda_out_gain
+    mov  edx, eax
+    or   edx, 0xB000
+    mov  esi, ebx
+    mov  edi, 0x300
+    call hda_verb
+    mov  esi, [rel au_adc]               ; ADC: pick the middle widget
+    mov  edi, 0x701
+    mov  edx, r12d
+    call hda_verb
+    mov  esi, [rel au_adc]
+    mov  edx, r12d
+    call hda_in_unmute
+.x:
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; hda_in_unmute: esi = widget, edx = input index → input amp unmuted at its
+; 0 dB step (input amp caps, param 0x0D; the function group's if none)
+hda_in_unmute:
+    push rbx
+    push r12
+    mov  r12d, esi
+    mov  ebx, edx
+    mov  edx, 0x0D
+    call hda_param
+    test eax, eax
+    jnz  .g
+    mov  esi, [rel au_afg]
+    mov  edx, 0x0D
+    call hda_param
+.g:
+    and  eax, 0x7F                       ; 0 dB offset
+    mov  edx, ebx
+    shl  edx, 8
+    or   edx, eax
+    or   edx, 0x7000                     ; input, left + right, unmuted
+    mov  esi, r12d
+    mov  edi, 0x300
+    call hda_verb
+    pop  r12
+    pop  rbx
+    ret
+
+; hda_rec_start: ADC + input pin, input stream 0, 4-entry cyclic BDL, RUN
+hda_rec_start:
+    push rbx
+    push r12
+    mov  rbx, [rel au_bar]
+    mov  eax, [rel au_gcap]
+    shr  eax, 8
+    and  eax, 15                         ; input streams
+    test eax, eax
+    jz   .none
+    mov  dword [rel au_isd], 0x80        ; input stream 0
+    mov  r12d, 0x80
+    add  r12, rbx
+    cmp  dword [rel au_adc], 0
+    je   .none
+    call hda_pick_in
+    mov  esi, [rel au_adc]
+    mov  edi, 0x705
+    xor  edx, edx
+    call hda_verb
+    mov  esi, [rel au_adc]
+    mov  edi, 0x706                      ; stream tag 2, channel 0
+    mov  edx, 0x20
+    call hda_verb
+    call hda_fmt
+    mov  edx, eax
+    mov  esi, [rel au_adc]
+    mov  edi, 0x200
+    call hda_verb
+    mov  esi, [rel au_ipin_pick]
+    test esi, esi
+    jz   .route
+    mov  edi, 0x705
+    xor  edx, edx
+    call hda_verb
+    mov  esi, [rel au_ipin_pick]
+    mov  edi, 0x707                      ; pin control: input enable, no VREF
+    mov  edx, 0x20                       ;   (the other machine drives the line)
+    call hda_verb
+    mov  esi, [rel au_ipin_pick]
+    mov  edx, 0x09
+    call hda_param
+    test eax, 1 << 1                     ; pin has its own input amp?
+    jz   .route
+    mov  esi, [rel au_ipin_pick]
+    xor  edx, edx
+    call hda_in_unmute
+.route:
+    call hda_route_in
+    ; stream reset
+    mov  eax, [r12 + SD_CTL]
+    and  eax, 0x00FFFFFF
+    or   eax, 1
+    mov  [r12 + SD_CTL], eax
+    mov  ecx, 1000000
+.s1:
+    test byte [r12 + SD_CTL], 1
+    jnz  .s1d
+    dec  ecx
+    jnz  .s1
+.s1d:
+    mov  eax, [r12 + SD_CTL]
+    and  eax, 0x00FFFFFE
+    mov  [r12 + SD_CTL], eax
+    mov  ecx, 1000000
+.s0:
+    test byte [r12 + SD_CTL], 1
+    jz   .s0d
+    dec  ecx
+    jnz  .s0
+.s0d:
+    mov  rdi, AU_BDL_IN
+    xor  ecx, ecx
+.bd:
+    mov  eax, ecx
+    imul eax, AU_PER
+    add  eax, AU_RING_IN
+    mov  [rdi], rax
+    mov  dword [rdi + 8], AU_PER
+    mov  dword [rdi + 12], 0
+    add  rdi, 16
+    inc  ecx
+    cmp  ecx, AU_NPER
+    jb   .bd
+    mov  dword [r12 + SD_BDPL], AU_BDL_IN
+    mov  dword [r12 + SD_BDPU], 0
+    mov  dword [r12 + SD_CBL], AU_RINGSZ
+    mov  word [r12 + SD_LVI], AU_NPER - 1
+    call hda_fmt
+    mov  [r12 + SD_FMT], ax
+    mov  eax, [r12 + SD_CTL]
+    and  eax, 0x000FFFFC
+    or   eax, 0x1C200000                 ; stream tag 2, clear status
+    mov  [r12 + SD_CTL], eax
+    or   eax, 2
+    and  eax, 0x00FFFFFF
+    mov  [r12 + SD_CTL], eax
+    mov  eax, 1
+    pop  r12
+    pop  rbx
+    ret
+.none:
+    xor  eax, eax
+    pop  r12
+    pop  rbx
+    ret
+
+hda_rec_stop:
+    mov  rax, [rel au_bar]
+    mov  ecx, [rel au_isd]
+    add  rax, rcx
+    mov  ecx, [rax + SD_CTL]
+    and  ecx, 0x00FFFFFD
+    mov  [rax + SD_CTL], ecx
+    ret
+
+hda_rec_pos:                             ; → eax = LPIB of the capture stream
+    mov  rax, [rel au_bar]
+    mov  ecx, [rel au_isd]
+    mov  eax, [rax + rcx + SD_LPIB]
+    ret
+
+; AC'97 capture: PCM In box (NABM + 0x00), record select line in, gain 0 dB
+ac97_rec_start:
+    push rbx
+    mov  dword [rel au_ipin_pick], 0
+    mov  dword [rel au_ipin_kind], 8     ; the codec's LINE IN
+    mov  edx, [rel au_nam]
+    add  edx, 0x1A                       ; record select: line in, both sides
+    mov  ax, 0x0404
+    out  dx, ax
+    mov  edx, [rel au_nam]
+    add  edx, 0x1C                       ; record gain, unmuted
+    mov  ax, 0x0808
+    out  dx, ax
+    mov  edx, [rel au_nam]
+    add  edx, 0x0E                       ; mic volume unmuted (some codecs feed
+    mov  ax, 0x0008                      ;   capture only from mic)
+    out  dx, ax
+    mov  edx, [rel au_nam]
+    add  edx, 0x10                       ; line in volume 0 dB, unmuted
+    mov  ax, 0x0808
+    out  dx, ax
+    cmp  dword [rel au_rate], 44100
+    jne  .r
+    mov  edx, [rel au_nam]
+    add  edx, 0x32                       ; PCM ADC rate (VRA set by ac97_init)
+    mov  ax, 44100
+    out  dx, ax
+.r:
+    ; reset the PCM In box, 32-entry BDL over the 4-period ring
+    mov  edx, [rel au_nabm]
+    add  edx, 0x0B
+    mov  al, 2
+    out  dx, al
+    mov  ecx, 100000
+.rw:
+    in   al, dx
+    test al, 2
+    jz   .rd
+    dec  ecx
+    jnz  .rw
+.rd:
+    mov  rdi, AU_BDL97_IN
+    xor  ecx, ecx
+.bd:
+    mov  eax, ecx
+    and  eax, AU_NPER - 1
+    imul eax, AU_PER
+    add  eax, AU_RING_IN
+    mov  [rdi], eax
+    mov  dword [rdi + 4], AU_PER / 2     ; samples (16-bit units), no IOC
+    add  rdi, 8
+    inc  ecx
+    cmp  ecx, 32
+    jb   .bd
+    mov  edx, [rel au_nabm]
+    mov  eax, AU_BDL97_IN
+    out  dx, eax
+    add  edx, 5                          ; LVI
+    mov  al, 31
+    out  dx, al
+    mov  edx, [rel au_nabm]
+    add  edx, 0x0B
+    mov  al, 1                           ; run
+    out  dx, al
+    mov  eax, 1
+    pop  rbx
+    ret
+
+ac97_rec_stop:
+    mov  edx, [rel au_nabm]
+    add  edx, 0x0B
+    xor  eax, eax
+    out  dx, al
+    ret
+
+ac97_rec_pos:                            ; → eax = bytes into the 4-period ring
+    push rbx
+.again:
+    mov  edx, [rel au_nabm]
+    add  edx, 4                          ; CIV
+    in   al, dx
+    movzx ebx, al
+    mov  edx, [rel au_nabm]
+    add  edx, 8                          ; PICB (samples left in this entry)
+    in   ax, dx
+    movzx ecx, ax
+    mov  edx, [rel au_nabm]
+    add  edx, 4
+    in   al, dx
+    movzx eax, al
+    cmp  eax, ebx
+    jne  .again                          ; CIV moved under us: read again
+    push rax                             ; keep the last valid index ahead of
+    add  eax, 30                         ;   the engine, so capture never halts
+    and  eax, 31
+    mov  edx, [rel au_nabm]
+    add  edx, 5
+    out  dx, al
+    pop  rax
+    and  ebx, AU_NPER - 1
+    imul ebx, AU_PER
+    mov  eax, AU_PER / 2
+    sub  eax, ecx
+    shl  eax, 1
+    add  eax, ebx
+    and  eax, AU_RINGSZ - 1
+    pop  rbx
+    ret
+
+; au_record: capture until [au_rx_done] says so or au_rec_limit frames.
+; Every stretch the ADC has written goes to [au_rx] (rsi, ecx = frames).
+; Polled inside the lattice tick, like au_play. eax = 1 if it ran.
+au_record:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  qword [rel au_rec_frames], 0
+    mov  dword [rel au_peak], 0
+    cmp  dword [rel au_card], 2
+    je   .s97
+    call hda_rec_start
+    jmp  .st
+.s97:
+    call ac97_rec_start
+.st:
+    test eax, eax
+    jz   .out
+    xor  r14d, r14d                      ; last position (bytes in ring)
+.loop:
+    lea  rdi, [rel sub_lattice]
+    lea  rsi, [rel sub_lattice_tick]
+    call phi_lattice_tick
+    cmp  dword [rel au_card], 2
+    je   .p97
+    call hda_rec_pos
+    jmp  .pos
+.p97:
+    call ac97_rec_pos
+.pos:
+    and  eax, ~3
+    mov  r15d, eax
+    cmp  eax, r14d
+    je   .chk
+    jb   .wrap
+    ; r14 .. eax
+    mov  ecx, eax
+    sub  ecx, r14d
+    lea  rsi, [r14 + AU_RING_IN]
+    call au_rec_hand
+    jmp  .moved
+.wrap:
+    mov  ecx, AU_RINGSZ                  ; r14 .. end, then 0 .. eax
+    sub  ecx, r14d
+    lea  rsi, [r14 + AU_RING_IN]
+    call au_rec_hand
+    mov  ecx, r15d
+    mov  rsi, AU_RING_IN
+    call au_rec_hand
+.moved:
+    mov  r14d, r15d
+.chk:
+    mov  rax, [rel au_rx_done]
+    test rax, rax
+    jz   .lim
+    call rax
+    test eax, eax
+    jnz  .stop
+.lim:
+    mov  rax, [rel au_rec_limit]
+    test rax, rax
+    jz   .loop
+    cmp  [rel au_rec_frames], rax
+    jb   .loop
+.stop:
+    cmp  dword [rel au_card], 2
+    je   .x97
+    call hda_rec_stop
+    jmp  .ok
+.x97:
+    call ac97_rec_stop
+.ok:
+    mov  eax, 1
+.out:
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; au_rec_hand: rsi = bytes, ecx = byte count → peak, frame count, [au_rx]
+au_rec_hand:
+    test ecx, ecx
+    jz   .x
+    shr  ecx, 2                          ; frames
+    add  [rel au_rec_frames], rcx
+    push rsi
+    push rcx
+.pk:
+    movsx eax, word [rsi]
+    cdq
+    xor  eax, edx
+    sub  eax, edx
+    cmp  eax, [rel au_peak]
+    jbe  .pn
+    mov  [rel au_peak], eax
+.pn:
+    add  rsi, 4
+    dec  ecx
+    jnz  .pk
+    pop  rcx
+    pop  rsi
+    mov  rax, [rel au_rx]
+    test rax, rax
+    jz   .x
+    call rax
+.x:
     ret
 
 ; ════════════════════════════════════════════════════════════════════════════
@@ -1071,4 +1643,15 @@ au_rung:       resd 1
 au_rung_frames: resd 1
 au_lad_phase:  resd 1
 au_bar64:      resb 1
+alignb 4
+au_wfirst:     resd 1
+au_wcount:     resd 1
+au_isd:        resd 1                    ; input stream 0 descriptor offset
+au_ipin_pick:  resd 1                    ; input pin used for capture
+au_ipin_kind:  resd 1                    ; 8 line in, 0xA mic, 0 other
+au_rec_mixer:  resd 1                    ; widget between ADC and pin, or 0
+au_peak:       resd 1                    ; capture: largest |sample| this window
+au_rec_frames: resq 1                    ; frames captured
+au_rec_limit:  resq 1                    ; stop after this many (0 = when rx done)
+au_rx_done:    resq 1                    ; nonzero routine: eax = 1 when finished
 section .text

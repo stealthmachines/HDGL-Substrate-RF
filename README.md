@@ -22,12 +22,14 @@ no third-party code in the image.
   (the C64's memory contract, an Alpine-style console). No CPU is emulated.
 * **The sound card is the radio**: ΔΩ packets (ZCHG-hole's predictive
   residual coder) go out as seven octave tones S0..S6, with PTT keyed on the
-  serial port's RTS/DTR, so the line-out can feed a transmitter. (Tested in
-  QEMU only: no real DAC → radio → ADC path yet.) Stored frames carry their
-  flash (k, N, r) coordinates.
+  serial port's RTS/DTR, so the line-out can feed a transmitter. `rf recv`
+  listens on the line-in (HDA input stream or AC'97 PCM-in) and demodulates
+  what the ADC heard. Gate 5 proves the DAC → cable → ADC path between two
+  QEMU machines; a real cable between two PCs is the next bench step.
+  Stored frames carry their flash (k, N, r) coordinates.
 * **Every gate is checked against the originals**: the asm ports are
   compared byte for byte or tick for tick with the C/asm they came from
-  (`tests/gate1.sh` … `gate4.sh`).
+  (`tests/gate1.sh` … `gate5.sh`).
 
 ## Build and run
 
@@ -36,6 +38,7 @@ no third-party code in the image.
     make gate2           # genome basin + faces, hosted and in QEMU
     make gate3           # soundcard ladder into rf_out.wav (HDA + AC'97, QEMU)
     make gate4           # ΔΩ frames over the ladder modem, loopback + soundcard + HDGL-SQL
+    make gate5           # two machines: line-out -> cable -> line-in (needs pulseaudio)
 
 Run the gates one at a time: QEMU's wav capture follows host timing, and a
 busy host (two gates at once) can bend the ladder's rung lengths in the file.
@@ -94,6 +97,7 @@ IDE/legacy mode.
 | `rf cal [44] [ac97]` | Layer 7: plays the S0..S6 calibration ladder (f0 = 187.5 Hz × 2^k, 0.25 s each, after 0.25 s lead-in) at 48 kHz (or 44.1 kHz), 16-bit stereo, through a cyclic DMA ring that is refilled by polling the position register inside the lattice tick loop; PTT = RTS+DTR on the console UART while playing; reports underruns |
 | `rf loop [n]` | Layer 8: modulates frame n (no n: frames 0..3) and feeds the samples straight back into the receiver `rf_demod_poll`; reconstructs the block and compares it bit for bit |
 | `rf send [n] [ac97] [44]` | Layer 8: plays frame n through the soundcard; the receiver reads each stretch of the DMA ring the card's engine has consumed (before it is refilled), reconstructs and compares; a good frame is stored in HDGL-SQL table `rf` |
+| `rf recv [secs] [ac97] [44]` | Layer 7+8: records from the line-in (HDA input pin: Line In, else Mic; AC'97 PCM-in) for up to secs seconds (default 20). First 0.25 s measures the noise; onset level = max(300, 4 × noise peak). Every recorded stretch goes to the same receiver as `rf send`; a good frame is checked against block n, reported and stored in HDGL-SQL |
 | `rf get [n]` | Layer 8: reads row n back out of HDGL-SQL, decodes its ΔΩ packet and compares with block n |
 | `rf regs` | the `/dev/rf_audio`-style register view: MAGIC, F0, RATE, BAUD, BPS, SNR, LOCK, OK, BAD, UNDER, LEN, ATOM, TXSYM, RXSYM, OFFSET |
 | `sql …` | the HDGL-SQL store (v0.6 asm, metal build, loaded from LBA 2048 on first use); needs a legacy IDE/ATA channel (not Q35's AHCI) |
@@ -129,6 +133,7 @@ All Router64 v0.4 commands are unchanged (`help` lists them).
 | 2 Genome + faces | passes: `tests/gate2.sh` (and Gate 1 still passes with layers 2, 5, 6 in) |
 | 3 Audio DMA + carrier | passes: `tests/gate3.sh` (HDA ICH6/ICH9, three codecs, AC'97, 48 k and 44.1 k, 128 MB and 3 GB) |
 | 4 RF modem + ΔΩ + SQL | passes: `tests/gate4.sh` (hdgl_delta.asm = ZCHG-hole C; loopback; HDA ICH6/ICH9 + AC'97, 48 k and 44.1 k; host decodes the wav; rows survive a reboot) |
+| 5 Real analog link | passes: `tests/gate5.sh` (two QEMUs, DAC → PulseAudio null-sink "cable" with 48 k → 44.1 k → 48 k resampling → ADC; HDA line-in and AC'97 PCM-in; bit-exact, stored, read back) |
 
 ### Hearing it in QEMU
 
@@ -158,9 +163,23 @@ All Router64 v0.4 commands are unchanged (`help` lists them).
   exactly as ZCHG-hole has it.
 * **Loopback**: digital. `rf loop` hands the generated samples to the
   receiver; `rf send` hands it the samples the card's DMA engine has already
-  read from the ring. In QEMU nothing goes through a DAC/ADC pair; the
-  captured wav is decoded separately on the host (`tests/wavdemod.py`) as a
-  check that the frame really is in the audio.
+  read from the ring. The captured wav is decoded separately on the host
+  (`tests/wavdemod.py`) as a check that the frame really is in the audio.
+* **Line-in (`rf recv`)**: the receiver reads only what the ADC recorded.
+  Nothing digital crosses between sender and receiver: the frame exists
+  between them only as sound on a cable. In Gate 5 that cable is a host
+  audio server that resamples it twice; on the bench it is the 3.5 mm cord.
+
+### Two machines, one cable
+
+    # machine A (or Windows QEMU, -audiodev dsound): line-out
+    Router64-RF> rf send 1
+    # machine B: line-in, start first
+    Router64-RF> rf recv 30
+
+On the H81 the HD Audio controller must be enabled in the BIOS (`audio pci`
+says so if the chipset has it switched off). Cable: sender green (line-out)
+→ receiver blue (line-in) or pink (mic).
 * **flash_capture** per frame n: (a, b) = FIRE^n of L4's boot-entropy seed,
   k = ⌊Λφ(a)⌋, N = b² + ab − a² (alternates sign, |N| conserved),
   r = {Λφ(a)}·10^6. Λφ is computed exactly up to n = 40; past that it is
