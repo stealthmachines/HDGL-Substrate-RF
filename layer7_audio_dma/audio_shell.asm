@@ -27,6 +27,7 @@ as_card:
 .none:
     lea  rsi, [rel as_m_none]
     call sub_puts
+    call as_pci_list                     ; show what the machine does have
     xor  eax, eax
     ret
 .ok:
@@ -137,6 +138,11 @@ as_show:
 
 as_audio_cmd:
     push rbx
+    cmp  dword [rsi + 6], 'pci'          ; "audio pci": list only
+    jne  .c
+    call as_pci_list
+    jmp  .x
+.c:
     xor  ebx, ebx
     call as_card
     test eax, eax
@@ -144,6 +150,111 @@ as_audio_cmd:
     call as_show
 .x:
     pop  rbx
+    ret
+
+; as_pci_list: every PCI function on buses 0..255 (bus:dev.fn vendor:device
+; class), then whether the Intel chipset has its HD Audio function switched
+; off (Function Disable register, RCBA + 0x3418 bit 4: set by the BIOS when
+; "Onboard HD Audio" is disabled).
+as_pci_list:
+    push rbx
+    push r12
+    lea  rsi, [rel as_m_pci]
+    call sub_puts
+    xor  ebx, ebx
+.l:
+    mov  eax, ebx
+    xor  ecx, ecx
+    call pci_rd32
+    cmp  ax, 0xFFFF
+    je   .n
+    mov  r12d, eax
+    mov  al, ' '
+    call sub_putc
+    call sub_putc
+    mov  eax, ebx
+    call as_bdf
+    mov  al, ' '
+    call sub_putc
+    mov  eax, r12d                       ; vendor
+    and  eax, 0xFFFF
+    call as_hex4
+    mov  al, ':'
+    call sub_putc
+    mov  eax, r12d
+    shr  eax, 16
+    call as_hex4
+    lea  rsi, [rel as_m_cls]
+    call sub_puts
+    mov  eax, ebx
+    mov  ecx, 8
+    call pci_rd32
+    shr  eax, 8                          ; class.subclass.progif
+    call as_hex6
+    mov  al, 10
+    call sub_putc
+.n:
+    add  ebx, 0x100
+    cmp  ebx, 256 << 16
+    jb   .l
+    ; Intel chipset: LPC bridge 00:1F.0, RCBA at config 0xF0
+    mov  eax, 0xF800
+    xor  ecx, ecx
+    call pci_rd32
+    cmp  ax, 0x8086
+    jne  .x
+    mov  eax, 0xF800
+    mov  ecx, 0xF0
+    call pci_rd32
+    test eax, 1
+    jz   .x
+    and  eax, 0xFFFFC000
+    mov  r12d, eax
+    mov  rax, r12
+    call au_map_mmio
+    mov  eax, [r12 + 0x3418]
+    mov  ebx, eax
+    lea  rsi, [rel as_m_fd]
+    call sub_puts
+    mov  eax, ebx
+    call sub_puthex32
+    lea  rsi, [rel as_m_fd_on]
+    test ebx, 0x10
+    jz   .p
+    lea  rsi, [rel as_m_fd_off]
+.p:
+    call sub_puts
+.x:
+    pop  r12
+    pop  rbx
+    ret
+
+as_hex4:                                 ; eax low 16 bits
+    push rcx
+    mov  ecx, 4
+    shl  eax, 16
+    jmp  as_hexn
+as_hex6:                                 ; eax low 24 bits
+    push rcx
+    mov  ecx, 6
+    shl  eax, 8
+as_hexn:
+    push rdx
+    mov  edx, eax
+.d:
+    rol  edx, 4
+    mov  al, dl
+    and  al, 15
+    add  al, '0'
+    cmp  al, '9'
+    jbe  .o
+    add  al, 7
+.o:
+    call sub_putc
+    dec  ecx
+    jnz  .d
+    pop  rdx
+    pop  rcx
     ret
 
 ; rf cal [44] [ac97]
@@ -248,6 +359,11 @@ as_rf_cmd:
 section .rodata
 as_m_none:  db "[audio] no Intel HDA (04:03) or AC'97 (04:01) controller found",10,0
 as_m_hda:   db "[audio] Intel HDA ",0
+as_m_pci:   db "[pci] functions present (bus:dev.fn vendor:device class):",10,0
+as_m_cls:   db "  class ",0
+as_m_fd:    db "[pci] Intel chipset Function Disable (RCBA+0x3418) = ",0
+as_m_fd_on: db ": HD Audio not disabled by the chipset",10,0
+as_m_fd_off: db ": HD Audio DISABLED by the BIOS (bit 4). Enable 'Onboard HD Audio' in the BIOS setup.",10,0
 as_m_97:    db "[audio] AC'97 ",0
 as_m_at:    db " at ",0
 as_m_bar:   db "  BAR0 ",0
