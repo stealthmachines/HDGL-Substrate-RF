@@ -1,0 +1,35 @@
+== Gate 2: face operator, asm vs C spec
+  ok    face_operator.asm = face_operator.c over 20000 ticks: lock edges 32, genome TTTCATAT, last combined 48c28b94f34b339c
+== Gate 2: phi_pool basin, asm vs C original
+        C   settle: state=PLUCK R=0.1512 bases=0123 spin=98357632.00000
+        C   update: state=PLUCK R=0.1121 bases=3012 spin=315593856.00000 d_bits=0xCCCCCCDD
+        C   drive_shell=55184 dslot_shell=499736 amp_center=10.000000 fwdmax=10.0000
+        asm   inner cells 112931, drive shell 55184, dslot shell 499736
+        asm   after settle: PLUCK     kuramoto R 0.1582  bases ACGT
+        asm   after update: PLUCK     kuramoto R 0.1297  bases TACG
+        asm   d_bits 0xEEECCCDD   GENOME64 = (d_bits<<32)|genome_fp = 0xEEECCCDD5625BA88
+  ok    same drive/dslot shells: 55184 499736
+  ok    after settle: lock state + Kuramoto bases match (PLUCK ACGT)
+  ok    after update: lock state + Kuramoto bases match (PLUCK TACG)
+  ok    d_bits C 0xCCCCCCDD vs asm 0xEEECCCDD: 3 of 32 bits differ (fixed point vs double)
+== Gate 2: hosted shell
+  ok    hosted exit 161
+  ok    hosted: 6/6 layer checks at boot
+  ok    hosted: C64 face PRINT 3+4 -> 7
+  ok    hosted: C64 variables, ; and , zones
+  ok    hosted: POKE 1024 shows on screen RAM, PEEK reads it
+  ok    hosted: syntax error path
+  ok    hosted: Alpine face /run/lattice/state from its lattice
+  ok    hosted: both faces settle to an UNLOCK->LOCK edge, checkpoint made
+== Gate 2: QEMU (lines typed over COM1)
+  ok    QEMU: every line answered
+  ok    QEMU: 6/6 layer checks at boot
+  ok    QEMU: C64 face PRINT 3+4 -> 7
+  ok    QEMU: C64 variables, ; and , zones
+  ok    QEMU: POKE 1024 shows on screen RAM, PEEK reads it
+  ok    QEMU: syntax error path
+  ok    QEMU: Alpine face /run/lattice/state from its lattice
+  ok    QEMU: both faces settle to an UNLOCK->LOCK edge, checkpoint made
+  ok    QEMU genome output identical to hosted
+  ok    QEMU Alpine hostname identical to hosted
+== Gate 2: 23 passed, 0 failed

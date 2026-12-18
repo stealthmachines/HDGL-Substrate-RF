@@ -1,0 +1,37 @@
+== Gate 1: hosted
+  PASS  standalone ring exit 161
+        
+        [Substrate] layers 0,1,2,3,4,6 checked at boot (no libc, no FPU)
+          L0 ring     Z[phi] exit code = 161  ok
+          L1 slot4096 FIRE 19000 in 213-word cells, top word 206, sum F(k)+1 = F(n+1), WATER back to (1,0)  ok
+          L3 lattice  128 slots LOCK after 1 ticks, slot0 = 0xDA58FBBD  ok
+          L4 flash    FIRE 47 from boot entropy
+                      seed (a0,b0) = (2,2), |N| conserved = 4  ok
+          L2 field    phi^2=phi+1, sin^2+cos^2=1, pi*10^9 = 3141592653  ok
+          L6 faces    c64 PRINT 3+4 -> 7, genome TGTTAAAA, alpine phi4096-84cd0691  ok
+        [Substrate] 6/6 layer checks pass
+        Router64-RF> 
+  PASS  linked layers 0-6 exit 161
+  PASS  no undefined symbols (no libc)
+  PASS  no x87/SSE instructions in the linked layers
+  PASS  conscious_os_port self-tests:  Tests: 8 pass  0 fail
+== Gate 1: QEMU, 18 hardware profiles
+  PASS  i440FX 64MB Haswell + e1000
+  PASS  i440FX 64MB no NIC
+  PASS  AMD Phenom (APU1-class)
+  PASS  Intel Nehalem 2008
+  PASS  Intel Haswell 2013
+  PASS  Intel Skylake 2015
+  PASS  128MB RAM
+  PASS  512MB RAM
+  PASS  2GB RAM
+  PASS  TCG software emulation
+  PASS  Q35 + IDE
+  PASS  Q35 + AHCI (mSATA path)
+  PASS  3x e1000 (APU1 3-port)
+  PASS  No NIC
+  PASS  CF card (index=1)
+  PASS  USB stick
+  PASS  ACPI disabled
+  PASS  3GB RAM
+== Gate 1: 23 passed, 0 failed

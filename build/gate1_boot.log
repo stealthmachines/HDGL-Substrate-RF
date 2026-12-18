@@ -1,0 +1,32 @@
+[runtime] 64-bit long mode, 1 GB identity map, no IDT
+[runtime] seeding lattice4096, entropy ratchet
+[Omega] BOOT: graph init -> OBSERVE
+[Omega] REALIZE: T_COMPILE_SELF -> fixed point
+[Omega] RUNTIME: Omega_n+1=T(Omega_n) complete
+[Omega] Graph state:
+  Omega[01 ] type=1 state=4
+  Omega[02 ] type=2 state=3
+  Omega[03 ] type=3 state=2
+  Omega[04 ] type=4 state=4
+  Omega[08 ] type=8 state=2
+  Omega[09 ] type=8 state=2
+  Omega[0A ] type=8 state=2
+  Omega[0B ] type=8 state=2
+  Omega[0C ] type=8 state=2
+[Analog] Dn(r) lattice: phi-seeded 8-strand 32-slot
+  Strand A r=0.3 INIT  Strand H r=1.0 HELIX
+  Kuramoto: PLUCK->SUSTAIN->FINETUNE->LOCK wu-wei
+[Kernel] phi-lattice 64-bit router ready. Consensus=LOCK
+
+[Substrate] layers 0,1,2,3,4,6 checked at boot (no libc, no FPU)
+  L0 ring     Z[phi] exit code = 161  ok
+  L1 slot4096 FIRE 19000 in 213-word cells, top word 206, sum F(k)+1 = F(n+1), WATER back to (1,0)  ok
+  L3 lattice  128 slots LOCK after 1 ticks, slot0 = 0xDA58FBBD  ok
+  L4 flash    FIRE 47 from boot entropy
+              seed (a0,b0) = (4,2), |N| conserved = 4  ok
+  L2 field    phi^2=phi+1, sin^2+cos^2=1, pi*10^9 = 3141592653  ok
+  L6 faces    c64 PRINT 3+4 -> 7, genome TGTTAAAA, alpine phi4096-84cd0691  ok
+[Substrate] 6/6 layer checks pass
+
+HDGL-Substrate-RF / Router64-RF> phi-lattice live (64-bit). help<enter>
+Router64-RF> 

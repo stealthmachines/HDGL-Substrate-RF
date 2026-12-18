@@ -1,0 +1,204 @@
+
+[Substrate] layers 0,1,2,3,4,6 checked at boot (no libc, no FPU)
+  L0 ring     Z[phi] exit code = 161  ok
+  L1 slot4096 FIRE 19000 in 213-word cells, top word 206, sum F(k)+1 = F(n+1), WATER back to (1,0)  ok
+  L3 lattice  128 slots LOCK after 1 ticks, slot0 = 0xDA58FBBD  ok
+  L4 flash    FIRE 47 from boot entropy
+              seed (a0,b0) = (4,2), |N| conserved = 4  ok
+  L2 field    phi^2=phi+1, sin^2+cos^2=1, pi*10^9 = 3141592653  ok
+  L6 faces    c64 PRINT 3+4 -> 7, genome TGTTAAAA, alpine phi4096-84cd0691  ok
+[Substrate] 6/6 layer checks pass
+Router64-RF> c64
++----------------------------------------+
+|                                        |
+|  **** HDGL-SUBSTRATE-RF C64 FACE ****  |
+|                                        |
+| NATIVE ASM: NO ROMS, NO 6502 EMULATOR  |
+|                                        |
+|READY.                                  |
+|PRINT 3+4                               |
+| 7                                      |
+|READY.                                  |
++----------------------------------------+
+[c64 face] genome TGTTAAAA  UNLOCK  checkpoints 0
+(lines now go to the face; `exit` returns to Router64-RF)
+c64> print 3+4
++----------------------------------------+
+|                                        |
+|  **** HDGL-SUBSTRATE-RF C64 FACE ****  |
+|                                        |
+| NATIVE ASM: NO ROMS, NO 6502 EMULATOR  |
+|                                        |
+|READY.                                  |
+|PRINT 3+4                               |
+| 7                                      |
+|READY.                                  |
+|PRINT 3+4                               |
+| 7                                      |
+|READY.                                  |
++----------------------------------------+
+[c64 face] genome GTTCCCTA  UNLOCK  checkpoints 0
+c64> a=6*7
++----------------------------------------+
+|                                        |
+|  **** HDGL-SUBSTRATE-RF C64 FACE ****  |
+|                                        |
+| NATIVE ASM: NO ROMS, NO 6502 EMULATOR  |
+|                                        |
+|READY.                                  |
+|PRINT 3+4                               |
+| 7                                      |
+|READY.                                  |
+|PRINT 3+4                               |
+| 7                                      |
+|READY.                                  |
+|A=6*7                                   |
+|READY.                                  |
++----------------------------------------+
+[c64 face] genome AGTCCGAC  UNLOCK  checkpoints 0
+c64> ? "A IS";A,-A/4
++----------------------------------------+
+|                                        |
+|  **** HDGL-SUBSTRATE-RF C64 FACE ****  |
+|                                        |
+| NATIVE ASM: NO ROMS, NO 6502 EMULATOR  |
+|                                        |
+|READY.                                  |
+|PRINT 3+4                               |
+| 7                                      |
+|READY.                                  |
+|PRINT 3+4                               |
+| 7                                      |
+|READY.                                  |
+|A=6*7                                   |
+|READY.                                  |
+|? "A IS";A,-A/4                         |
+|A IS 42   -10                           |
+|READY.                                  |
++----------------------------------------+
+[c64 face] genome CTAATTAT  UNLOCK  checkpoints 0
+c64> poke 1024,1
++----------------------------------------+
+|A                                       |
+|  **** HDGL-SUBSTRATE-RF C64 FACE ****  |
+|                                        |
+| NATIVE ASM: NO ROMS, NO 6502 EMULATOR  |
+|                                        |
+|READY.                                  |
+|PRINT 3+4                               |
+| 7                                      |
+|READY.                                  |
+|PRINT 3+4                               |
+| 7                                      |
+|READY.                                  |
+|A=6*7                                   |
+|READY.                                  |
+|? "A IS";A,-A/4                         |
+|A IS 42   -10                           |
+|READY.                                  |
+|POKE 1024,1                             |
+|READY.                                  |
++----------------------------------------+
+[c64 face] genome GACACAGG  UNLOCK  checkpoints 0
+c64> print peek(1024)
++----------------------------------------+
+|A                                       |
+|  **** HDGL-SUBSTRATE-RF C64 FACE ****  |
+|                                        |
+| NATIVE ASM: NO ROMS, NO 6502 EMULATOR  |
+|                                        |
+|READY.                                  |
+|PRINT 3+4                               |
+| 7                                      |
+|READY.                                  |
+|PRINT 3+4                               |
+| 7                                      |
+|READY.                                  |
+|A=6*7                                   |
+|READY.                                  |
+|? "A IS";A,-A/4                         |
+|A IS 42   -10                           |
+|READY.                                  |
+|POKE 1024,1                             |
+|READY.                                  |
+|PRINT PEEK(1024)                        |
+| 1                                      |
+|READY.                                  |
++----------------------------------------+
+[c64 face] genome GGAGTCAA  UNLOCK  checkpoints 0
+c64> foo
++----------------------------------------+
+|  **** HDGL-SUBSTRATE-RF C64 FACE ****  |
+|                                        |
+| NATIVE ASM: NO ROMS, NO 6502 EMULATOR  |
+|                                        |
+|READY.                                  |
+|PRINT 3+4                               |
+| 7                                      |
+|READY.                                  |
+|PRINT 3+4                               |
+| 7                                      |
+|READY.                                  |
+|A=6*7                                   |
+|READY.                                  |
+|? "A IS";A,-A/4                         |
+|A IS 42   -10                           |
+|READY.                                  |
+|POKE 1024,1                             |
+|READY.                                  |
+|PRINT PEEK(1024)                        |
+| 1                                      |
+|READY.                                  |
+|FOO                                     |
+|?SYNTAX  ERROR                          |
+|READY.                                  |
++----------------------------------------+
+[c64 face] genome AATACCGC  UNLOCK  checkpoints 0
+c64> exit
+[face] back to Router64-RF (face state kept)
+Router64-RF> alpine
++----------------------------------------+
+|alpine face: native asm, no Linux kernel|
+|[lattice] Hostname: phi4096-84cd0691    |
+|[lattice] /run/lattice: 128 live slots  |
+|phi4096-84cd0691:~#                     |
++----------------------------------------+
+[alpine face] genome AGCAGCTA  UNLOCK  checkpoints 0
+(lines now go to the face; `exit` returns to Router64-RF)
+alpine> hostname
++----------------------------------------+
+|alpine face: native asm, no Linux kernel|
+|[lattice] Hostname: phi4096-84cd0691    |
+|[lattice] /run/lattice: 128 live slots  |
+|phi4096-84cd0691:~# hostname            |
+|phi4096-84cd0691                        |
+|phi4096-84cd0691:~#                     |
++----------------------------------------+
+[alpine face] genome GTAGCGAG  UNLOCK  checkpoints 0
+alpine> cat /run/lattice/state
++----------------------------------------+
+|alpine face: native asm, no Linux kernel|
+|[lattice] Hostname: phi4096-84cd0691    |
+|[lattice] /run/lattice: 128 live slots  |
+|phi4096-84cd0691:~# hostname            |
+|phi4096-84cd0691                        |
+|phi4096-84cd0691:~# cat /run/lattice/sta|
+|te                                      |
+|LATTICE_HOST=phi4096-84cd0691           |
+|LATTICE_N=128                           |
+|LATTICE_TICK=0xb52fe0a9                 |
+|LATTICE_LOCK=0                          |
+|LATTICE_GENOME=GTAGCGAG                 |
+|phi4096-84cd0691:~#                     |
++----------------------------------------+
+[alpine face] genome CAGTATTA  UNLOCK  checkpoints 0
+alpine> exit
+[face] back to Router64-RF (face state kept)
+Router64-RF> face settle
+[c64 face] UNLOCK->LOCK edge after 1771 settle ticks
+[c64 face] genome AATACCGC  LOCK    checkpoints 1
+  checkpoint #0  core 0x27E37E7C832F6530  dna 0x39BFEE5EE995239D  combined 0x317D99723C859832
+[alpine face] UNLOCK->LOCK edge after 325 settle ticks
+[alpine face] genome CAGTATTA  LOCK    checkpoints 1
+  checkpoint #0  core 0x6E4CF9AD1BA03CE1  dna 0x27752F130326D68C  combined 0x8898A48A332006F2
+Router64-RF> 
