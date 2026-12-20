@@ -1122,6 +1122,7 @@ rf_recv_cmd:
     call sub_putdec
     mov  al, 10
     call sub_putc
+    call rf_rx_diag
     cmp  dword [rel rf_st], 0
     jne  .some
     lea  rsi, [rel rf_m_nothing]
@@ -1188,6 +1189,58 @@ rf_recv_cmd:
     pop  r12
     pop  rbx
     ret
+
+; rf_rx_diag: after a listen that got past the preamble, show each tone's
+; own on/off ratio (S0..S6, dB), how many false starts were skipped, and the
+; bytes that came off the air, so a real cable's weak spot can be seen.
+rf_rx_diag:
+    cmp  dword [rel rf_st], 3
+    jb   .x
+    push rbx
+    lea  rsi, [rel rf_m_dg1]
+    call sub_puts
+    xor  ebx, ebx
+.r: lea  rdx, [rel rf_off]
+    mov  rdx, [rdx + rbx*8]
+    lea  rax, [rel rf_on]
+    mov  rax, [rax + rbx*8]
+    call rf_db
+    call sub_putdec
+    mov  al, ' '
+    call sub_putc
+    inc  ebx
+    cmp  ebx, 7
+    jb   .r
+    lea  rsi, [rel rf_m_dg2]
+    call sub_puts
+    mov  eax, [rel rf_resyncs]
+    call sub_putdec
+    lea  rsi, [rel rf_m_dg3]
+    call sub_puts
+    xor  ebx, ebx
+.h: cmp  ebx, [rel rf_rxn]
+    jae  .hd
+    lea  rax, [rel rf_rxb]
+    movzx eax, byte [rax + rbx]
+    call rf_hex2
+    inc  ebx
+    jmp  .h
+.hd:
+    mov  al, 10
+    call sub_putc
+    pop  rbx
+.x: ret
+rf_hex2:                                 ; al → two hex digits
+    push rax
+    shr  al, 4
+    call .n
+    pop  rax
+.n: and  al, 15
+    add  al, '0'
+    cmp  al, '9'
+    jbe  .p
+    add  al, 7
+.p: jmp  sub_putc
 
 ; rf_listen_prep: measure the line's own noise (4 looks of 1/16 s, nobody
 ; listening; the quietest counts, so a burst passing by doesn't raise it),
@@ -1288,6 +1341,9 @@ rf_m_chk:    db ", check ",0
 rf_m_off:    db ", offset ",0
 rf_m_snr:    db ", SNR ",0
 rf_m_db:     db " dB",0
+rf_m_dg1:    db "[rx] tones S0..S6 on/off dB: ",0
+rf_m_dg2:    db 10,"[rx] false starts skipped ",0
+rf_m_dg3:    db ", bytes off the air: ",0
 rf_m_ok:     db " -> reconstructed bit-exact",10,0
 rf_m_fail:   db " -> RECONSTRUCTION FAILED",10,0
 rf_m_sum:    db "rf loop: ",0

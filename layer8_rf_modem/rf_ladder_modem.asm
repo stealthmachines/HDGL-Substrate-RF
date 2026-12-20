@@ -216,6 +216,7 @@ rf_rx_reset:
     mov  dword [rel rf_onset], RF_ONSET
 .o:
     mov  dword [rel rf_st], 0
+    mov  dword [rel rf_resyncs], 0
     mov  qword [rel rf_ncap], 0
     mov  qword [rel rf_scan], 0
     mov  dword [rel rf_regs + RF_LOCK], 0
@@ -463,7 +464,7 @@ rf_rx_run:
     mov  ecx, 0x55
 .sy:
     cmp  eax, ecx
-    jne  .bad
+    jne  .resync
     inc  dword [rel rf_symn]
     cmp  dword [rel rf_symn], 2
     jb   .again
@@ -496,7 +497,7 @@ rf_rx_run:
     jne  .dn
     ; header complete: magic, length
     cmp  word [rdx], 'ZR'
-    jne  .bad
+    jne  .resync
     movzx eax, word [rdx + 3]
     cmp  eax, RF_MAXB - 21
     ja   .bad
@@ -508,6 +509,15 @@ rf_rx_run:
     call rf_rx_frame
     mov  dword [rel rf_st], 5
     jmp  .x
+.resync:
+    ; a false start (a click, a pop, the tail of something else): no sync or
+    ; no 'ZR' where a frame begins. Search again just past that onset.
+    inc  dword [rel rf_resyncs]
+    cmp  dword [rel rf_resyncs], 4000
+    ja   .bad
+    add  qword [rel rf_scan], 64
+    mov  dword [rel rf_st], 0
+    jmp  .again
 .bad:
     inc  dword [rel rf_regs + RF_BAD]
     mov  dword [rel rf_regs + RF_LOCK], 0
@@ -520,23 +530,37 @@ rf_rx_run:
     pop  rbx
     ret
 
-; thresholds = on/4 per rung (half the on amplitude); SNR = on / off over all
+; thresholds: per rung, halfway in amplitude between what the preamble's
+; on-symbols and off-symbols gave that rung: thr = ((√on + √off)/2)² per
+; symbol (4 of each were summed). On a clean loop off ≈ 0 and this is on/4
+; as before; on a real cable each tone's own floor (hum, leakage, the
+; adapter's response) is taken into account. SNR = Σ on / Σ off.
 rf_thresholds:
+    push rbx
     xor  ecx, ecx
     xor  r8, r8                          ; Σ on
     xor  r9, r9                          ; Σ off
     lea  rsi, [rel rf_on]
     lea  rdi, [rel rf_off]
-    lea  rdx, [rel rf_thr]
 .t:
     mov  rax, [rsi + rcx*8]
     add  r8, rax
-    shr  rax, 4                          ; on/4 per symbol, 4 on-symbols summed
+    shr  rax, 2                          ; one on-symbol
+    call rf_isqrt
+    mov  rbx, rax
+    mov  rax, [rdi + rcx*8]
+    add  r9, rax
+    shr  rax, 2                          ; one off-symbol
+    call rf_isqrt
+    add  rax, rbx
+    shr  rax, 1
+    mul  rax                             ; rdx:rax, fits (√ ≤ 2^32)
+    lea  rdx, [rel rf_thr]
     mov  [rdx + rcx*8], rax
-    add  r9, [rdi + rcx*8]
     inc  ecx
     cmp  ecx, 7
     jb   .t
+    pop  rbx
     ; SNR dB = 10·log10(on/off) = 3.0103·log2(on/off), capped at 120 dB
     inc  r9
     mov  rax, r8
@@ -557,6 +581,54 @@ rf_thresholds:
     mov  eax, 120 << 16
 .s:
     mov  [rel rf_regs + RF_SNR], eax
+    ret
+
+; rf_isqrt: rax = u64 → rax = ⌊√rax⌋ (bit by bit, no FPU)
+rf_isqrt:
+    push rbx
+    push rcx
+    push rdx
+    mov  rcx, rax                        ; remainder
+    xor  eax, eax                        ; root
+    mov  rbx, 1 << 62
+.b: cmp  rbx, rcx
+    jbe  .l
+    shr  rbx, 2
+    jnz  .b
+    jmp  .d
+.l: test rbx, rbx
+    jz   .d
+    lea  rdx, [rax + rbx]
+    shr  rax, 1
+    cmp  rcx, rdx
+    jb   .n
+    sub  rcx, rdx
+    add  rax, rbx
+.n: shr  rbx, 2
+    jmp  .l
+.d: pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
+; rf_db: rax = on, rdx = off → eax = 10·log10(on/off) in whole dB (≥ 0)
+rf_db:
+    push rcx
+    push rdx
+    lea  rcx, [rdx + 1]
+    xor  edx, edx
+    div  rcx
+    test rax, rax
+    jnz  .r
+    inc  rax
+.r: call rf_log2_u64
+    imul rax, rax, 30103
+    mov  rcx, 10000
+    cqo
+    idiv rcx
+    sar  rax, 30
+    pop  rdx
+    pop  rcx
     ret
 
 ; rf_log2_u64: rax = integer ≥ 1 → rax = log2 (Q30). msb + log2 of the
@@ -661,6 +733,7 @@ rf_thr:      resq 7
 rf_on:       resq 7
 rf_off:      resq 7
 rf_st:       resd 1
+rf_resyncs:  resd 1
 rf_symn:     resd 1
 rf_rxn:      resd 1
 rf_need:     resd 1
