@@ -256,6 +256,16 @@ keyboard closes it and the shell carries on; `overlord` opens it again.
   Josef's key; `make NO_OVERLORD=1` leaves it out entirely for
   the immutable close-up.
 * QEMU has no RTL8168 model: the network side is tested only on the H81.
+* gate6c (after the first H81 try, where ping got no answer): the hatch
+  drains the keyboard when it opens and closes only on a key press (Enter's
+  release code used to close it at once, so `overlord` seemed not to
+  re-open); after a few idle seconds it turns RX off and on and re-arms the
+  descriptor, as round 19 does; the NIC's PCIe no-snoop is turned off and
+  the descriptors and frames are clflushed (the H81's HDA lesson). It shows
+  the first 6 frames it receives (`[overlord] frame N: type 88B5 op 00 from
+  …`) and, while nothing arrives, up to 3 lines of link state
+  (`[overlord] nothing received yet: link UP/DOWN (PHYstatus …), CR …, RCR …,
+  RX descriptor …`). A send the NIC never takes prints `reply not sent`.
 
 **No more Rufus.** After booting this version once from the stick, update it
 from Windows (elevated PowerShell, Python 3.13 with scapy, Overlord's tools

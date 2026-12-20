@@ -67,6 +67,34 @@ ov_init:
     mov  eax, ebx
     mov  ecx, 4
     call pci_wr32
+    ; PCIe Device Control: clear "Enable No Snoop" (bit 11) so the NIC's
+    ; DMA is cache-coherent (the same lesson the H81's HDA taught: Intel
+    ; PCHs honour no-snoop). The rings are also clflushed below.
+    mov  eax, ebx
+    mov  ecx, 0x34
+    call pci_rd32
+    movzx r8d, al
+.cap:
+    and  r8d, 0xFC
+    jz   .capd
+    mov  eax, ebx
+    mov  ecx, r8d
+    call pci_rd32
+    cmp  al, 0x10                        ; PCI Express capability
+    je   .pcie
+    shr  eax, 8
+    movzx r8d, al
+    jmp  .cap
+.pcie:
+    mov  eax, ebx
+    lea  ecx, [r8 + 8]
+    call pci_rd32
+    and  eax, 0x0000F7FF                 ; no-snoop off; status bits left alone
+    mov  esi, eax
+    mov  eax, ebx
+    lea  ecx, [r8 + 8]
+    call pci_wr32
+.capd:
     mov  eax, ebx
     mov  ecx, 0x18                       ; BAR2: MMIO (64-bit on the 8168)
     call pci_rd32
@@ -179,6 +207,8 @@ ov_arm_rx:
     mov  dword [OV_RXD + 4], 0
     mov  dword [OV_RXD + 8], OV_RXB
     mov  dword [OV_RXD + 12], 0
+    clflush [OV_RXD]
+    mfence
     mov  dword [rdx + 0xE4], OV_RXD
     mov  dword [rdx + 0xE8], 0
     mov  word  [rdx + 0xDA], 0x4000
@@ -217,20 +247,37 @@ ov_send:
     mov  dword [OV_TXD + 4], 0
     mov  dword [OV_TXD + 8], OV_TXB
     mov  dword [OV_TXD + 12], 0
+    push rcx                             ; frame and descriptor out to RAM
+    mov  eax, OV_TXB
+.f: clflush [rax]
+    add  eax, 64
+    cmp  eax, OV_TXB + 1536
+    jb   .f
+    clflush [OV_TXD]
+    mfence
+    pop  rcx
     mov  dword [rdx + 0x20], OV_TXD
     mov  dword [rdx + 0x24], 0
     or   byte  [rdx + 0x37], 0x04        ; TX enable
     mov  byte  [rdx + 0x38], 0x40        ; NPQ doorbell
     push rcx
     mov  ecx, 1000000
-.p: test dword [OV_TXD], 0x80000000
+.p: clflush [OV_TXD]
+    test dword [OV_TXD], 0x80000000
     jz   .ok
     dec  ecx
     jnz  .p
     pop  rcx
     dec  ebx
     jnz  .a
-    pop  rbx
+    inc  dword [rel ov_txbad]
+    cmp  dword [rel ov_txbad], 4         ; say so, a few times
+    ja   .q
+    push rsi
+    lea  rsi, [rel ov_m_txbad]
+    call sub_puts
+    pop  rsi
+.q: pop  rbx
     ret
 .ok:
     pop  rcx
@@ -351,13 +398,52 @@ ov_serve:
     push r13
     lea  rsi, [rel ov_m_open]
     call sub_puts
-    call ov_arm_rx
-.wait:
-    ; local console wins: a key (8042) or a COM byte closes the hatch.
-    ; Peek only; the shell reads the key itself.
+    ; Drain what the shell left behind (the Enter key's release code is
+    ; still in the 8042 after typing "overlord": that closed the hatch at
+    ; once in gate6b, so it never seemed to re-open).
+    mov  ecx, 64
+.dr:
     in   al, 0x64
     test al, 1
-    jnz  .close
+    jz   .drc
+    in   al, 0x60
+    loop .dr
+    mov  ecx, 64
+.drc:
+    mov  dx, [0x7FEC]
+    test dx, dx
+    jz   .dd
+    add  dx, 5
+    in   al, dx
+    cmp  al, 0xFF
+    je   .dd
+    test al, 1
+    jz   .dd
+    sub  dx, 5
+    in   al, dx
+    loop .drc
+.dd:
+    xor  eax, eax
+    mov  [rel ov_rxn], eax
+    mov  [rel ov_idle], eax
+    mov  [rel ov_told], eax
+    call ov_arm_rx
+.wait:
+    ; local console wins: a key press (8042 make code) or a COM byte closes
+    ; the hatch. Release codes, prefixes and mouse bytes are dropped.
+    in   al, 0x64
+    test al, 1
+    jz   .nk
+    mov  ah, al
+    in   al, 0x60
+    test ah, 0x20                        ; mouse byte
+    jnz  .wait
+    cmp  al, 0xE0
+    jae  .wait                           ; prefixes / ack / errors
+    test al, 0x80                        ; release
+    jnz  .wait
+    jmp  .close
+.nk:
     mov  dx, [0x7FEC]
     test dx, dx
     jz   .nc
@@ -366,11 +452,36 @@ ov_serve:
     cmp  al, 0xFF
     je   .nc
     test al, 1
-    jnz  .close
+    jz   .nc
+    sub  dx, 5
+    in   al, dx
+    jmp  .close
 .nc:
+    clflush [OV_RXD]
     test dword [OV_RXD], 0x80000000
-    jnz  .wait
-    call ov_frame
+    jz   .got
+    inc  dword [rel ov_idle]
+    cmp  dword [rel ov_idle], 3000000    ; a few seconds of nothing
+    jb   .wait
+    mov  dword [rel ov_idle], 0
+    call ov_status                       ; say what the NIC sees (first times)
+    mov  rdx, [rel ov_mmio]              ; and re-arm the receiver (as v19)
+    and  byte [rdx + 0x37], 0xF7
+    call ov_arm_rx
+    jmp  .wait
+.got:
+    mov  dword [rel ov_idle], 0
+    mov  eax, OV_RXB                     ; the frame in from RAM
+.fl:clflush [rax]
+    add  eax, 64
+    cmp  eax, OV_RXB + 1536
+    jb   .fl
+    mfence
+    inc  dword [rel ov_rxn]
+    cmp  dword [rel ov_rxn], 6           ; show the first frames on screen
+    ja   .q
+    call ov_show_rx
+.q: call ov_frame
     call ov_arm_rx
     jmp  .wait
 .close:
@@ -380,6 +491,76 @@ ov_serve:
     pop  r12
     pop  rbx
     ret
+
+; ov_show_rx: "[overlord] frame N: type XXXX op XX from MAC" (first frames)
+ov_show_rx:
+    push rbx
+    lea  rsi, [rel ov_m_rx1]
+    call sub_puts
+    mov  eax, [rel ov_rxn]
+    call sub_putdec
+    lea  rsi, [rel ov_m_rx2]
+    call sub_puts
+    movzx eax, byte [OV_RXB + 12]
+    call ov_hex2
+    movzx eax, byte [OV_RXB + 13]
+    call ov_hex2
+    lea  rsi, [rel ov_m_rx3]
+    call sub_puts
+    movzx eax, byte [OV_RXB + 14]
+    call ov_hex2
+    lea  rsi, [rel ov_m_rx4]
+    call sub_puts
+    xor  ebx, ebx
+.m: movzx eax, byte [OV_RXB + 6 + rbx]
+    call ov_hex2
+    inc  ebx
+    cmp  ebx, 6
+    jae  .d
+    mov  al, ':'
+    call sub_putc
+    jmp  .m
+.d: mov  al, 10
+    call sub_putc
+    pop  rbx
+    ret
+
+; ov_status: while nothing has arrived, say what the NIC sees (3 times)
+ov_status:
+    cmp  dword [rel ov_rxn], 0
+    jne  .x
+    inc  dword [rel ov_told]
+    cmp  dword [rel ov_told], 3
+    ja   .x
+    push rbx
+    mov  rbx, [rel ov_mmio]
+    lea  rsi, [rel ov_m_st1]
+    call sub_puts
+    movzx eax, byte [rbx + 0x6C]         ; PHYstatus: bit 1 link
+    lea  rsi, [rel ov_m_down]
+    test al, 2
+    jz   .l
+    lea  rsi, [rel ov_m_upl]
+.l: push rax
+    call sub_puts
+    pop  rax
+    call ov_hex2
+    lea  rsi, [rel ov_m_st2]
+    call sub_puts
+    movzx eax, byte [rbx + 0x37]
+    call ov_hex2
+    lea  rsi, [rel ov_m_st3]
+    call sub_puts
+    mov  eax, [rbx + 0x44]
+    call sub_puthex32
+    lea  rsi, [rel ov_m_st4]
+    call sub_puts
+    mov  eax, [OV_RXD]
+    call sub_puthex32
+    mov  al, 10
+    call sub_putc
+    pop  rbx
+.x: ret
 
 ; ov_frame: one received frame at OV_RXB → act, reply
 ov_frame:
@@ -794,6 +975,17 @@ ov_m_up2:    db ", EtherType 0x88B5 (Josef's Overlord protocol, round 19 + remot
 ov_m_none:   db "[overlord] no RTL8168 (10EC:8168) on this machine",10,0
 ov_m_open:   db "[overlord] hatch open: driven from the cable now. Any key returns to the local shell.",10,0
 ov_m_closed: db "[overlord] hatch closed (local key). 'overlord' opens it again.",10,0
+ov_m_rx1:    db "[overlord] frame ",0
+ov_m_rx2:    db ": type ",0
+ov_m_rx3:    db " op ",0
+ov_m_rx4:    db " from ",0
+ov_m_st1:    db "[overlord] nothing received yet: link ",0
+ov_m_upl:    db "UP (PHYstatus ",0
+ov_m_down:   db "DOWN (PHYstatus ",0
+ov_m_st2:    db "), CR ",0
+ov_m_st3:    db ", RCR ",0
+ov_m_st4:    db ", RX descriptor ",0
+ov_m_txbad:  db "[overlord] reply not sent: the NIC never took the TX descriptor",10,0
 ov_m_reboot: db "[overlord] reboot requested (0xDEADC0DE)",10,0
 ov_m_unk:    db "?",10,0
 ov_m_dk1:    db "[overlord] BIOS disk path from long mode: drive ",0
@@ -807,6 +999,10 @@ ov_m_dk6:    db 10,"[overlord] LBA 0-7 written back unchanged and re-read identi
 section .bss
 ov_mmio:       resq 1
 ov_bdf:        resd 1
+ov_rxn:        resd 1
+ov_idle:       resd 1
+ov_told:       resd 1
+ov_txbad:      resd 1
 ov_si:         resd 1
 ov_ax:         resw 1
 ov_ah:         resb 1
