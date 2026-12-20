@@ -18,6 +18,7 @@ VX_VMCS     equ 0x0CC5000                ; the face's VMCS
 VX_TSS      equ 0x0CC6000                ; host TSS (VMX needs a host TR)
 VX_GDT      equ 0x0CC7000                ; host GDT: the runtime's 0x08/0x10 + TSS 0x18
 VX_SLICE    equ 0x4000                   ; preemption timer per share (TSC >> rate)
+VX_EXIT_CAP equ 0x4000                   ; exits in one share before it ends anyway
 
 %macro VMW 2                             ; field, value (register or immediate)
     mov  rax, %2
@@ -198,7 +199,7 @@ vx_fill:
     mov  ecx, 0x48B
     call vx_ctl
     VMW  0x401E, rax
-    mov  eax, (1 << 9) | (1 << 15) | (1 << 20) | (1 << 21) ; exit: host 64-bit, ack interrupt, save/load EFER
+    mov  eax, (1 << 9) | (1 << 15) | (1 << 20) | (1 << 21) | (1 << 22) ; exit: host 64-bit, ack interrupt, save/load EFER, save timer
     lea  ecx, [rbx + 0x483]
     call vx_ctl
     VMW  0x400C, rax
@@ -327,7 +328,10 @@ vx_step:
     push r15
     mov  r12, rdi
     mov  [rel vx_body], rdi
-.enter:
+    mov  dword [rel vx_sx], 0
+    ; the share's time is set once: the timer keeps counting down across the
+    ; exits inside the share (saved at each exit), and a cap on exits ends a share
+    ; whose face keeps exiting (a port poll) even where the timer can't be saved
     mov  eax, VX_SLICE
 %ifndef NO_OVERLORD
     cmp  byte [rel tf_mode], 0
@@ -337,6 +341,10 @@ vx_step:
 %endif
     mov  edx, 0x482E
     vmwrite rdx, rax
+.enter:
+    inc  dword [rel vx_sx]
+    cmp  dword [rel vx_sx], VX_EXIT_CAP
+    ja   .out
     mov  [rel vx_host_rsp], rsp
     mov  rax, rsp
     mov  edx, 0x6C14
@@ -502,6 +510,8 @@ vx_err:        resd 1
 vx_on:         resb 1
 vx_launched:   resb 1
 vx_saved:      resb 1
+alignb 4
+vx_sx:         resd 1
 vx_pic:        resb 2
 alignb 8
 vx_irqs:       resq 1
