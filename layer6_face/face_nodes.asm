@@ -857,3 +857,77 @@ tf_keyn:      resd 1
 tf_irq_pend:  resw 1
 tf_keys:      resb 1024
 section .text
+
+; ── the face's screen, shown in place on the machine's own screen ─────────────
+; Rows 0..TF_VIEW_ROWS-1 of the monitor are the face's text screen (guest
+; 0xB8000, its own characters and colours), changed only where a cell changed;
+; the console keeps the rows below (BDA byte 0x4F0 tells the runtime where its
+; rows start). The picture leaves the machine as analog video, as before.
+TF_VIEW_ROWS equ 23
+
+tf_view_on:
+    cmp  byte [0x4F0], TF_VIEW_ROWS
+    je   .x
+    mov  byte [0x4F0], TF_VIEW_ROWS
+    mov  edi, 0xB8000                    ; clear the face's rows once
+    mov  eax, 0x0A200A20
+    mov  ecx, TF_VIEW_ROWS * 80 / 2
+    rep  stosd
+.x: ret
+
+tf_view_off:
+    mov  byte [0x4F0], 0
+    ret
+
+tf_view:                                 ; copy the cells that changed
+    cmp  byte [0x4F0], TF_VIEW_ROWS
+    jne  .x
+    mov  esi, TF_GRAM + 0xB8000
+    mov  edi, 0xB8000
+    mov  ecx, TF_VIEW_ROWS * 80
+.c: mov  ax, [rsi]
+    cmp  ax, [rdi]
+    je   .n
+    mov  [rdi], ax
+.n: add  esi, 2
+    add  edi, 2
+    dec  ecx
+    jnz  .c
+.x: ret
+
+; one status line per command; the whole report only for 'screen'
+tf_status:
+    lea  rsi, [rel tf_s_at]
+    call sub_puts
+    mov  edx, 0x681E
+    vmread rax, rdx
+    call sub_puthex32
+    lea  rsi, [rel tf_s_ex]
+    call sub_puts
+    mov  rax, [rel fs_body + FB_STEPS]
+    call sub_putdec
+    lea  rsi, [rel tf_s_irq]
+    call sub_puts
+    mov  rax, [rel tf_irq_given]
+    call sub_putdec
+    lea  rsi, [rel tf_s_flt]
+    call sub_puts
+    mov  rax, [rel tf_reflect]
+    call sub_putdec
+    lea  rsi, [rel tf_s_out]
+    call sub_puts
+    mov  rax, [rel vx_irqs]
+    call sub_putdec
+    mov  al, 10
+    call sub_putc
+    ret
+
+tf_s_at:  db "[templeos] at ",0
+tf_s_ex:  db " exits ",0
+tf_s_irq: db " its irqs ",0
+tf_s_flt: db " faults ",0
+tf_s_out: db " machine irqs kept out ",0
+
+section .bss
+tf_full:  resb 1
+section .text

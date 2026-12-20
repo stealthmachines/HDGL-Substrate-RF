@@ -186,6 +186,7 @@ tf_cmd:
     push rbx
     push r12
     push r13
+    mov  byte [rel tf_full], 0
     xor  r13d, r13d                      ; 1: start a fresh face
     mov  ebx, -1
 .sp:cmp  byte [rsi], ' '
@@ -200,7 +201,7 @@ tf_cmd:
     add  rsi, 3
     jmp  .sp
 .w2:cmp  dword [rsi], 'type'             ; "type <text>": keys for the face, then run
-    jne  .w3
+    jne  .w4
     add  rsi, 4
     cmp  byte [rsi], ' '
     jne  .t0
@@ -208,9 +209,15 @@ tf_cmd:
 .t0:call tf_type
     mov  ebx, 600
     jmp  .go
+.w4:cmp  dword [rsi], 'off' | (0 << 24)  ; "off": the whole screen back to the console
+    jne  .w3x
+    call tf_view_off
+    jmp  .x
+.w3x:
 .w3:cmp  dword [rsi], 'scre'             ; "screen": show it, no ticks
     jne  .num
     xor  ebx, ebx
+    mov  byte [rel tf_full], 1
     jmp  .go
 .num:
     call rf_parse_num
@@ -225,8 +232,7 @@ tf_cmd:
     cmp  byte [rel vx_alive], 0
     je   .fresh
     ; resume the kept face: same VMCS, memory, nodes, keys
-    lea  rsi, [rel tf_m_keep]
-    call sub_puts
+    mov  byte [rel tf_quiet], 1
     mov  byte [rel tf_mode], 1
     mov  byte [rel vx_keep], 1
     lea  rdi, [rel fs_body]
@@ -239,6 +245,7 @@ tf_cmd:
     call sub_puts
     jmp  .x
 .fresh:
+    mov  byte [rel tf_quiet], 0
     test ebx, ebx
     jnz  .f1
     mov  ebx, 2000                       ; "screen" with no face yet: start one
@@ -302,6 +309,7 @@ tf_cmd:
     mov  dword [rel fs_body + FB_BACK], FB_VMX
 .run:
     mov  dword [rel fs_body + FB_STATE], 0
+    call tf_view_on
     xor  r12d, r12d
 .t:
     cmp  r12d, ebx
@@ -314,10 +322,20 @@ tf_cmd:
     mov  ecx, 1
     call face_step
     inc  r12d
+    test r12d, 15                        ; its screen, in place, as it changes
+    jnz  .nv
+    call tf_view
+.nv:
     cmp  dword [rel fs_body + FB_STATE], 2
     jne  .t
 .done:
+    call tf_view
+    cmp  byte [rel tf_full], 0
+    je   .st
     call tf_report
+    jmp  .rp
+.st:call tf_status
+.rp:
     call vx_close
     mov  byte [rel tf_mode], 0
     xor  eax, eax
@@ -326,6 +344,8 @@ tf_cmd:
     mov  [rel vx_alive], al              ; kept for the next command unless it stopped
     test al, al
     jz   .x
+    cmp  byte [rel tf_quiet], 0          ; the how-to line only when a face starts
+    jne  .x
     lea  rsi, [rel tf_m_kept]
     call sub_puts
 .x: pop  r13
@@ -1170,6 +1190,7 @@ tf_ports:   resw 32
 tf_mode:    resb 1
 tf_p61:     resb 1
 tf_iso_ok:  resb 1
+tf_quiet:   resb 1
 tf_cmos_ix: resb 1
 tf_pit_ff:  resb 1
 alignb 2

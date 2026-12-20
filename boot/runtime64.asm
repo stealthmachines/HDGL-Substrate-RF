@@ -406,6 +406,16 @@ runtime_entry:
 .vg_c:
     mov  [.vga_col], cl
 .vg_go:
+    movzx ecx, byte [0x4F0]      ; console top row (BDA application byte): rows
+    cmp  ecx, 24                 ;   above it belong to a face's screen shown in place
+    jb   .vg_t
+    xor  ecx, ecx
+.vg_t:
+    cmp  [.vga_row], cl
+    jae  .vg_in
+    mov  byte [.vga_row], 24
+    mov  byte [.vga_col], 0
+.vg_in:
     cmp  al, 13
     je   .vg_cr
     cmp  al, 10
@@ -440,9 +450,17 @@ runtime_entry:
     cmp  byte [.vga_row], 25
     jb   .vg_cur
     mov  byte [.vga_row], 24
-    mov  rsi, 0xB8000 + 160     ; scroll one line
-    mov  rdi, 0xB8000
-    mov  ecx, 80*24*2/8
+    movzx ecx, byte [0x4F0]      ; scroll only the console's own rows
+    cmp  ecx, 24
+    jb   .vg_s
+    xor  ecx, ecx
+.vg_s:
+    imul edi, ecx, 160
+    add  edi, 0xB8000
+    lea  esi, [edi + 160]
+    neg  ecx
+    add  ecx, 24
+    imul ecx, ecx, 80*2/8
     rep  movsq
     mov  rax, 0x0A200A200A200A20
     mov  ecx, 80*2/8
