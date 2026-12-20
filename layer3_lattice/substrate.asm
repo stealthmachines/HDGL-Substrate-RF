@@ -124,6 +124,7 @@ section .text
 %include "hdgl_delta.asm"
 %include "rf_ladder_modem.asm"
 %include "rf_shell.asm"
+%include "face_step.asm"
 
 ; ── layer 7: soundcard DMA (bare metal only: port I/O and MMIO) ─────────────
 %ifdef HDGL_METAL
@@ -134,6 +135,7 @@ section .text
 %include "overlord.asm"
 %endif
 %include "vmx_probe.asm"
+%include "vmx_face.asm"
 %endif
 
 ; ════════════════════════════════════════════════════════════════════════════
@@ -693,6 +695,13 @@ sub_dispatch:
     jmp  .done
 .fv:
 %endif
+    lea  rdi, [rel c_moire]
+    call sub_word
+    test eax, eax
+    jz   .fm
+    call moire_cmd
+    jmp  .done
+.fm:
     lea  rdi, [rel c_c64]
     call sub_word
     test eax, eax
@@ -886,6 +895,7 @@ c_lattice:   db "lattice",0
 c_flash:     db "flash",0
 c_substrate: db "substrate",0
 c_c64:       db "c64",0
+c_moire:     db "moire",0
 c_alpine:    db "alpine",0
 c_overlord:  db "overlord",0
 c_vmx:       db "vmx",0
