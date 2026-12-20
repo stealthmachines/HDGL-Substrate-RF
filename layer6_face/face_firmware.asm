@@ -191,6 +191,8 @@ tf_cmd:
     mov  qword [rel fs_body + FB_MEM], TF_GRAM
     mov  word [rel fs_body + FB_IP], 0x7C00
     mov  word [rel fs_body + FB_SP], 0x7C00
+    mov  dword [rel tf_nports], 0        ; each run starts with a fresh face
+    mov  dword [rel tf_nmsr], 0
     lea  rdi, [rel fs_body]
     mov  byte [rel tf_mode], 1
     call vx_open
@@ -402,25 +404,75 @@ tf_cpuid:
     mov  eax, 1
     ret
 
+; MSRs are the face's own state. Those the VMCS holds for the CPU (EFER, FS/GS
+; base, SYSENTER) go there, so the face's code really uses them; the rest live in
+; a small table of the face's own values, read back as written.
+tf_msr_field:                            ; ecx = MSR → edx = VMCS field, 0 = none
+    xor  edx, edx
+    cmp  ecx, 0xC0000080
+    jne  .1
+    mov  edx, 0x2806
+.1: cmp  ecx, 0xC0000100
+    jne  .2
+    mov  edx, 0x680E
+.2: cmp  ecx, 0xC0000101
+    jne  .3
+    mov  edx, 0x6810
+.3: cmp  ecx, 0x174
+    jne  .4
+    mov  edx, 0x482A
+.4: cmp  ecx, 0x175
+    jne  .5
+    mov  edx, 0x6824
+.5: cmp  ecx, 0x176
+    jne  .6
+    mov  edx, 0x6826
+.6: ret
+
+tf_msr_slot:                             ; ecx = MSR → rsi = its slot (made on demand), 0 if full
+    lea  rsi, [rel tf_msrs]
+    mov  eax, [rel tf_nmsr]
+.f: test eax, eax
+    jz   .new
+    cmp  [rsi], ecx
+    je   .x
+    add  rsi, 16
+    dec  eax
+    jmp  .f
+.new:
+    cmp  dword [rel tf_nmsr], 32
+    jae  .full
+    inc  dword [rel tf_nmsr]
+    mov  [rsi], ecx
+    mov  qword [rsi + 8], 0
+    cmp  ecx, 0x1B
+    jne  .x
+    mov  eax, 0xFEE00900                 ; APIC base the face believes in
+    mov  [rsi + 8], rax
+.x: ret
+.full:
+    xor  esi, esi
+    ret
+
 tf_rdmsr:
     call tf_skip
     mov  ecx, [rel vx_g + 8]
-    cmp  ecx, 0xC0000080
-    jne  .a
-    mov  edx, 0x2806
-    vmread rax, rdx
-    jmp  .r
-.a: cmp  ecx, 0x1B
-    jne  .t
-    mov  eax, 0xFEE00900                 ; APIC base the face believes in
-    jmp  .r
-.t: cmp  ecx, 0x10
-    jne  .z
+    cmp  ecx, 0x10
+    jne  .v
     rdtsc
     shl  rdx, 32
     or   rax, rdx
     jmp  .r
-.z: xor  eax, eax
+.v: call tf_msr_field
+    test edx, edx
+    jz   .s
+    vmread rax, rdx
+    jmp  .r
+.s: call tf_msr_slot
+    xor  eax, eax
+    test rsi, rsi
+    jz   .r
+    mov  rax, [rsi + 8]
 .r: mov  rdx, rax
     shr  rdx, 32
     mov  eax, eax
@@ -432,15 +484,23 @@ tf_rdmsr:
 tf_wrmsr:
     call tf_skip
     mov  ecx, [rel vx_g + 8]
-    cmp  ecx, 0xC0000080
-    jne  .x
     mov  eax, [rel vx_g]
     mov  edx, [rel vx_g + 16]
     shl  rdx, 32
     or   rax, rdx
-    mov  edx, 0x2806
+    push rax
+    call tf_msr_field
+    test edx, edx
+    jz   .s
+    pop  rax
     vmwrite rdx, rax
-.x: mov  eax, 1                          ; other MSRs: the face's wish, not the machine's
+    jmp  .x
+.s: call tf_msr_slot
+    pop  rax
+    test rsi, rsi
+    jz   .x
+    mov  [rsi + 8], rax
+.x: mov  eax, 1
     ret
 
 ; mov to/from CR (exit 28): CR0, CR3, CR4 kept in the VMCS for the face
@@ -812,4 +872,7 @@ tf_nports:  resd 1
 tf_ports:   resw 32
 tf_mode:    resb 1
 tf_p61:     resb 1
+alignb 8
+tf_msrs:    resq 64                   ; 32 x (MSR, value)
+tf_nmsr:    resd 1
 section .text
