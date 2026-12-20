@@ -380,6 +380,24 @@ tf_exc:
     xor  eax, eax                        ; not handled: the face stops (reason 0)
     ret
 
+; tf_wallclock: ecx = clock register → al, read from the substrate's wall clock
+; (the machine's RTC, waited past its own update so the face never sees one)
+tf_wallclock:
+    push rcx
+    mov  edx, 100000
+.w: mov  al, 0x0A
+    out  0x70, al
+    in   al, 0x71
+    test al, 0x80
+    jz   .r
+    dec  edx
+    jnz  .w
+.r: pop  rcx
+    mov  al, cl
+    out  0x70, al
+    in   al, 0x71
+    ret
+
 tf_skip:
     mov  edx, 0x440C
     vmread rcx, rdx
@@ -584,6 +602,10 @@ tf_io:
     je   .con
     cmp  edx, 0xEA
     je   .lat
+    cmp  edx, 0x70
+    je   .c70
+    cmp  edx, 0x71
+    je   .c71
 .lst:
     ; remember the port (first 32 distinct)
     mov  ecx, [rel tf_nports]
@@ -637,6 +659,50 @@ tf_io:
     jmp  .ok
 .d: mov  dword [rel vx_g + 4], 0
     mov  dword [rel vx_g], 0xFFFFFFFF
+    jmp  .ok
+.c70:                                    ; clock/CMOS index (bit 7 = NMI mask, kept by the face)
+    test ebx, 8
+    jnz  .c70r
+    mov  al, [rel vx_g]
+    mov  [rel tf_cmos_ix], al
+    jmp  .ok
+.c70r:
+    mov  al, [rel tf_cmos_ix]
+    mov  [rel vx_g], al
+    jmp  .ok
+.c71:                                    ; clock/CMOS data: the face's own CMOS RAM;
+    movzx ecx, byte [rel tf_cmos_ix]     ; the time registers come live from the
+    and  ecx, 0x7F                       ; substrate's wall clock
+    lea  rsi, [rel tf_cmos]
+    test ebx, 8
+    jnz  .c71r
+    mov  al, [rel vx_g]
+    mov  [rsi + rcx], al
+    jmp  .ok
+.c71r:
+    cmp  ecx, 0x0A
+    je   .ca
+    cmp  ecx, 0x0D
+    je   .cd
+    cmp  ecx, 0x0C
+    je   .cc
+    cmp  ecx, 0x09
+    jbe  .clk
+    cmp  ecx, 0x32
+    je   .clk
+    cmp  ecx, 0x0B
+    je   .clk
+    mov  al, [rsi + rcx]
+    jmp  .cv
+.ca:mov  al, 0x26                        ; status A: never "update in progress"
+    jmp  .cv
+.cc:xor  eax, eax
+    jmp  .cv
+.cd:mov  al, 0x80                        ; status D: clock valid
+    jmp  .cv
+.clk:
+    call tf_wallclock                    ; ecx = register → al
+.cv:mov  [rel vx_g], al
     jmp  .ok
 .con:
     mov  al, [rel vx_g]
@@ -872,6 +938,8 @@ tf_nports:  resd 1
 tf_ports:   resw 32
 tf_mode:    resb 1
 tf_p61:     resb 1
+tf_cmos_ix: resb 1
+tf_cmos:    resb 128
 alignb 8
 tf_msrs:    resq 64                   ; 32 x (MSR, value)
 tf_nmsr:    resd 1
