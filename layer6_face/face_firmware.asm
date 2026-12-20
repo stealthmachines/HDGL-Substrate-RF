@@ -28,6 +28,11 @@ TF_GRAM     equ 0x10000000               ; the face's 512 MB (host physical)
 TF_GSIZE    equ 0x20000000
 TF_SLICE    equ 0x40000                  ; preemption timer per share
 TF_FW       equ 0xF0000                  ; firmware stubs (guest physical)
+TF_PD3      equ 0x0CC9000                ; EPT: guest 3..4 GB
+TF_PTFEC    equ 0x0CCA000
+TF_PTFEE    equ 0x0CCB000
+TF_IOAPIC   equ 0x0CCC000                ; the face's IO-APIC page (guest 0xFEC00000)
+TF_LAPIC    equ 0x0CCD000                ; the face's APIC page (guest 0xFEE00000)
 
 ; tf_load_iso: read the ISO node from the boot drive into TF_ISO.
 ; eax = sectors (2048 B) found, 0 if no ISO there.
@@ -148,6 +153,27 @@ tf_ept:
     inc  ecx
     cmp  ecx, TF_GSIZE >> 21
     jb   .p
+    ; the face's own APIC and IO-APIC: two pages of substrate RAM at the
+    ; addresses the face looks for them (never the machine's chips)
+    mov  edi, TF_PD3
+    xor  eax, eax
+    mov  ecx, 5 * 1024
+    rep  stosd
+    mov  qword [VX_EPT + 0x1000 + 3*8], TF_PD3 + 7
+    mov  qword [TF_PD3 + 0x1F6*8], TF_PTFEC + 7
+    mov  qword [TF_PD3 + 0x1F7*8], TF_PTFEE + 7
+    mov  qword [TF_PTFEC], TF_IOAPIC | 7 | (6 << 3)
+    mov  qword [TF_PTFEE], TF_LAPIC | 7 | (6 << 3)
+    mov  dword [TF_LAPIC + 0x30], 0x00050014   ; version, 6 LVTs
+    mov  dword [TF_LAPIC + 0xF0], 0xFF         ; spurious, APIC off until the face turns it on
+    mov  eax, 0x10000                          ; LVTs masked
+    mov  [TF_LAPIC + 0x320], eax
+    mov  [TF_LAPIC + 0x330], eax
+    mov  [TF_LAPIC + 0x340], eax
+    mov  [TF_LAPIC + 0x350], eax
+    mov  [TF_LAPIC + 0x360], eax
+    mov  [TF_LAPIC + 0x370], eax
+    mov  dword [TF_IOAPIC + 0x10], 0x00170011  ; version 0x11, 24 entries
     ret
 
 ; ── moire templeos ──────────────────────────────────────────────────────────
@@ -616,6 +642,11 @@ tf_io:
     je   .lat
     cmp  edx, 0x70
     je   .c70
+    cmp  edx, 0x40
+    jb   .np
+    cmp  edx, 0x43
+    jbe  .pit
+.np:
     cmp  edx, 0x71
     je   .c71
 .lst:
@@ -671,6 +702,48 @@ tf_io:
     jmp  .ok
 .d: mov  dword [rel vx_g + 4], 0
     mov  dword [rel vx_g], 0xFFFFFFFF
+    jmp  .ok
+.pit:                                    ; the face's timer: its own counter, counting
+    test ebx, 8                          ; in face time (each read moves it on), not the machine's
+    jnz  .pitr
+    cmp  edx, 0x43
+    jne  .pitw
+    mov  byte [rel tf_pit_ff], 0         ; mode/latch: start at the low byte
+    jmp  .ok
+.pitw:
+    mov  al, [rel vx_g]
+    cmp  byte [rel tf_pit_ff], 0
+    jne  .pwh
+    mov  [rel tf_pit_rl], al
+    mov  byte [rel tf_pit_ff], 1
+    jmp  .ok
+.pwh:
+    mov  [rel tf_pit_rl + 1], al
+    mov  byte [rel tf_pit_ff], 0
+    mov  ax, [rel tf_pit_rl]
+    mov  [rel tf_pit_cnt], ax
+    jmp  .ok
+.pitr:
+    cmp  edx, 0x43
+    jne  .prd
+    mov  byte [rel vx_g], 0xFF
+    jmp  .ok
+.prd:
+    cmp  byte [rel tf_pit_ff], 0
+    jne  .prh
+    mov  ax, [rel tf_pit_cnt]
+    sub  ax, 64
+    jnc  .pst
+    add  ax, [rel tf_pit_rl]             ; wrapped: reload (0 = 65536)
+.pst:
+    mov  [rel tf_pit_cnt], ax
+    mov  [rel vx_g], al
+    mov  byte [rel tf_pit_ff], 1
+    jmp  .ok
+.prh:
+    mov  al, [rel tf_pit_cnt + 1]
+    mov  [rel vx_g], al
+    mov  byte [rel tf_pit_ff], 0
     jmp  .ok
 .c70:                                    ; clock/CMOS index (bit 7 = NMI mask, kept by the face)
     test ebx, 8
@@ -954,6 +1027,10 @@ tf_mode:    resb 1
 tf_p61:     resb 1
 tf_iso_ok:  resb 1
 tf_cmos_ix: resb 1
+tf_pit_ff:  resb 1
+alignb 2
+tf_pit_rl:  resw 1
+tf_pit_cnt: resw 1
 tf_cmos:    resb 128
 alignb 8
 tf_msrs:    resq 64                   ; 32 x (MSR, value)
