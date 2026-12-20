@@ -133,6 +133,7 @@ section .text
 %ifndef NO_OVERLORD
 %include "overlord.asm"
 %endif
+%include "vmx_probe.asm"
 %endif
 
 ; ════════════════════════════════════════════════════════════════════════════
@@ -684,6 +685,13 @@ sub_dispatch:
     jmp  .done
 .fo:
 %endif
+    lea  rdi, [rel c_vmx]
+    call sub_word
+    test eax, eax
+    jz   .fv
+    call vmx_cmd
+    jmp  .done
+.fv:
 %endif
     lea  rdi, [rel c_c64]
     call sub_word
@@ -880,6 +888,7 @@ c_substrate: db "substrate",0
 c_c64:       db "c64",0
 c_alpine:    db "alpine",0
 c_overlord:  db "overlord",0
+c_vmx:       db "vmx",0
 c_face:      db "face",0
 c_genome:    db "genome",0
 c_field:     db "field",0
