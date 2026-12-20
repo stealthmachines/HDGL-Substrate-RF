@@ -33,6 +33,8 @@ TF_PTFEC    equ 0x0CCA000
 TF_PTFEE    equ 0x0CCB000
 TF_IOAPIC   equ 0x0CCC000                ; the face's IO-APIC page (guest 0xFEC00000)
 TF_LAPIC    equ 0x0CCD000                ; the face's APIC page (guest 0xFEE00000)
+TF_HPET     equ 0x0CCE000                ; the face's HPET page (guest 0xFED00000)
+TF_HPET_STEP equ 14318                   ; HPET counts per lattice tick: face time, 1 ms a tick
 
 ; tf_load_iso: read the ISO node from the boot drive into TF_ISO.
 ; eax = sectors (2048 B) found, 0 if no ISO there.
@@ -157,13 +159,16 @@ tf_ept:
     ; addresses the face looks for them (never the machine's chips)
     mov  edi, TF_PD3
     xor  eax, eax
-    mov  ecx, 5 * 1024
+    mov  ecx, 6 * 1024
     rep  stosd
     mov  qword [VX_EPT + 0x1000 + 3*8], TF_PD3 + 7
     mov  qword [TF_PD3 + 0x1F6*8], TF_PTFEC + 7
     mov  qword [TF_PD3 + 0x1F7*8], TF_PTFEE + 7
     mov  qword [TF_PTFEC], TF_IOAPIC | 7 | (6 << 3)
     mov  qword [TF_PTFEE], TF_LAPIC | 7 | (6 << 3)
+    mov  qword [TF_PTFEC + 0x100*8], TF_HPET | 7 | (6 << 3)
+    mov  dword [TF_HPET], 0x8086A201          ; HPET: 3 timers, 64-bit counter, legacy route
+    mov  dword [TF_HPET + 4], 69841279        ; period in fs (14.318 MHz)
     mov  dword [TF_LAPIC + 0x30], 0x00050014   ; version, 6 LVTs
     mov  dword [TF_LAPIC + 0xF0], 0xFF         ; spurious, APIC off until the face turns it on
     mov  eax, 0x10000                          ; LVTs masked
@@ -193,6 +198,7 @@ tf_cmd:
     lea  rsi, [rel tf_m_isok]
     call sub_puts
     mov  eax, [rel tf_iso_sec]
+    shr  eax, 2                          ; in 2048-byte sectors, as the first read says
     jmp  .iso
 .ld:
     call tf_load_iso
@@ -248,6 +254,10 @@ tf_cmd:
     lea  rdi, [rel sub_lattice]
     lea  rsi, [rel sub_lattice_tick]
     call phi_lattice_tick
+    test byte [TF_HPET + 0x10], 1        ; the face's HPET runs on lattice ticks
+    jz   .nh
+    add  qword [TF_HPET + 0xF0], TF_HPET_STEP
+.nh:
     lea  rdi, [rel fs_body]
     mov  ecx, 1
     call face_step
