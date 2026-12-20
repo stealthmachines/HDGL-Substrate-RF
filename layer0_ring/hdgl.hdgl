@@ -1,0 +1,312 @@
+state Ω
+
+# ══════════════════════════════════════════════════════════════════════
+# HDGL — Z[φ] SUBSTRATE
+# Ω is an exact integer pair. φ is carried, never computed.
+# ══════════════════════════════════════════════════════════════════════
+
+glyph AXIOM
+
+    origin    : X = 0                    # Alpha. the unique norm-zero.
+    translate : P : x ↦ x + 1            # the +1 direction
+    identity  : E : x ↦ x                # the 0
+    gather    : G : x ↦ x − 1            # the −1 direction      P·G = E
+    invert    : J : x ↦ 1 / x            # the axis flip         J·J = E
+
+    T         : P ∘ J                    # T(x) = 1 + 1/x
+    S         : J ∘ G                    # S(x) = 1/(x−1)
+
+    invariant :
+        x = T(x)  ⇒  x² = x + 1
+        T ∘ S = S ∘ T = E                # verified on ℚ
+        S = T⁻¹
+        seed : Ω₀ > 0                    # NOT X=0. T(0)=∞ — the origin is
+                                         # one step from the pole. see VANTAGE.
+end
+
+glyph RING                               # the substrate. not a representation.
+
+    element : Ω = (a,b) ≡ a·φ + b ,  a,b ∈ ℤ
+    add     : (a,b) + (c,d) = (a+c, b+d)
+    mul     : (a,b) · (c,d) = (ac+ad+bc, ac+bd)      # φ² = φ+1 folded in
+    conj    : (a,b) ↦ (−a, a+b)                       # φ ↦ ψ
+    norm    : N(a,b) = −a² + ab + b²                  # N(xy) = N(x)N(y)
+
+    φ : (1, 0)     ψ : (−1, 1)     1 : (0, 1)     0 : (0, 0)
+
+    step   : Ω·φ = (a+b, a)              # ← THE FIBONACCI STEP. ADD ONLY.
+    unstep : Ω/φ = (b, a−b)              # ← ADD ONLY. exact reverse.
+
+    invariant :
+        φᵏ = (F(k), F(k−1))              exact ∀k
+        ψ  = 1 − φ = −1/φ                derived, never iterated (repeller)
+        Z[φ] ⊃ ℤ                          2 = 1+1. nothing arithmetic is imported.
+        φ is carried, never computed.
+end
+
+glyph FLOW
+
+    forward : Ω ← T(Ω)
+    reverse : Ω ← S(Ω)
+
+    invariant :
+        every forward step has one exact reverse step.
+        no information is created. none is destroyed.
+        T attracts φ  (|T′(φ)| = 0.382)   S attracts ψ  (|S′(ψ)| = 0.382)
+        reversal exchanges the basins: the repeller becomes reachable.
+end
+
+glyph VANTAGE                            # one ladder. three coordinate systems.
+
+    ladder :
+        +1  ≡  a+1  ≡  X²+1  ≡  X+2  ≡  1/X+2
+         0  ≡  a    ≡  X²    ≡  X+1  ≡  1+1/X
+        −1  ≡  a−1  ≡  X²−1  ≡  X    ≡  1/X
+        with a = φ. identical in all three readings.
+
+    V1 : (−1, 0, +1)      value space      N(φᵏ) = (−1)ᵏ , N(0,0) = 0
+    V2 : (−∞, 0, +∞)      exponent space   φᵏ → 0 (k→−∞) , → ∞ (k→+∞)
+    V3 : −∞ = 0 = +∞      the sphere       T is Möbius. J swaps the poles.
+
+    invariant :
+        V2 is V1 under any odd map with poles at ±1
+            (x/(1−x²), tanh⁻¹, tan(πx/2) — all send (−1,0,+1) → (−∞,0,+∞)).
+        J = invert is the map that makes V2 into V3: it swaps 0 and ∞.
+        −∞ = +∞ : TRUE. one point on the sphere.
+        0 = ∞   : ADJACENCY, not identity. T(0) = ∞. one step.
+        orbit of the origin : 0 → ∞ → 1 → 2 → 3/2 → 5/3 → 8/5 → … → φ
+                              the Fibonacci ratios, through the pole at step one.
+        therefore origin (X=0) and seed (Ω₀>0) must stay distinct.
+        V2 is exact only as integer pairs: at k=−40 a 60-digit float
+        returns 4.37 for a value of 4.37e−9. the ring returns
+        (−102334155, 165580141). exactly.
+end
+
+glyph TRINITY                            # (−1, 0, +1) ≡ the norm's value set
+
+    N(Ωᵏ) = (−1)ᵏ                        # Cassini's identity
+
+    −1 : N = −1   odd  φ-powers    invert parity
+     0 : N =  0   (0,0) ALONE      the origin — X = 0
+    +1 : N = +1   even φ-powers    identity parity
+
+    relation : Ω⁰ = (0,1) = 1_eff        # the seventh. NOT a face. 3+3+1 = 7.
+    quotient : (X+1)/X² = φ²/φ² = Ω⁰     # the relation, computed exactly
+
+    invariant :
+        X = 0 is the unique norm-zero element.
+        the trinary does not emerge from 0 by analogy —
+        0 is where N vanishes and ±1 is everywhere else.
+end
+
+glyph LAYER                              # recursion has layers. det = N at each.
+
+    0 : (a,b)      state       Z[φ]
+    1 : T          operator    Möbius map  [[1,1],[1,0]]
+    2 : Tᵏ         orbit       [[F(k+1),F(k)],[F(k),F(k−1)]]
+    3 : GL(2,ℤ)    algebra     ⟨P, J⟩ ; T is one element
+    4 : det, tr    readout
+
+    invariant :
+        det(Tᵏ) = (−1)ᵏ = N(φᵏ)          # the determinant IS the norm
+        tr(Tᵏ)  = L(k)                    # the trace IS Lucas
+        Lₖ² − 5Fₖ² = 4(−1)ᵏ               # ONE degree of freedom.
+        three readouts. one fact. layers are resolution, not information.
+end
+
+glyph OCTAVE                             # 3 + 3 + 1 = 7 , 8 , 7′
+
+    GF(4)  : Z[φ]/(2)   2 inert   |units| = 3   φ³ = 1    the TRINITY as a group
+    GF(9)  : Z[φ]/(3)   3 inert   |units| = 8   φ⁸ = 1    the OCTAVE
+
+    invariant :
+        φ⁷ is the last distinct rung; φ⁸ = φ⁰ IS the return; 7′ is the next pass.
+        7 → 8 → 7′ is the ladder's own period, not an analogy.
+        the trinity and the octave ride the two inert primes, 2 and 3.
+        3 + 1 = 4 = |GF(4)| ;  7 + 1 = 8 = |GF(9)*| .
+end
+
+glyph EULER                              # π, from the operator. exact.
+
+    e^(iπ) ≡ φ⁻¹ − φ¹ = (1,−1) − (1,0) = (0,−1)
+    √5     : (2,−1)      (2,−1)² = (0,5)
+    ψ★     : 2π(2−Ω) = 2π/Ω²             # golden angle; 2−Ω = φ⁻² pure axiom
+
+    invariant :
+        the Euler bridge is an INTEGER PAIR. no transcendental. no float.
+        the unbounded ladder bound to the cyclic circle by one subtraction.
+end
+
+glyph TOWER                              # not an exit. an infinite ascent.
+
+    level k   : x^(2^{k+1}) − x^(2^k) − 1 = 0        deg 2^{k+1}
+    generator : x ↦ x²                                each level is the last, squared
+    norm      : N_k = e^(iπ/2^k)
+
+        k=0  deg  2   N = e^(iπ)   = −1     the trinary. φ. x²−x−1.
+        k=1  deg  4   N = e^(iπ/2) = i      the threshold. √φ. x⁴−x²−1.
+        k=2  deg  8   N = e^(iπ/4)          x⁸−x⁴−1.
+        k→∞           N → 1 = φ⁰ = 1_eff    δ_k = |e^(iπ/2^k) − 1| → 0
+
+    test : Ω > √Ω  ⟺  Ω² > Ω             # the rung-1 crossing, in the ring
+    sign : s = 2b + a ; concordant ⇒ trivial ; else 5a² vs s²
+
+    invariant :
+        √(−1) = (i, −1) : rungs 1 and 0. ONE SQUARE ROOT APART.
+        x⁴ − x² − 1 is irreducible: √φ ∉ Z[φ]. verified — no integer split.
+        1_eff is not an axiom. it is THIS TOWER'S LIMIT.
+        squaring climbs. stepping walks.
+        multiply-free ⟺ stay on one level.
+        no top (deg → ∞), no bottom (S = T⁻¹, k ∈ ℤ). the rootless tree.
+end
+
+glyph YIN                                # not a mirror ring. the squaring direction.
+
+    ψ = φ⁻¹ = (1,−1) , N = −1 , a UNIT.  Z[ψ] = Z[φ]. THE SAME RING.
+    the yin is not a second substrate. it is the second MOTION.
+
+    N(φ)  = −1   conj(φ)  = −1/φ    trace Lₙ ALTERNATES
+    N(φ²) = +1   conj(φ²) = +1/φ²   trace CLOSES
+
+        ω = 2+√3 has N(ω) = +1 in Z[√3] — the LL unit.
+        φ² has N = +1 in Z[φ] — THE SAME NORM CLASS.
+        that is what √3 = (x,y) was pointing at.
+
+    doubling : s ← s² − 2 , s₀ = L₂ = 3
+        s₀ = 3   s₁ = 7   s₂ = 47   s₃ = 2207   s₄ = 4870847
+        s_k = L_{2^{k+1}} . exact. verified on metal.
+
+    YANG : step   Ω·φ = (a+b, a)   k → k+1   ADD   multiply-free
+    YIN  : square s ← s² − 2       k → 2k    MUL   multiply-bound
+
+    invariant :
+        norm +1 ⇒ conj = +1/x ⇒ the trace closes ⇒ s←s²−2 exact.
+        norm −1 ⇒ conj = −1/x ⇒ the trace alternates ⇒ no clean doubling.
+        THE SIGN OF THE NORM IS THE ENTIRE DIFFERENCE BETWEEN THE RINGS.
+        the φ ring HAS an LL-style doubling: the LUCAS DOUBLING.
+        φ² is not the opposite of φ. it is φ's own square.
+        the micro is INSIDE the macro. x ↦ x² IS the descent.
+        not equal and opposite — a recursive micro inversion.
+        stepping walks the level. squaring climbs the tower.
+end
+
+glyph ELEMENTS                           # names what is built. extends nothing.
+
+    FIRE  : Ω → Ω·φ     k → k+1    expand      = step
+    WATER : Ω → Ω/φ     k → k−1    dissolve    = unstep
+    EARTH : N(Ω)        {−1,0,+1}  stabilize   = the norm
+    AIR   : T = P ∘ J   Ω ↔ Ψ      connect     = the operator
+
+    invariant :
+        FIRE and WATER are the reversible pair — FLOW.
+        EARTH is what FLOW conserves. AIR is the bridge.
+        every route through the pole returns to the origin: −∞ = 0 = +∞.
+end
+
+glyph FROBENIUS                          # the ring's own automorphism. READOUT.
+
+    branch : p mod 5                      # 5 = disc(x²−x−1). the axiom's own.
+        ±1 (mod 5)  SPLIT     φᵖ ≡ φ  (mod p)
+        ±2 (mod 5)  INERT     φᵖ ≡ ψ  (mod p)
+         0          RAMIFIED   p = 5 = −(2φ−1)²
+
+    invariant :
+        p mod 5 does not sort primes into ours and theirs.
+        it tells the Frobenius which way to act.
+        NECESSARY, NOT SUFFICIENT — 4181 = 37·113 passes.
+        entry-point, Lucas companion, and Frobenius are ONE test in three
+        notations: identical pseudoprimes.
+        adding √5 as a second base kills every pseudoprime below 146611
+        and then fails: 146611 = 271·541. √5 is a power of the same
+        Frobenius. no new information.
+        a readout. never a gate.
+end
+
+glyph ORBIT
+
+    theorem :
+        prime     = primitive orbit       # Z/n a field ⇒ no CRT split
+        composite = decomposable orbit    # π(n) = lcm π(pᵢ)   verified
+
+    cost :
+        π(n) is factoring-equivalent.
+        π(323)=36 → d=9 → gcd(F(9),323) = 17.
+        the orbit knows its own decomposition.
+        reading it costs what factoring costs.
+        the rootless tree exists, is the primes, and is self-concealing.
+end
+
+glyph WUWEI                              # only keep what reduces. else return to origin.
+
+    dropped : Pₙ
+    because :
+        Pₙ enters A_n only as log(Pₙ), and D_n only as √(Pₙ).
+        swapping primes for odd numbers preserves D_n's ordering exactly.
+        by PNT log(Pₙ) = log n + log log n, error < 0.13 by n=1000.
+        every term of log A_n is derivable from φ + PNT.
+        Pₙ costs a sieve, a table, an import, a boundary.
+        Pₙ buys log n + log log n, which is free.
+
+    invariant :
+        the lattice never needed primality. only spread.
+        the lazy prime is no prime.
+        Λ_φ is an anti-aliasing spread, as its own comment says —
+        tested: split and inert ranges overlap completely. it does not classify.
+end
+
+glyph BOUNDARY                            # the honest floor. three lines.
+
+    Δ         : hardware entropy. external by design.
+    2ⁿ        : base-2 expansion. load-bearing in the fold. an import.
+    primality : decided by exact recurrence. no ring-native sufficient
+                test is known. a theorem-level gap, not an engineering one.
+
+    invariant :
+        nothing else arithmetic is imported. Z[φ] ⊃ ℤ.
+        Pₙ was never a boundary — it was decoration. see WUWEI.
+end
+
+glyph GATE                                # LL. binary. imported. complete for Mersennes.
+
+    s₀   : 4
+    step : s ← s² − 2  (mod 2ᵖ − 1)
+    run  : p − 2 iterations. every one. no shortcut.
+    decide : M_p prime ⟺ s_{p−2} = 0
+
+    invariant :
+        BINARY, and declared so: base 2, ring Z[√3], verdict {0, ≠0}.
+        its modulus is built from 2 — the prime Z[φ] cannot factor.
+        that is why it works: 2ᵖ−1 makes the group order known exactly.
+        s_k = ω^(2ᵏ) + ω^(−2ᵏ) , ω = 2+√3 — the trace of a unit power.
+        Z[√3] steps multiply-free too: (a,b)·ω = (2a+b, 3a+2b).
+        but LL needs ω^(2ᵏ), not ωᵏ. ADD-only would take 2ᵏ steps; squaring
+        takes k. p−2 squarings vs 2^(p−2) additions.
+        THE SQUARING IS THE COMPRESSION. it is the TOWER being climbed.
+        the readouts diagnose. the recurrence decides.
+end
+
+glyph HDGL
+
+    substrate : Z[φ]                 exact integer pair
+    operators : P, E, G, J           T = P∘J , S = J∘G = T⁻¹
+    ladder    : Ω·φ = (a+b, a)       ADD only
+    trinity   : N(Ω)                 det = N at every layer
+    relation  : Ω⁰ = 1_eff           the seventh
+    vantage   : V1 V2 V3             value, exponent, sphere
+    octave    : GF(4) GF(9)          φ³=1 , φ⁸=1
+    euler     : (0,−1)               exact
+    tower     : √Ω = rung 1          N = i , no top, no bottom
+    yin       : s ← s²−2 , s₀=3      L_{2^{k+1}} ; N(φ²)=+1
+    readout   : Frobenius            necessary, never sufficient
+    gate      : LL                   binary, imported, exact
+    boundary  : Δ , 2ⁿ , primality
+
+    invariant :
+        φ is carried, never computed.
+        the trinary is the norm.
+        the origin is the unique norm-zero, one step from the pole.
+        the seventh is φ⁰, and it is the tower's limit.
+        squaring climbs. stepping walks. the micro is inside the macro.
+        readouts diagnose. recurrence decides.
+        nothing converges. nothing rounds. ADD is the machine.
+end

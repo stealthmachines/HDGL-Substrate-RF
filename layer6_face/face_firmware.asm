@@ -1,0 +1,878 @@
+; face_firmware.asm — TempleOS's own code as a face, on the VT-x accelerator of
+; face_step (METAL; needs the hatch's BIOS-disk path to read the ISO node).
+;
+; The face is TempleOS's original, unmodified ISO. It boots from its own
+; El Torito boot image inside the face body; it never sees real hardware:
+;   * its memory is 512 MB of substrate RAM (EPT), nothing else is mapped:
+;     a touch outside it stops the face and says where (an MMIO node to add);
+;   * its "BIOS" is face firmware: each real-mode interrupt vector is a stub
+;     that reports to the substrate (port 0xE8) and returns; the substrate
+;     answers from its Omega nodes: screen (INT 10h teletype → console),
+;     CD (INT 13h reads from the ISO node, 2048-byte sectors), memory map
+;     (INT 15h E820), keys (INT 16h: none yet), time (INT 1Ah: lattice ticks);
+;   * every port it touches exits: 0xE9 console, 0xEA lattice, anything else
+;     is listed (the devices still to be given as nodes) and reads all-ones;
+;   * CPUID shows no VMX; MSRs are answered from the face's own state (EFER
+;     in the VMCS), never written to the machine.
+; Each lattice tick the substrate ticks first, then the face runs until the
+; VMX preemption timer or a HLT hands the core back.
+;
+;   moire templeos [ticks]     the ISO node is on the boot drive at LBA 81920
+;                              (put there over Ethernet: install_image_to_disk
+;                              (0x80, iso, start_lba=81920))
+
+TF_ISO_LBA  equ 81920                    ; 512-byte sectors on the boot drive
+TF_ISO      equ 0x08000000               ; ISO node in substrate RAM (≤ 64 MB)
+TF_ISOMAX   equ 0x04000000
+TF_GRAM     equ 0x10000000               ; the face's 512 MB (host physical)
+TF_GSIZE    equ 0x20000000
+TF_SLICE    equ 0x40000                  ; preemption timer per share
+TF_FW       equ 0xF0000                  ; firmware stubs (guest physical)
+
+; tf_load_iso: read the ISO node from the boot drive into TF_ISO.
+; eax = sectors (2048 B) found, 0 if no ISO there.
+tf_load_iso:
+    push rbx
+    push r12
+    push r13
+    mov  al, [0x7FD7]
+    mov  [OV_RXB + 15], al
+    mov  [rel ov_drive], al
+    xor  r12d, r12d                      ; 512-byte sectors loaded
+    mov  r13d, 128                       ; first: 64 KB: PVD, boot record, catalog, boot image
+.l:
+    lea  rax, [r12 + TF_ISO_LBA]
+    mov  [OV_RXB + 16], rax
+    mov  [OV_RXB + 24], r13w
+    mov  byte [rel ov_ah], 0x42
+    call ov_disk_local
+    cmp  byte [rel ov_cf], 0
+    jne  .end
+    mov  esi, OV_STAGE
+    mov  edi, r12d
+    shl  edi, 9
+    add  edi, TF_ISO
+    mov  ecx, r13d
+    shl  ecx, 7                          ; dwords
+    rep  movsd
+    add  r12d, r13d
+    cmp  r12d, 128
+    jne  .sz
+    ; first piece in: is it an ISO? size from the PVD (sector 16)
+    cmp  dword [TF_ISO + 16*2048 + 1], 'CD00'
+    jne  .none
+    mov  eax, [TF_ISO + 16*2048 + 80]    ; volume space size (2048-B blocks)
+    shl  eax, 2                          ; → 512-B sectors
+    cmp  eax, TF_ISOMAX / 512
+    jbe  .ok
+    mov  eax, TF_ISOMAX / 512
+.ok:mov  [rel tf_iso_sec], eax
+    mov  r13d, 512
+.sz:
+    mov  eax, [rel tf_iso_sec]
+    sub  eax, r12d
+    jbe  .end
+    cmp  eax, r13d
+    jae  .l
+    mov  r13d, eax
+    jmp  .l
+.none:
+    xor  r12d, r12d
+.end:
+    mov  eax, r12d
+    shr  eax, 2
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; tf_prepare: the face body for TempleOS: memory, firmware, boot image.
+; eax = 1 if ready.
+tf_prepare:
+    push rbx
+    ; the face's memory starts clean
+    mov  rdi, TF_GRAM
+    mov  rcx, TF_GSIZE / 8
+    xor  eax, eax
+    rep  stosq
+    ; IVT: vector v → F000:(v*8); stub = push ax / mov al,v / out 0xE8,al / pop ax / iret
+    xor  ecx, ecx
+.iv:
+    lea  eax, [rcx*8]
+    mov  [TF_GRAM + rcx*4], ax           ; offset
+    mov  word [TF_GRAM + rcx*4 + 2], 0xF000
+    lea  rdi, [TF_GRAM + TF_FW + rcx*8]
+    mov  byte [rdi], 0x50
+    mov  byte [rdi + 1], 0xB0
+    mov  [rdi + 2], cl
+    mov  word [rdi + 3], 0xE8E6
+    mov  byte [rdi + 5], 0x58
+    mov  byte [rdi + 6], 0xCF
+    mov  byte [rdi + 7], 0x90
+    inc  ecx
+    cmp  ecx, 256
+    jb   .iv
+    mov  word [TF_GRAM + 0x413], 639     ; BDA: base memory in KB
+    ; El Torito boot catalog → boot image at 0000:7C00
+    mov  eax, [TF_ISO + 17*2048 + 0x47]  ; catalog LBA
+    shl  eax, 11
+    lea  rsi, [rax + TF_ISO + 32]        ; initial/default entry
+    cmp  byte [rsi], 0x88
+    jne  .no
+    movzx ecx, word [rsi + 6]            ; 512-byte virtual sectors
+    mov  eax, [rsi + 8]                  ; image LBA (2048-B)
+    shl  eax, 11
+    lea  rsi, [rax + TF_ISO]
+    mov  edi, TF_GRAM + 0x7C00
+    shl  ecx, 9
+    rep  movsb
+    mov  eax, 1
+    jmp  .x
+.no:
+    xor  eax, eax
+.x: pop  rbx
+    ret
+
+; EPT for the face's 512 MB: 2 MB pages, write-back
+tf_ept:
+    mov  edi, VX_EPT
+    xor  eax, eax
+    mov  ecx, 3 * 1024
+    rep  stosd
+    mov  qword [VX_EPT], VX_EPT + 0x1000 + 7
+    mov  qword [VX_EPT + 0x1000], VX_EPT + 0x2000 + 7
+    mov  rax, TF_GRAM | 7 | (6 << 3) | (1 << 7)
+    xor  ecx, ecx
+.p: mov  [VX_EPT + 0x2000 + rcx*8], rax
+    add  rax, 0x200000
+    inc  ecx
+    cmp  ecx, TF_GSIZE >> 21
+    jb   .p
+    ret
+
+; ── moire templeos ──────────────────────────────────────────────────────────
+tf_cmd:
+    push rbx
+    push r12
+    call rf_parse_num
+    mov  ebx, eax
+    cmp  ebx, -1
+    jne  .n
+    mov  ebx, 2000
+.n:
+    lea  rsi, [rel tf_m0]
+    call sub_puts
+    call tf_load_iso
+    test eax, eax
+    jnz  .iso
+    lea  rsi, [rel tf_m_noiso]
+    call sub_puts
+    jmp  .x
+.iso:
+    push rax
+    lea  rsi, [rel tf_m1]
+    call sub_puts
+    pop  rax
+    call sub_putdec
+    lea  rsi, [rel tf_m2]
+    call sub_puts
+    call tf_prepare
+    test eax, eax
+    jnz  .prep
+    lea  rsi, [rel tf_m_noboot]
+    call sub_puts
+    jmp  .x
+.prep:
+    ; the body: real mode at 0000:7C00, DL = the CD
+    lea  rdi, [rel fs_body]
+    mov  ecx, FB_SZ / 4
+    xor  eax, eax
+    rep  stosd
+    mov  qword [rel fs_body + FB_MEM], TF_GRAM
+    mov  word [rel fs_body + FB_IP], 0x7C00
+    mov  word [rel fs_body + FB_SP], 0x7C00
+    mov  dword [rel tf_nports], 0        ; each run starts with a fresh face
+    mov  dword [rel tf_nmsr], 0
+    lea  rdi, [rel fs_body]
+    mov  byte [rel tf_mode], 1
+    call vx_open
+    test eax, eax
+    jnz  .vx
+    mov  byte [rel tf_mode], 0
+    lea  rsi, [rel tf_m_novmx]
+    call sub_puts
+    jmp  .x
+.vx:
+    call tf_ept
+    VMW  0x4004, 0xFFFFFFFF              ; every fault of the face exits: we see the first one
+    mov  qword [rel vx_g + 16], 0xE0     ; DL: the CD drive
+    mov  dword [rel fs_body + FB_BACK], FB_VMX
+    xor  r12d, r12d
+.t:
+    cmp  r12d, ebx
+    jae  .done
+    lea  rdi, [rel sub_lattice]
+    lea  rsi, [rel sub_lattice_tick]
+    call phi_lattice_tick
+    lea  rdi, [rel fs_body]
+    mov  ecx, 1
+    call face_step
+    inc  r12d
+    cmp  dword [rel fs_body + FB_STATE], 2
+    jne  .t
+.done:
+    call tf_report
+    call vx_close
+    mov  byte [rel tf_mode], 0
+.x: pop  r12
+    pop  rbx
+    ret
+
+; tf_report: where the face is, what it asked for, its own text screen
+tf_report:
+    push rbx
+    lea  rsi, [rel tf_m_at]
+    call sub_puts
+    mov  edx, 0x0802
+    vmread rax, rdx
+    call sub_puthex32
+    mov  al, ':'
+    call sub_putc
+    mov  edx, 0x681E
+    vmread rax, rdx
+    call sub_puthex32
+    lea  rsi, [rel tf_m_cr0]
+    call sub_puts
+    mov  edx, 0x6800
+    vmread rax, rdx
+    call sub_puthex32
+    lea  rsi, [rel tf_m_efer]
+    call sub_puts
+    mov  edx, 0x2806
+    vmread rax, rdx
+    call sub_puthex32
+    lea  rsi, [rel tf_m_exits]
+    call sub_puts
+    mov  rax, [rel fs_body + FB_STEPS]
+    call sub_putdec
+    mov  al, 10
+    call sub_putc
+    ; ports it touched that are not nodes yet
+    cmp  dword [rel tf_nports], 0
+    je   .np
+    lea  rsi, [rel tf_m_ports]
+    call sub_puts
+    xor  ebx, ebx
+.pl:cmp  ebx, [rel tf_nports]
+    jae  .pd
+    lea  rax, [rel tf_ports]
+    movzx eax, word [rax + rbx*2]
+    call sub_puthex32
+    mov  al, ' '
+    call sub_putc
+    inc  ebx
+    jmp  .pl
+.pd:mov  al, 10
+    call sub_putc
+.np:
+    ; its text screen (guest 0xB8000), non-blank rows
+    lea  rsi, [rel tf_m_scr]
+    call sub_puts
+    xor  ebx, ebx
+.row:
+    mov  eax, ebx
+    imul eax, 160
+    lea  rsi, [rax + TF_GRAM + 0xB8000]
+    xor  ecx, ecx
+    xor  edx, edx
+.ck:mov  al, [rsi + rcx*2]
+    cmp  al, ' '
+    jbe  .ck2
+    inc  edx
+.ck2:inc ecx
+    cmp  ecx, 80
+    jb   .ck
+    test edx, edx
+    jz   .nr
+    xor  ecx, ecx
+.pr:mov  al, [rsi + rcx*2]
+    cmp  al, ' '
+    jae  .pc
+    mov  al, ' '
+.pc:push rcx
+    push rsi
+    call sub_putc
+    pop  rsi
+    pop  rcx
+    inc  ecx
+    cmp  ecx, 80
+    jb   .pr
+    mov  al, 10
+    call sub_putc
+.nr:inc  ebx
+    cmp  ebx, 25
+    jb   .row
+    pop  rbx
+    ret
+
+; ── exits the TempleOS face needs beyond the demo (called from vx_exit) ─────
+; tf_exit: eax = exit reason, r12 = body. eax = 1 handled (resume), 0 = not
+; mine, 2 = handled and the share ends.
+tf_exit:
+    cmp  byte [rel tf_mode], 0
+    je   .not
+    cmp  eax, 0
+    je   tf_exc
+    cmp  eax, 10
+    je   tf_cpuid
+    cmp  eax, 31
+    je   tf_rdmsr
+    cmp  eax, 32
+    je   tf_wrmsr
+    cmp  eax, 28
+    je   tf_cr
+    cmp  eax, 30
+    je   tf_io
+.not:
+    xor  eax, eax
+    ret
+
+; the face faulted (exception bitmap): say what, where, and stop it, so the
+; first fault is seen instead of the triple fault it would become
+tf_exc:
+    lea  rsi, [rel tf_m_exc]
+    call sub_puts
+    mov  edx, 0x4404
+    vmread rax, rdx
+    movzx eax, al
+    call sub_puthex32
+    lea  rsi, [rel tf_m_err]
+    call sub_puts
+    mov  edx, 0x4406
+    vmread rax, rdx
+    call sub_puthex32
+    lea  rsi, [rel tf_m_q]
+    call sub_puts
+    mov  edx, 0x6400
+    vmread rax, rdx
+    call sub_puthex32
+    lea  rsi, [rel tf_m_cr3]
+    call sub_puts
+    mov  edx, 0x6802
+    vmread rax, rdx
+    call sub_puthex32
+    lea  rsi, [rel tf_m_idt]
+    call sub_puts
+    mov  edx, 0x6818
+    vmread rax, rdx
+    call sub_puthex32
+    mov  al, '/'
+    call sub_putc
+    mov  edx, 0x4812
+    vmread rax, rdx
+    call sub_puthex32
+    lea  rsi, [rel tf_m_irq]
+    call sub_puts
+    mov  eax, [rel vx_irqs]
+    call sub_putdec
+    mov  al, 10
+    call sub_putc
+    xor  eax, eax                        ; not handled: the face stops (reason 0)
+    ret
+
+tf_skip:
+    mov  edx, 0x440C
+    vmread rcx, rdx
+    mov  edx, 0x681E
+    vmread rax, rdx
+    add  rax, rcx
+    vmwrite rdx, rax
+    ret
+
+tf_cpuid:
+    call tf_skip
+    mov  eax, [rel vx_g]
+    mov  ecx, [rel vx_g + 8]
+    cpuid
+    cmp  dword [rel vx_g], 1
+    jne  .s
+    btr  ecx, 5                          ; no VMX inside the face
+.s: mov  [rel vx_g], rax
+    mov  [rel vx_g + 8], rcx
+    mov  [rel vx_g + 16], rdx
+    mov  [rel vx_g + 24], rbx
+    mov  eax, 1
+    ret
+
+; MSRs are the face's own state. Those the VMCS holds for the CPU (EFER, FS/GS
+; base, SYSENTER) go there, so the face's code really uses them; the rest live in
+; a small table of the face's own values, read back as written.
+tf_msr_field:                            ; ecx = MSR → edx = VMCS field, 0 = none
+    xor  edx, edx
+    cmp  ecx, 0xC0000080
+    jne  .1
+    mov  edx, 0x2806
+.1: cmp  ecx, 0xC0000100
+    jne  .2
+    mov  edx, 0x680E
+.2: cmp  ecx, 0xC0000101
+    jne  .3
+    mov  edx, 0x6810
+.3: cmp  ecx, 0x174
+    jne  .4
+    mov  edx, 0x482A
+.4: cmp  ecx, 0x175
+    jne  .5
+    mov  edx, 0x6824
+.5: cmp  ecx, 0x176
+    jne  .6
+    mov  edx, 0x6826
+.6: ret
+
+tf_msr_slot:                             ; ecx = MSR → rsi = its slot (made on demand), 0 if full
+    lea  rsi, [rel tf_msrs]
+    mov  eax, [rel tf_nmsr]
+.f: test eax, eax
+    jz   .new
+    cmp  [rsi], ecx
+    je   .x
+    add  rsi, 16
+    dec  eax
+    jmp  .f
+.new:
+    cmp  dword [rel tf_nmsr], 32
+    jae  .full
+    inc  dword [rel tf_nmsr]
+    mov  [rsi], ecx
+    mov  qword [rsi + 8], 0
+    cmp  ecx, 0x1B
+    jne  .x
+    mov  eax, 0xFEE00900                 ; APIC base the face believes in
+    mov  [rsi + 8], rax
+.x: ret
+.full:
+    xor  esi, esi
+    ret
+
+tf_rdmsr:
+    call tf_skip
+    mov  ecx, [rel vx_g + 8]
+    cmp  ecx, 0x10
+    jne  .v
+    rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    jmp  .r
+.v: call tf_msr_field
+    test edx, edx
+    jz   .s
+    vmread rax, rdx
+    jmp  .r
+.s: call tf_msr_slot
+    xor  eax, eax
+    test rsi, rsi
+    jz   .r
+    mov  rax, [rsi + 8]
+.r: mov  rdx, rax
+    shr  rdx, 32
+    mov  eax, eax
+    mov  [rel vx_g], rax
+    mov  [rel vx_g + 16], rdx
+    mov  eax, 1
+    ret
+
+tf_wrmsr:
+    call tf_skip
+    mov  ecx, [rel vx_g + 8]
+    mov  eax, [rel vx_g]
+    mov  edx, [rel vx_g + 16]
+    shl  rdx, 32
+    or   rax, rdx
+    push rax
+    call tf_msr_field
+    test edx, edx
+    jz   .s
+    pop  rax
+    vmwrite rdx, rax
+    jmp  .x
+.s: call tf_msr_slot
+    pop  rax
+    test rsi, rsi
+    jz   .x
+    mov  [rsi + 8], rax
+.x: mov  eax, 1
+    ret
+
+; mov to/from CR (exit 28): CR0, CR3, CR4 kept in the VMCS for the face
+tf_cr:
+    mov  edx, 0x6400
+    vmread rbx, rdx
+    call tf_skip
+    mov  ecx, ebx
+    shr  ecx, 8
+    and  ecx, 15                         ; GPR number
+    lea  rsi, [rel vx_g]
+    mov  eax, ebx
+    and  eax, 15                         ; CR number
+    mov  edx, ebx
+    shr  edx, 4
+    and  edx, 3                          ; 0 = to CR, 1 = from CR
+    cmp  ecx, 4
+    je   .rsp
+    lea  rdi, [rsi + rcx*8]
+    jmp  .g
+.rsp:
+    lea  rdi, [rel tf_rsp_tmp]           ; RSP lives in the VMCS
+    push rax
+    push rdx
+    mov  edx, 0x681C
+    vmread rax, rdx
+    mov  [rdi], rax
+    pop  rdx
+    pop  rax
+.g: test edx, edx
+    jnz  .from
+    mov  rcx, [rdi]                      ; value written
+    cmp  eax, 0
+    je   .c0
+    cmp  eax, 3
+    je   .c3
+    cmp  eax, 4
+    je   .c4
+    jmp  .ok                             ; CR8 and the rest: the face's own
+.c0:mov  edx, 0x6004
+    vmwrite rdx, rcx                     ; what it reads back
+    or   rcx, 0x20                       ; NE stays (VMX needs it)
+    mov  edx, 0x6800
+    vmwrite rdx, rcx
+    jmp  .ok
+.c3:mov  edx, 0x6802
+    vmwrite rdx, rcx
+    jmp  .ok
+.c4:mov  edx, 0x6006
+    vmwrite rdx, rcx
+    bts  rcx, 13                         ; VMXE stays
+    mov  edx, 0x6804
+    vmwrite rdx, rcx
+    jmp  .ok
+.from:
+    xor  ecx, ecx
+    cmp  eax, 3
+    jne  .fz
+    mov  edx, 0x6802
+    vmread rcx, rdx
+.fz:mov  [rdi], rcx
+    cmp  rdi, rsi                        ; RSP target: back into the VMCS
+    jae  .ok
+    mov  edx, 0x681C
+    vmwrite rdx, rcx
+.ok:mov  eax, 1
+    ret
+
+; port I/O: firmware calls, console, lattice; the rest listed, reads all-ones
+tf_io:
+    mov  edx, 0x6400
+    vmread rbx, rdx
+    call tf_skip
+    mov  edx, ebx
+    shr  edx, 16
+    test ebx, 0x10                       ; string I/O: list it, skip it
+    jnz  .lst
+    cmp  edx, 0xE8
+    je   tf_fw
+    cmp  edx, 0xE9
+    je   .con
+    cmp  edx, 0xEA
+    je   .lat
+.lst:
+    ; remember the port (first 32 distinct)
+    mov  ecx, [rel tf_nports]
+    lea  rsi, [rel tf_ports]
+    xor  eax, eax
+.f: cmp  eax, ecx
+    jae  .add
+    cmp  [rsi + rax*2], dx
+    je   .rd
+    inc  eax
+    jmp  .f
+.add:
+    cmp  ecx, 32
+    jae  .rd
+    mov  [rsi + rcx*2], dx
+    inc  dword [rel tf_nports]
+.rd:test ebx, 0x10
+    jnz  .ok
+    test ebx, 8
+    jz   .wr
+    cmp  edx, 0x92                       ; system control A: A20 on, no reset
+    jne  .r61
+    mov  byte [rel vx_g], 0x02
+    jmp  .ok
+.r61:cmp  edx, 0x61                       ; system control B: refresh bit toggles per read
+    jne  .ones
+    xor  byte [rel tf_p61], 0x30
+    mov  al, [rel tf_p61]
+    mov  [rel vx_g], al
+    jmp  .ok
+.wr:cmp  edx, 0x61
+    jne  .ok
+    mov  al, [rel vx_g]
+    and  al, 0x0F
+    and  byte [rel tf_p61], 0xF0
+    or   [rel tf_p61], al
+    jmp  .ok
+.ones:
+    test ebx, 0x10
+    jnz  .ok
+    mov  rax, -1                         ; nothing there yet: all ones
+    mov  ecx, ebx
+    and  ecx, 7                          ; size - 1
+    cmp  ecx, 0
+    jne  .w
+    mov  byte [rel vx_g], 0xFF
+    jmp  .ok
+.w: cmp  ecx, 1
+    jne  .d
+    mov  word [rel vx_g], 0xFFFF
+    jmp  .ok
+.d: mov  dword [rel vx_g + 4], 0
+    mov  dword [rel vx_g], 0xFFFFFFFF
+    jmp  .ok
+.con:
+    mov  al, [rel vx_g]
+    call sub_putc
+    jmp  .ok
+.lat:
+    mov  eax, [rel sub_lattice]
+    mov  [rel vx_g], al
+.ok:mov  eax, 1
+    ret
+
+; ── face firmware: the BIOS ABI answered by the substrate ───────────────────
+; At the exit: AL = vector (the stub's), the caller's AX at [SS:SP],
+; IP/CS/FLAGS at [SS:SP+2/4/6]. Results go to vx_g (and the stacked AX/FLAGS).
+tf_fw:
+    push r13
+    push r14
+    mov  edx, 0x680A                     ; SS base
+    vmread rax, rdx
+    mov  r13, rax
+    mov  edx, 0x681C
+    vmread rax, rdx
+    movzx eax, ax
+    add  r13, rax
+    add  r13, TF_GRAM                    ; host address of the stub's stack
+    movzx r14d, word [r13]               ; the caller's AX
+    movzx eax, byte [rel vx_g]           ; vector
+    mov  [rel tf_vec], eax
+    and  word [r13 + 6], ~1              ; CF = 0 unless a service says so
+    cmp  eax, 0x10
+    je   .v10
+    cmp  eax, 0x13
+    je   .v13
+    cmp  eax, 0x15
+    je   .v15
+    cmp  eax, 0x16
+    je   .v16
+    cmp  eax, 0x12
+    je   .v12
+    cmp  eax, 0x11
+    je   .v11
+    cmp  eax, 0x1A
+    je   .v1a
+    ; not given yet: say which, set CF
+    lea  rsi, [rel tf_m_int]
+    call sub_puts
+    mov  eax, [rel tf_vec]
+    call sub_puthex32
+    lea  rsi, [rel tf_m_ah]
+    call sub_puts
+    mov  eax, r14d
+    call sub_puthex32
+    mov  al, 10
+    call sub_putc
+.cf:or   word [r13 + 6], 1
+    jmp  .x
+.v10:                                    ; screen node
+    mov  eax, r14d
+    shr  eax, 8
+    cmp  al, 0x0E
+    jne  .x
+    mov  al, r14b
+    call sub_putc
+    jmp  .x
+.v11:
+    mov  word [r13], 0x0021              ; equipment: FPU-less flags, 80x25
+    jmp  .x
+.v12:
+    mov  word [r13], 639
+    jmp  .x
+.v16:                                    ; keys: none yet (ZF=1 on AH=01/11)
+    or   word [r13 + 6], 0x40
+    mov  word [r13], 0
+    jmp  .x
+.v1a:                                    ; time: the lattice tick count
+    mov  rax, [rel sub_lattice_tick]
+    mov  [rel vx_g + 16], ax             ; DX
+    shr  rax, 16
+    mov  [rel vx_g + 8], ax              ; CX
+    mov  word [r13], 0
+    jmp  .x
+.v15:
+    mov  eax, [rel vx_g]                 ; full EAX (stub only touched AL)
+    mov  ax, r14w
+    cmp  eax, 0xE820
+    je   .e820
+    mov  eax, r14d
+    cmp  ah, 0x88
+    jne  .e801
+    mov  word [r13], 0xFC00              ; KB above 1 MB (capped)
+    jmp  .x
+.e801:
+    cmp  r14w, 0xE801
+    jne  .cf
+    mov  word [r13], 15 * 1024           ; 1..16 MB in KB
+    mov  word [rel vx_g + 8], 15 * 1024
+    mov  eax, (TF_GSIZE - 0x1000000) >> 16
+    mov  [rel vx_g + 24], ax             ; BX: 64 KB blocks above 16 MB
+    mov  [rel vx_g + 16], ax
+    jmp  .x
+.e820:                                   ; EBX = index, ES:DI = 20-byte entry
+    mov  edx, 0x6806
+    vmread rax, rdx
+    mov  rdi, rax
+    movzx eax, word [rel vx_g + 56]
+    add  rdi, rax
+    add  rdi, TF_GRAM
+    mov  ebx, [rel vx_g + 24]
+    cmp  ebx, 2
+    jae  .cf
+    lea  rsi, [rel tf_e820]
+    imul eax, ebx, 20
+    add  rsi, rax
+    mov  ecx, 20
+    rep  movsb
+    inc  ebx
+    cmp  ebx, 2
+    jb   .e2
+    xor  ebx, ebx
+.e2:mov  [rel vx_g + 24], rbx
+    mov  dword [rel vx_g + 8], 20
+    mov  dword [rel vx_g + 4], 0
+    mov  word [r13], 0x4150              ; EAX = 'SMAP' (low word via stack)
+    mov  dword [rel vx_g], 0x534D4150
+    jmp  .x
+.v13:                                    ; CD node: the ISO, 2048-byte sectors
+    mov  eax, r14d
+    shr  eax, 8
+    cmp  al, 0x41
+    je   .ext
+    cmp  al, 0x42
+    je   .read
+    cmp  al, 0x48
+    je   .parm
+    cmp  al, 0x4B
+    je   .x
+    cmp  al, 0x00
+    je   .x
+    jmp  .unk
+.ext:
+    mov  word [rel vx_g + 24], 0xAA55
+    mov  word [rel vx_g + 8], 1
+    mov  word [r13], 0x3000
+    jmp  .x
+.parm:
+    mov  edx, 0x680C                     ; DS:SI → result buffer
+    vmread rax, rdx
+    mov  rdi, rax
+    movzx eax, word [rel vx_g + 48]
+    add  rdi, rax
+    add  rdi, TF_GRAM
+    mov  word [rdi + 2], 0
+    mov  eax, [rel tf_iso_sec]
+    shr  eax, 2
+    mov  [rdi + 16], rax                 ; sectors
+    mov  word [rdi + 24], 2048
+    mov  word [r13], 0
+    jmp  .x
+.read:
+    mov  edx, 0x680C
+    vmread rax, rdx
+    mov  rsi, rax
+    movzx eax, word [rel vx_g + 48]
+    add  rsi, rax
+    add  rsi, TF_GRAM                    ; the disk address packet
+    movzx ecx, word [rsi + 2]            ; blocks
+    movzx edi, word [rsi + 6]            ; segment
+    shl  edi, 4
+    movzx eax, word [rsi + 4]
+    add  edi, eax
+    add  rdi, TF_GRAM                    ; destination in the face
+    mov  rax, [rsi + 8]                  ; LBA (2048-B)
+    mov  edx, [rel tf_iso_sec]
+    shr  edx, 2
+    cmp  rax, rdx
+    jae  .unk
+    shl  rax, 11
+    lea  rsi, [rax + TF_ISO]
+    shl  ecx, 11
+    rep  movsb
+    mov  word [r13], 0
+    jmp  .x
+.unk:
+    lea  rsi, [rel tf_m_int]
+    call sub_puts
+    mov  eax, 0x13
+    call sub_puthex32
+    lea  rsi, [rel tf_m_ah]
+    call sub_puts
+    mov  eax, r14d
+    call sub_puthex32
+    mov  al, 10
+    call sub_putc
+    or   word [r13 + 6], 1
+.x: pop  r14
+    pop  r13
+    mov  eax, 1
+    ret
+
+tf_e820:
+    dq 0, 0x9FC00
+    dd 1
+    dq 0x100000, TF_GSIZE - 0x100000
+    dd 1
+
+tf_m0:      db "[templeos] TempleOS's own ISO as a face: substrate RAM, face firmware, every port an Omega node",10,0
+tf_m1:      db "[templeos] ISO node: ",0
+tf_m2:      db " sectors of 2048 bytes read from the boot drive (LBA 81920)",10,0
+tf_m_noiso: db "[templeos] no ISO at LBA 81920 of the boot drive yet (install_image_to_disk(0x80, iso, start_lba=81920))",10,0
+tf_m_noboot:db "[templeos] the ISO has no El Torito no-emulation boot image",10,0
+tf_m_novmx: db "[templeos] no usable VT-x here: this face needs the accelerator for now (stepper covers only the demo subset)",10,0
+tf_m_at:    db 10,"[templeos] face at CS:RIP ",0
+tf_m_cr0:   db "  CR0 ",0
+tf_m_efer:  db "  EFER ",0
+tf_m_exits: db "  exits ",0
+tf_m_ports: db "[templeos] ports it touched (devices still to give it as nodes): ",0
+tf_m_scr:   db "[templeos] its text screen:",10,0
+tf_m_int:   db "[templeos] firmware call not given yet: INT ",0
+tf_m_ah:    db " AX ",0
+tf_m_exc:   db 10,"[templeos] the face faulted: vector ",0
+tf_m_err:   db "  error ",0
+tf_m_q:     db "  CR2/qual ",0
+tf_m_cr3:   db "  CR3 ",0
+tf_m_idt:   db "  IDT ",0
+tf_m_irq:   db 10,"[templeos] machine interrupts kept out of the face so far: ",0
+
+section .bss
+alignb 8
+tf_rsp_tmp: resq 1
+tf_iso_sec: resd 1
+tf_vec:     resd 1
+tf_nports:  resd 1
+tf_ports:   resw 32
+tf_mode:    resb 1
+tf_p61:     resb 1
+alignb 8
+tf_msrs:    resq 64                   ; 32 x (MSR, value)
+tf_nmsr:    resd 1
+section .text

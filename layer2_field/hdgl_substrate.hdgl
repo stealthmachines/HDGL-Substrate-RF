@@ -1,0 +1,72 @@
+# ============================================================================
+# HDGL — THE SUBSTRATE (phi-lattice, expressed in only asm and .hdgl)
+#
+# Adapted from hdgl_router64-0.4/src/hdgl_kernel.hdgl's `phi_lattice` glyph
+# (boot-verified: "Router64> ps" reports real LOCK/UNLOCK). Same recursion,
+# same GOI/GUZ bounds, same consensus criterion -- expressed here as the
+# face's own settle mechanism instead of a router's boot kernel. The asm
+# implementation (phi_lattice.asm) is logic-for-logic identical to Router64's
+# `.phi_tick`/`.phi_consensus`; only the memory addressing is parameterized.
+# ============================================================================
+
+glyph phi_lattice
+    parent      = face
+    id          = PHI_LATTICE
+    class       = RUNTIME
+    state       = INIT
+
+    # 128 slots x 32-bit mantissa -- caller-owned, not a fixed boot address.
+    # This IS the substrate's own state; the face never writes it directly,
+    # only ticks it and reads consensus.
+    slots       = 128
+    seed_func   = phi_hash(face.id, slot_index)   # derived, not a literal
+
+    rule init
+        match       = state INIT
+        transform   = PHI_SEED_LATTICE
+        # slot[i] = phi_hash(face.id, i) -- no rand(), no stored table.
+        # the face's own φ-hash identity IS the entropy source.
+        advance     = CONFIGURED
+    end
+
+    rule goi_check
+        # GOI: Gradual Overflow Infinity -- slot exceeded saturation limit.
+        match       = slot_value >= 0xFFFF0000
+        transform   = SATURATE_TO_GOI
+        advance     = CONFIGURED
+    end
+
+    rule guz_check
+        # GUZ: Gradual Underflow Zero -- slot below significance threshold.
+        match       = slot_value < 0x00000100
+        transform   = FLOOR_TO_GUZ
+        advance     = CONFIGURED
+    end
+
+    rule phi_tick
+        # one prismatic_recursion step, called every face_settle() --
+        # the substrate's tick IS the face's own settle call, wu-wei: no
+        # separate timer, the observe/settle loop already ticking is enough.
+        # Formula: slot = slot*3 + tick  (mod 2^32, saturating at GOI/GUZ).
+        # This IS Ω(n+1) = T(Ω(n)) -- the same recursion, not a new one.
+        match       = state CONFIGURED
+        transform   = PRISMATIC_STEP
+        advance     = READY
+    end
+
+    rule consensus
+        # LOCK when max per-slot deviation from the mean < mean/2.
+        # face.settle_lock := this. face.checkpoint() fires on the
+        # UNLOCK->LOCK edge, unchanged from the rest of the operator.
+        match       = state READY
+        transform   = PHI_CONSENSUS
+    end
+
+    invariant :
+        the tick is driven by the OBSERVED guest surface (Δ), never invented.
+        no SHA, no AES, no XOR, no external entropy. the lattice IS the
+        settle mechanism, not a decoration on top of it.
+end
+
+# Ω(n+1) = T(Ω(n)) — same recursion as Router64's own boot kernel, now
+# running as any face's settle(), not a router's privilege check.

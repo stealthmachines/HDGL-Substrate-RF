@@ -1,0 +1,295 @@
+# HDGL-Substrate-RF
+
+One bare-metal x86-64 image built from the HDGL repos: the Router64 boot
+chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
+layers as one flat payload. Built with `nasm` and `ld` only.
+
+## What it is, at the macro level
+
+A whole computer, from power-on to radio, written as one stack of the HDGL
+pieces and nothing else: no Linux, no libc, no interrupts, no privilege rings,
+no third-party code in the image.
+
+    BIOS → Router64 boot chain (long mode, 1 GB identity map, serial shell)
+      L0 Z[φ] ring · L1 float4096 · L2 fixed-point field · L3 128-slot phi-lattice
+      L4 flash ladder · L5 64³ genome basin · L6 faces (C64, Alpine)
+      L7 soundcard DMA (Intel HDA / AC'97, polled) · L8 octave-ladder modem
+      store: HDGL-SQL (signed statements) on the same disk
+
+* **One clock**: everything runs inside the lattice tick loop. The soundcard
+  is polled on each tick instead of interrupting the CPU.
+* **Faces, not emulators**: a guest OS is a projection onto the lattice
+  (the C64's memory contract, an Alpine-style console). No CPU is emulated.
+* **The sound card is the radio**: ΔΩ packets (ZCHG-hole's predictive
+  residual coder) go out as seven octave tones S0..S6, with PTT keyed on the
+  serial port's RTS/DTR, so the line-out can feed a transmitter. `rf recv`
+  listens on the line-in (HDA input stream or AC'97 PCM-in) and demodulates
+  what the ADC heard. Gate 5 proves the DAC → cable → ADC path between two
+  QEMU machines; a real cable between two PCs is the next bench step.
+  Stored frames carry their flash (k, N, r) coordinates.
+* **Every gate is checked against the originals**: the asm ports are
+  compared byte for byte or tick for tick with the C/asm they came from
+  (`tests/gate1.sh` … `gate5.sh`).
+
+## Build and run
+
+    make                 # build/hdgl_substrate_rf.img (40 MB raw disk: boot, payload, HDGL-SQL store)
+    make gate1           # hosted proofs + 18 QEMU hardware profiles
+    make gate2           # genome basin + faces, hosted and in QEMU
+    make gate3           # soundcard ladder into rf_out.wav (HDA + AC'97, QEMU)
+    make gate4           # ΔΩ frames over the ladder modem, loopback + soundcard + HDGL-SQL
+    make gate5           # two machines: line-out -> cable -> line-in (needs pulseaudio)
+
+Run the gates one at a time: QEMU's wav capture follows host timing, and a
+busy host (two gates at once) can bend the ladder's rung lengths in the file.
+    make qemu            # boot it; serial console on stdio
+
+Write to a USB stick / CF / mSATA (whole device, not a partition):
+
+    dd if=build/hdgl_substrate_rf.img of=/dev/sdX bs=512 oflag=sync
+
+Console: the screen (VGA text, 80×25) and the PC keyboard (USB keyboards
+work through the BIOS's legacy emulation), and also the first UART found
+(9600 8N1) when there is one. Prompt `Router64-RF>`. A monitor and a
+keyboard are enough; through an HDMI → AV converter or RF modulator the
+console shows on an analog TV.
+
+### Run it yourself in QEMU (Windows)
+
+Once: `winget install SoftwareFreedomConservancy.QEMU` (or the installer
+from qemu.weilnetz.de). Then, in the unzipped release folder:
+
+    & "C:\Program Files\qemu\qemu-system-x86_64.exe" -drive file=build\hdgl_substrate_rf.img,format=raw -m 256 -snapshot -audiodev dsound,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0
+
+A window opens with the console; click into it and type (`rf cal`,
+`rf send 1` play the tones through your speakers). `-snapshot` leaves the
+image file unchanged.
+
+### Boot it on a real PC
+
+Write `build\hdgl_substrate_rf.img` to a USB stick with Rufus (it asks:
+choose **DD image** mode) or `dd`. In the BIOS boot menu pick the stick's
+**legacy** entry (not "UEFI:"), CSM on. The screen shows each boot step:
+
+    HDGL mbr: drive 80 lba -> stage2
+    HDGL runtime: payload loaded -> long mode
+    [runtime] 64-bit long mode, 1 GB identity map, no IDT
+    [runtime] seeding lattice4096, entropy ratchet
+    [Omega] BOOT ...
+
+The last line shown tells where a machine stops. For `sql`, set SATA to
+IDE/legacy mode.
+
+## Shell commands added by the substrate
+
+| Command | What it does |
+|---|---|
+| `ring` | runs Layer 0 (symbolic-machine3 `hdgl.asm`) in full on the console; exit code 161 |
+| `f4096` | Layer 1: 19000 FIRE steps in 213-word cells, checks Σ F(k) + 1 = F(n+1), then 19000 WATER steps back to (1,0) |
+| `lattice` | Layer 3: seeds 128 slots (φ-hash, GUZ floor), ticks `phi_lattice_tick` until `phi_lattice_consensus` = LOCK |
+| `flash` | Layer 4: `ladder_min` FIRE 47 from a boot-entropy seed; walks back 47 WATER steps and checks the charge N is conserved |
+| `field` | Layer 2: fixed-point constants check (φ² = φ + 1, sin² + cos² = 1, π digits) |
+| `genome [hex]` | Layer 5: the 64³ water-glyph basin (phi_pool_kuramoto, integer only), settle 200 + update 200 from genome_fp (default 5625BA88); prints shells, lock states, Kuramoto bases, d_bits and GENOME64 |
+| `c64` | Layer 6: enter the C64 face. Lines go to the face until `exit` |
+| `alpine` | Layer 6: enter the Alpine face. Lines go to the face until `exit` |
+| `face [settle]` | status of both faces; `settle` runs observe/settle until each face's lattice makes its next UNLOCK→LOCK edge and prints the checkpoint (core / dna / combined φ-hashes) |
+| `audio` | Layer 7: find the soundcard (PCI 04:03 Intel HDA, else 04:01 AC'97), reset it, walk the HDA codec (AFG, DAC, ADC, pins); prints what it found |
+| `rf cal [44] [ac97]` | Layer 7: plays the S0..S6 calibration ladder (f0 = 187.5 Hz × 2^k, 0.25 s each, after 0.25 s lead-in) at 48 kHz (or 44.1 kHz), 16-bit stereo, through a cyclic DMA ring that is refilled by polling the position register inside the lattice tick loop; PTT = RTS+DTR on the console UART while playing; reports underruns |
+| `rf loop [n]` | Layer 8: modulates frame n (no n: frames 0..3) and feeds the samples straight back into the receiver `rf_demod_poll`; reconstructs the block and compares it bit for bit |
+| `rf send [n] [ac97] [44] [line] [mic]` | Layer 8: plays frame n through the soundcard; the receiver reads each stretch of the DMA ring the card's engine has consumed (before it is refilled), reconstructs and compares; a good frame is stored in HDGL-SQL table `rf`. With `line` the machine records while it plays and the receiver hears only its own line-in (cable from its green jack to its blue jack; add `mic` for the pink jack) |
+| `rf recv [secs] [ac97] [44] [mic]` | Layer 7+8: records from the line-in (HDA input pin: Line In, else Mic, rear jacks first; `mic` = the mic jack; AC'97 PCM-in) for up to secs seconds (default 20). First it takes 4 looks of 1/16 s at the noise; the quietest counts (so a passing burst doesn't raise it); onset level = max(64, 4 × noise peak). Every recorded stretch goes to the same receiver as `rf send`; a good frame is checked against block n, reported and stored in HDGL-SQL |
+| `rf get [n]` | Layer 8: reads row n back out of HDGL-SQL, decodes its ΔΩ packet and compares with block n |
+| `rf regs` | the `/dev/rf_audio`-style register view: MAGIC, F0, RATE, BAUD, BPS, SNR, LOCK, OK, BAD, UNDER, LEN, ATOM, TXSYM, RXSYM, OFFSET |
+| `sql …` | the HDGL-SQL store (v0.6 asm, metal build, loaded from LBA 2048 on first use); needs a legacy IDE/ATA channel (not Q35's AHCI) |
+| `substrate` | all boot checks (L0, L1, L2, L3, L4, L6) |
+
+### What the faces are
+
+* **C64 face**: a 64 KB guest address space with the C64's hardware contract
+  in place: screen RAM `$0400` (screen codes), cursor `$D3/$D6`, keyboard
+  buffer `$0277` with count `$C6`, CHROUT vector `$0326`, jiffy clock
+  `$A0-$A2`. There is **no 6502 emulator and no Commodore ROM**. The vector's
+  work, the keyboard's work and the IRQ's work (jiffy clock) are done by asm
+  routines, and a small direct-mode evaluator answers at `READY.`:
+  `PRINT`/`?`, `LET`/`A=…`, `POKE`, `PEEK()`, `TI`, `NEW`, `+ - * / ( )`.
+  Output follows the vector: `POKE 806,0` silences CHROUT.
+* **Alpine face**: a 40x25 console whose boot lines and answers come from the
+  face's own phi-lattice (hostname = φ-fold of slots 0..3, as in conscious's
+  `lattice_init.sh`). **No Linux kernel, no busybox, no POSIX**: `echo`,
+  `hostname`, `uname`, `ls`, `cat /lattice/slots/N`, `cat /run/lattice/state`,
+  `clear`, `help`.
+* Both are driven unchanged by `face_operator.asm`: keys go in through the
+  dialect's input path, the guest is stepped, then observed into the surface,
+  `face_genome` → `face_settle` (one `phi_lattice_tick` + consensus) →
+  checkpoint on the UNLOCK→LOCK edge.
+
+All Router64 v0.4 commands are unchanged (`help` lists them).
+
+## Gates
+
+| Gate | Status |
+|---|---|
+| 1 Ring & substrate boot | passes: `tests/gate1.sh` |
+| 2 Genome + faces | passes: `tests/gate2.sh` (and Gate 1 still passes with layers 2, 5, 6 in) |
+| 3 Audio DMA + carrier | passes: `tests/gate3.sh` (HDA ICH6/ICH9, three codecs, AC'97, 48 k and 44.1 k, 128 MB and 3 GB) |
+| 4 RF modem + ΔΩ + SQL | passes: `tests/gate4.sh` (hdgl_delta.asm = ZCHG-hole C; loopback; HDA ICH6/ICH9 + AC'97, 48 k and 44.1 k; host decodes the wav; rows survive a reboot) |
+| 5 Real analog link | passes: `tests/gate5.sh` (two QEMUs, DAC → PulseAudio null-sink "cable" with 48 k → 44.1 k → 48 k resampling → ADC; HDA line-in and AC'97 PCM-in; bit-exact, stored, read back) |
+
+### Hearing it in QEMU
+
+    qemu-system-x86_64 -drive file=build/hdgl_substrate_rf.img,format=raw -m 128 \
+      -serial stdio -display none \
+      -audiodev wav,id=snd0,path=rf_out.wav,out.frequency=48000 \
+      -device intel-hda -device hda-duplex,audiodev=snd0
+    Router64-RF> rf cal
+
+(`-device AC97,audiodev=snd0` instead of the two HDA devices for AC'97.)
+
+### Layer 8: what is on the air, plainly
+
+* **Modem**: 7 tones at f0·2^k, f0 = rate/256 (187.5 Hz at 48 kHz, 172.3 Hz
+  at 44.1 kHz). One symbol = 256 samples; each tone makes a whole number of
+  turns per symbol, so the seven Goertzel detectors don't see each other.
+  Each tone is on or off: 7 bits a symbol, 1312.5 bit/s at 48 kHz. The
+  receiver aligns on the first all-on preamble symbol, sets each tone's
+  threshold from the preamble, and reads SNR from the preamble's on/off power.
+* **Frame**: `'Z' 'R'`, atom, length, symbol (8 bytes), ΔΩ packet, check
+  (8 bytes = phimix(session key, header + packet)). The atom is ZCHG-hole's
+  `atom_for_symbol`: carried and checked at the receiver, not applied as an
+  envelope to the tones.
+* **ΔΩ packet**: ZCHG-hole's `hdgl_delta` (EXACT / SPARSE / RAW / RUN residual
+  against a keyed prediction from the shared dictionary), ported to asm and
+  byte-identical to the C, including its substrate mix with the 2^61 − 1 tower
+  exactly as ZCHG-hole has it.
+* **Loopback**: digital. `rf loop` hands the generated samples to the
+  receiver; `rf send` hands it the samples the card's DMA engine has already
+  read from the ring. The captured wav is decoded separately on the host
+  (`tests/wavdemod.py`) as a check that the frame really is in the audio.
+* **Line-in (`rf recv`)**: the receiver reads only what the ADC recorded.
+  Nothing digital crosses between sender and receiver: the frame exists
+  between them only as sound on a cable. In Gate 5 that cable is a host
+  audio server that resamples it twice; on the bench it is the 3.5 mm cord.
+
+* **flash_capture** per frame n: (a, b) = FIRE^n of L4's boot-entropy seed,
+  k = ⌊Λφ(a)⌋, N = b² + ab − a² (alternates sign, |N| conserved),
+  r = {Λφ(a)}·10^6. Λφ is computed exactly up to n = 40; past that it is
+  Λφ(a_40) + (n − 40), so r stays at a_40's value.
+* **Store**: frame n's row is `(n, k, N, r, symbol, atom, ΔΩ packet as hex)`
+  in table `rf`. The store module uses SSE inside itself (`sql open` turns it
+  on); the payload stays integer only.
+
+See `docs/LAYER_MAP.md` for the file/symbol map and memory map.
+
+## Bench status (2026-12-18) and the next test
+
+**Where it stands**
+* Boots on the H81 Pro BTC from USB (gate4c and later) and in QEMU on Windows.
+* H81 sound works since gate5b: Intel HDA 8086:8C20 at 0:27.0, Realtek
+  ALC662 codec (vendor 0x10EC0662), DAC nid 2 → out pin nid 20 (green);
+  `rf cal` plays S0..S6 with 0 underruns. (Fix: the Intel chipset only sees
+  the CPU's cache when snooping is switched on, DEVC bit 11; QEMU hides this.)
+* gate5d: the H81's own `rf send 1` check comes back bit-exact (SNR 120 dB).
+* Line-in receiver `rf recv` (Gate 5) passes between two QEMUs joined by an
+  audio cable, and `rf send n line` passes on one machine looped to itself.
+* First real cable (2026-12-18, H81 green → Windows pink): Windows recorded
+  the H81's `rf cal` / `rf send` loud enough to clip (mic level 84 %), but
+  QEMU-on-Windows (dsound) passed it to the guest ~40 dB down (peak ≤ 300),
+  under the old fixed onset floor of 300, and one noise reading was taken
+  during a burst. gate5e: onset floor 64, noise from the quietest of 4 looks.
+
+**Simplest real test: the H81 alone, one cable.** Plug a 3.5 mm cable from
+the H81's green jack into its own blue (line-in) jack and type
+`rf send 1 line`. Pink (mic) jack instead: `rf send 1 line mic`. Expect
+`[rx] heard ... samples through the line-in` and `reconstructed bit-exact`.
+No Windows, no QEMU: DAC → copper → ADC, both ends this OS.
+
+**The real-cable test.** Both ends run this OS, no Windows program in the
+signal path. QEMU on Windows (`dsound`) plays to and records from Windows'
+*default* playback and recording devices, set in Windows Sound settings.
+
+1. H81 → Windows (cable: H81 green → Roxio USB "Line" input). Set
+   "Line (Roxio Video Capture USB)" as the default recording device, then:
+
+       & "C:\Program Files\qemu\qemu-system-x86_64.exe" -drive file=build\hdgl_substrate_rf.img,format=raw `
+         -m 256 -snapshot -audiodev dsound,id=snd0 -device intel-hda -device hda-duplex,audiodev=snd0
+       Router64-RF> rf recv 60        # in the QEMU window, first
+       Router64-RF> rf send 1         # then on the H81 keyboard
+
+   QEMU should print `[rx] heard ...` and `rf frame 1: ... reconstructed bit-exact`.
+2. Windows → H81 (cable: Windows green → H81 **blue** line-in; `rf recv`
+   picks the Line In jack first, then the mic). Default playback device =
+   the Windows green jack. Type `rf recv 60` on the H81, then `rf send 2`
+   in Windows QEMU.
+3. Keep levels below clipping: Windows mic level ~50 %.
+4. If nothing is heard: `[rx] heard N frames, peak level P`. P near 0 = no
+   signal (wrong jack/default device, volume); "a signal, but no good frame"
+   = too loud (clipping) or too quiet: change the Windows volume and retry.
+
+**After that**: Overlord's raw-Ethernet protocol inside the OS (RTL8168 at
+H81 3:0.0 ↔ Windows "Ethernet 8"), as a sealed hatch removable for the final
+immutable build; faces private per key, handed off ZCHG-hole style. Windows
+bench: QEMU 11.1 (not on PATH, use the full path), Npcap running, scapy only
+in Python 3.13, Roxio video driver failed to install (audio works).
+
+## Overlord hatch (Layer 9, 2026-12-20)
+
+Josef's Overlord (github.com/stealthmachines/Overlord, round 19) inside the
+OS: the same RTL8168 bring-up and the same raw-Ethernet protocol (EtherType
+0x88B5), so his `tools/remote_control.py` drives this OS. It opens at boot
+when an RTL8168 is found ("[overlord] hatch open"); a key on the local
+keyboard closes it and the shell carries on; `overlord` opens it again.
+
+* Opcodes as round 19: PING, READ32, WRITE32, READ_BLOCK, PCI_READ,
+  DISK_GET_PARAMS, STAGE_WRITE_BLOCK, DISK_WRITE / DISK_READ (BIOS INT 13h,
+  reached from long mode through a real-mode thunk, 64 sectors per call),
+  GET_BOOT_DRIVE, REBOOT (0xDEADC0DE).
+* Staging buffer at **0x10000** (the payload lives at 0x60000): in
+  remote_control.py set `STAGE_BUF_ADDR = 0x10000`.
+* Remote shell over the same opcodes: WRITE32 the line (≤ 255 bytes) into
+  0x0C68100.., then WRITE32 a new sequence number to 0x0C68000; the OS runs
+  the line, puts its output at 0x0C69000 (length at 0x0C68008, done =
+  sequence at 0x0C68004). Payload commands only (rf, audio, c64, …).
+* `overlord disk`: runs the BIOS-disk path locally on the boot drive (read
+  LBA 0-7, write them back unchanged, re-read, compare). Passes in QEMU on
+  IDE and on a USB stick (xHCI).
+* Not yet sealed: anyone on the cable can drive it. Next: frames sealed with
+  Josef's key; `make NO_OVERLORD=1` leaves it out entirely for
+  the immutable close-up.
+* QEMU has no RTL8168 model: the network side is tested only on the H81.
+* gate6c (after the first H81 try, where ping got no answer): the hatch
+  drains the keyboard when it opens and closes only on a key press (Enter's
+  release code used to close it at once, so `overlord` seemed not to
+  re-open); after a few idle seconds it turns RX off and on and re-arms the
+  descriptor, as round 19 does; the NIC's PCIe no-snoop is turned off and
+  the descriptors and frames are clflushed (the H81's HDA lesson). It shows
+  the first 6 frames it receives (`[overlord] frame N: type 88B5 op 00 from
+  …`) and, while nothing arrives, up to 3 lines of link state
+  (`[overlord] nothing received yet: link UP/DOWN (PHYstatus …), CR …, RCR …,
+  RX descriptor …`). A send the NIC never takes prints `reply not sent`.
+* gate6d (second H81 try: gate6c took one frame, Windows' own IPv4 chatter,
+  then heard nothing): receive is now a ring of 8 descriptors with 16 KB
+  buffers at 0x0C80000, handed back to the NIC one by one and never rebuilt
+  while running; interrupts masked (IMR 0) and the status register (0x3E)
+  acknowledged. The idle line (`[overlord] idle: link …, CR, RCR, RX next,
+  ISR, frames so far`) prints up to 3 times after every burst of traffic.
+
+**No more Rufus.** After booting this version once from the stick, update it
+from Windows (elevated PowerShell, Python 3.13 with scapy, Overlord's tools
+folder):
+
+    py -3.13 -i remote_control.py
+    >>> STAGE_BUF_ADDR = 0x10000
+    >>> ping("hello")
+    >>> img = open(r"<new version>\build\hdgl_substrate_rf.img", "rb").read()
+    >>> install_image_to_disk(get_boot_drive(), img[:2048*512])   # boot + payload (1 MB); the store at LBA 2048 is kept
+    >>> reboot()
+
+## Licensing
+
+LICENSING - ALL LICENSING, AS APPLICABLE, for original authors retain their original licensing.
+
+All other files at time of publication of this repo remain property of ZCHG.org persuant but not limited to - https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
+
+This repo does not have the authority to usurp its parent licensing, that of https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
+
+(Also in `LICENSE`.)

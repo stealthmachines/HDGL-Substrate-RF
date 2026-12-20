@@ -1,0 +1,1099 @@
+; overlord.asm — Layer 9: Josef's Overlord hatch, inside the OS (METAL only).
+;
+; Ported from github.com/stealthmachines/Overlord source/stage2_19.asm (round
+; 19, proven on his real RTL8168 boards): same NIC bring-up, same raw
+; Ethernet protocol (EtherType 0x88B5, opcode at frame byte 14), same reply
+; layouts, so his host controller (tools/remote_control.py) drives this OS.
+; Differences from v19, stated plainly:
+;   * 64-bit long mode; the NIC's MMIO BAR is mapped with au_map_mmio.
+;   * Rings and buffers moved into the substrate's map (0x0C60000..).
+;   * Staging buffer at 0x10000 (256 KB, below the payload at 0x60000):
+;     in remote_control.py set  STAGE_BUF_ADDR = 0x10000  (one line).
+;   * BIOS disk calls (DISK_GET_PARAMS / WRITE / READ) go long mode -> real
+;     mode -> long mode through a small thunk at 0x7000, in 64-sector pieces.
+;   * Remote shell: write a line to OV_CON+0x100 with WRITE32s, then WRITE32
+;     a new sequence number to OV_CON+0; the OS runs the line as if typed,
+;     captures what it prints into OV_CON+0x1000, then sets OV_CON+4 = that
+;     sequence number and OV_CON+8 = the byte count: READ_BLOCK fetches it.
+;     (Commands the payload knows: rf, audio, c64, alpine, face, genome, …)
+;   * Not sealed yet: anyone on the cable can drive it. Sealing with Josef's
+;     key (phimix/FOLD) comes next; build with -DNO_OVERLORD for the
+;     immutable close-up and the hatch is not in the image at all.
+;
+;   overlord        open the hatch (also opened at boot when an RTL8168 is
+;                   found); any key on the local keyboard/console closes it
+;                   and returns to the shell.
+
+OV_TXD      equ 0x0C60000                ; TX descriptor (16 B)
+OV_TXB      equ 0x0C61000                ; TX frame (≤ 1.5 KB)
+OV_RXD      equ 0x0C62000                ; RX ring: OV_RXN descriptors × 16 B
+OV_RXB      equ 0x0C63000                ; the frame being served (copied out of the ring)
+OV_RXR      equ 0x0C80000                ; RX ring buffers, 16 KB each (0x0C80000..0x0CA0000)
+OV_RXN      equ 8
+OV_CON      equ 0x0C68000                ; remote shell: +0 door, +4 done, +8 len, +0x100 line
+OV_CONOUT   equ OV_CON + 0x1000          ;   output, ≤ 60 KB
+OV_CONMAX   equ 0xF000
+OV_STAGE    equ 0x10000                  ; staging buffer, 256 KB, real-mode reachable
+OV_STAGESZ  equ 0x40000
+OV_MAXDW    equ 368                      ; dwords per STAGE_WRITE / READ_BLOCK
+OV_MAXSEC   equ 512                      ; sectors per DISK_WRITE / READ
+OV_THUNK    equ 0x7000                   ; real-mode thunk (stage2 data at 0x7FD7 untouched)
+
+; ── find and bring up the NIC ───────────────────────────────────────────────
+; ov_init: eax = 1 if an RTL8168 (10EC:8168) is up
+ov_init:
+    push rbx
+    push r12
+    cmp  byte [rel ov_up], 0
+    jne  .yes
+    xor  ebx, ebx                        ; bdf, buses 0..255
+.l:
+    mov  eax, ebx
+    xor  ecx, ecx
+    call pci_rd32
+    cmp  eax, 0x816810EC
+    je   .found
+    add  ebx, 0x100
+    cmp  ebx, 256 << 16
+    jb   .l
+    xor  eax, eax
+    jmp  .x
+.found:
+    mov  [rel ov_bdf], ebx
+    mov  eax, ebx
+    mov  ecx, 4
+    call pci_rd32
+    or   eax, 6                          ; memory space + bus master
+    and  eax, 0xFFFF
+    mov  esi, eax
+    mov  eax, ebx
+    mov  ecx, 4
+    call pci_wr32
+    ; PCIe Device Control: clear "Enable No Snoop" (bit 11) so the NIC's
+    ; DMA is cache-coherent (the same lesson the H81's HDA taught: Intel
+    ; PCHs honour no-snoop). The rings are also clflushed below.
+    mov  eax, ebx
+    mov  ecx, 0x34
+    call pci_rd32
+    movzx r8d, al
+.cap:
+    and  r8d, 0xFC
+    jz   .capd
+    mov  eax, ebx
+    mov  ecx, r8d
+    call pci_rd32
+    cmp  al, 0x10                        ; PCI Express capability
+    je   .pcie
+    shr  eax, 8
+    movzx r8d, al
+    jmp  .cap
+.pcie:
+    mov  eax, ebx
+    lea  ecx, [r8 + 8]
+    call pci_rd32
+    and  eax, 0x0000F7FF                 ; no-snoop off; status bits left alone
+    mov  esi, eax
+    mov  eax, ebx
+    lea  ecx, [r8 + 8]
+    call pci_wr32
+.capd:
+    mov  eax, ebx
+    mov  ecx, 0x18                       ; BAR2: MMIO (64-bit on the 8168)
+    call pci_rd32
+    mov  r12d, eax
+    and  r12d, ~0xF
+    xor  edx, edx
+    and  eax, 6
+    cmp  eax, 4
+    jne  .b32
+    mov  eax, ebx
+    mov  ecx, 0x1C
+    call pci_rd32
+    mov  edx, eax
+.b32:
+    shl  rdx, 32
+    or   r12, rdx
+    mov  [rel ov_mmio], r12
+    mov  rax, r12
+    call au_map_mmio
+    ; reset (CR 0x37 bit 4), poll
+    mov  byte [r12 + 0x37], 0x10
+    mov  ecx, 1000000
+.r:
+    test byte [r12 + 0x37], 0x10
+    jz   .rd
+    dec  ecx
+    jnz  .r
+.rd:
+    and  dword [r12 + 0xF0], 0xFFF7FFFF  ; MISC: RXDV_GATED_EN off
+    ; PHY: ALDPS off (page 0x0A43, reg 0x10 bit 2), back to page 0
+    mov  ecx, 0x1F
+    mov  edx, 0x0A43
+    call ov_mdio_w
+    mov  ecx, 0x10
+    call ov_mdio_r
+    and  eax, 0xFFFB
+    mov  edx, eax
+    mov  ecx, 0x10
+    call ov_mdio_w
+    mov  ecx, 0x1F
+    xor  edx, edx
+    call ov_mdio_w
+    or   dword [r12 + 0x44], 0x0E        ; RCR: my MAC, multicast, broadcast
+    ; MAC for the console
+    lea  rsi, [rel ov_m_up]
+    call sub_puts
+    xor  ebx, ebx
+.mac:
+    movzx eax, byte [r12 + rbx]
+    call ov_hex2
+    inc  ebx
+    cmp  ebx, 6
+    jae  .macd
+    mov  al, ':'
+    call sub_putc
+    jmp  .mac
+.macd:
+    lea  rsi, [rel ov_m_up2]
+    call sub_puts
+    mov  byte [rel ov_up], 1
+.yes:
+    mov  eax, 1
+.x:
+    pop  r12
+    pop  rbx
+    ret
+
+ov_mdio_w:                               ; ecx = reg, edx = value
+    mov  rax, [rel ov_mmio]
+    shl  ecx, 16
+    or   ecx, 0x80000000
+    movzx edx, dx
+    or   ecx, edx
+    mov  [rax + 0x60], ecx
+    mov  ecx, 1000000
+.p: test dword [rax + 0x60], 0x80000000
+    jz   .d
+    dec  ecx
+    jnz  .p
+.d: ret
+ov_mdio_r:                               ; ecx = reg → eax
+    mov  rdx, [rel ov_mmio]
+    shl  ecx, 16
+    mov  [rdx + 0x60], ecx
+    mov  ecx, 1000000
+.p: mov  eax, [rdx + 0x60]
+    test eax, 0x80000000
+    jnz  .d
+    dec  ecx
+    jnz  .p
+.d: and  eax, 0xFFFF
+    ret
+
+ov_hex2:                                 ; al → two hex digits
+    push rax
+    shr  al, 4
+    call .n
+    pop  rax
+.n: and  al, 15
+    add  al, '0'
+    cmp  al, '9'
+    jbe  .p
+    add  al, 7
+.p: jmp  sub_putc
+
+; ── receive: one descriptor, re-armed per frame (as v19) ─────────────────────
+ov_arm_rx:                               ; RX off, fresh ring, RX on
+    push rcx
+    mov  rdx, [rel ov_mmio]
+    and  byte  [rdx + 0x37], 0xF7        ; RX off while the ring is rebuilt
+    mov  word  [rdx + 0x3C], 0           ; no interrupts (polled machine)
+    xor  ecx, ecx
+.d: mov  eax, ecx
+    shl  eax, 4
+    add  eax, OV_RXD
+    mov  dword [rax], 0x80000000 | 0x3FFF ; own, buffer size
+    cmp  ecx, OV_RXN - 1
+    jne  .e
+    or   dword [rax], 0x40000000          ; ring end on the last
+.e: mov  dword [rax + 4], 0
+    push rax
+    mov  eax, ecx
+    shl  eax, 14
+    add  eax, OV_RXR
+    mov  r8d, eax
+    pop  rax
+    mov  [rax + 8], r8d
+    mov  dword [rax + 12], 0
+    inc  ecx
+    cmp  ecx, OV_RXN
+    jb   .d
+    clflush [OV_RXD]
+    clflush [OV_RXD + 64]
+    mfence
+    mov  dword [rel ov_rxi], 0
+    mov  dword [rdx + 0xE4], OV_RXD
+    mov  dword [rdx + 0xE8], 0
+    mov  word  [rdx + 0xDA], 0x4000
+    mov  word  [rdx + 0x3E], 0xFFFF      ; clear any stale status
+    or   byte  [rdx + 0x37], 0x08        ; RX on
+    pop  rcx
+    ret
+
+; ov_rx_take: if the ring's next descriptor holds a frame, copy it to OV_RXB,
+; hand the descriptor back to the NIC, eax = 1; else eax = 0.
+ov_rx_take:
+    push rsi
+    push rdi
+    push rcx
+    mov  edi, [rel ov_rxi]
+    shl  edi, 4
+    add  edi, OV_RXD
+    clflush [rdi]
+    mov  eax, [rdi]
+    test eax, 0x80000000
+    jnz  .none
+    mov  esi, [rdi + 8]                  ; that descriptor's buffer
+    lea  ecx, [rsi + 1536]
+    push rsi
+.f: clflush [rsi]
+    add  esi, 64
+    cmp  esi, ecx
+    jb   .f
+    pop  rsi
+    mfence
+    push rdi
+    mov  edi, OV_RXB
+    mov  ecx, 1536 / 4
+    rep  movsd
+    pop  rdi
+    mov  eax, 0x80000000 | 0x3FFF        ; back to the NIC
+    cmp  dword [rel ov_rxi], OV_RXN - 1
+    jne  .g
+    or   eax, 0x40000000
+.g: mov  [rdi], eax
+    clflush [rdi]
+    mfence
+    mov  eax, [rel ov_rxi]
+    inc  eax
+    and  eax, OV_RXN - 1
+    mov  [rel ov_rxi], eax
+    mov  eax, 1
+    jmp  .x
+.none:
+    xor  eax, eax
+.x: pop  rcx
+    pop  rdi
+    pop  rsi
+    ret
+
+; ── transmit: header, then ov_send (ecx = frame length, ≥ 60) ────────────────
+ov_hdr:                                  ; broadcast, our MAC, 0x88B5; al = opcode
+    mov  rdx, [rel ov_mmio]
+    mov  dword [OV_TXB], 0xFFFFFFFF
+    mov  word  [OV_TXB + 4], 0xFFFF
+    mov  ecx, [rdx]
+    mov  [OV_TXB + 6], ecx
+    mov  cx, [rdx + 4]
+    mov  [OV_TXB + 10], cx
+    mov  word [OV_TXB + 12], 0xB588
+    mov  [OV_TXB + 14], al
+    push rdi
+    mov  edi, OV_TXB + 15                ; zero the minimum payload
+    xor  eax, eax
+    mov  ecx, 45
+    rep  stosb
+    pop  rdi
+    ret
+ov_send:
+    push rbx
+    cmp  ecx, 60
+    jae  .l
+    mov  ecx, 60
+.l: mov  ebx, 3                          ; retries
+.a:
+    mov  rdx, [rel ov_mmio]
+    mov  eax, ecx
+    or   eax, 0xF0000000                 ; own, ring end, first, last
+    mov  [OV_TXD], eax
+    mov  dword [OV_TXD + 4], 0
+    mov  dword [OV_TXD + 8], OV_TXB
+    mov  dword [OV_TXD + 12], 0
+    push rcx                             ; frame and descriptor out to RAM
+    mov  eax, OV_TXB
+.f: clflush [rax]
+    add  eax, 64
+    cmp  eax, OV_TXB + 1536
+    jb   .f
+    clflush [OV_TXD]
+    mfence
+    pop  rcx
+    mov  dword [rdx + 0x20], OV_TXD
+    mov  dword [rdx + 0x24], 0
+    or   byte  [rdx + 0x37], 0x04        ; TX enable
+    mov  byte  [rdx + 0x38], 0x40        ; NPQ doorbell
+    push rcx
+    mov  ecx, 1000000
+.p: clflush [OV_TXD]
+    test dword [OV_TXD], 0x80000000
+    jz   .ok
+    dec  ecx
+    jnz  .p
+    pop  rcx
+    dec  ebx
+    jnz  .a
+    inc  dword [rel ov_txbad]
+    cmp  dword [rel ov_txbad], 4         ; say so, a few times
+    ja   .q
+    push rsi
+    lea  rsi, [rel ov_m_txbad]
+    call sub_puts
+    pop  rsi
+.q: pop  rbx
+    ret
+.ok:
+    pop  rcx
+    pop  rbx
+    ret
+
+; ── the hatch loop ──────────────────────────────────────────────────────────
+ov_cmd:                                  ; rsi = line ("overlord [disk]")
+    add  rsi, 8
+.sp:cmp  byte [rsi], ' '
+    jne  .w
+    inc  rsi
+    jmp  .sp
+.w: cmp  dword [rsi], 'disk'
+    je   ov_disktest
+    call ov_init
+    test eax, eax
+    jnz  ov_serve
+    lea  rsi, [rel ov_m_none]
+    jmp  sub_puts
+
+; overlord disk: the BIOS-disk path the hatch uses, run locally on the boot
+; drive: parameters (AH=48h), read LBA 0 into the stage (AH=42h), write it
+; back unchanged (AH=43h), read again and compare. No network needed.
+ov_disktest:
+    push rbx
+    mov  al, [0x7FD7]
+    mov  [OV_RXB + 15], al               ; reuse the request layout
+    mov  [rel ov_drive], al
+    mov  edi, OV_THUNK + 0x300
+    xor  eax, eax
+    mov  ecx, 8
+    rep  stosd
+    mov  word [OV_THUNK + 0x300], 0x1E
+    mov  byte [rel ov_ah], 0x48
+    mov  dword [rel ov_si], OV_THUNK + 0x300
+    call ov_bios13
+    lea  rsi, [rel ov_m_dk1]
+    call sub_puts
+    movzx eax, byte [rel ov_drive]
+    call sub_puthex32
+    lea  rsi, [rel ov_m_dk2]
+    call sub_puts
+    mov  eax, [OV_THUNK + 0x310]
+    call sub_putdec
+    lea  rsi, [rel ov_m_dk3]
+    call sub_puts
+    movzx eax, byte [rel ov_cf]
+    call sub_putdec
+    mov  al, 10
+    call sub_putc
+    ; read LBA 0..7 into the stage
+    mov  qword [OV_RXB + 16], 0
+    mov  word [OV_RXB + 24], 8
+    mov  byte [rel ov_ah], 0x42
+    call ov_disk_local
+    mov  ebx, [OV_STAGE + 510]
+    lea  rsi, [rel ov_m_dk4]
+    call sub_puts
+    movzx eax, bx
+    call sub_puthex32
+    ; copy what we read, write it back, read again, compare
+    push rsi
+    push rdi
+    mov  esi, OV_STAGE
+    mov  edi, OV_STAGE + 0x20000
+    mov  ecx, 8 * 128
+    rep  movsd
+    pop  rdi
+    pop  rsi
+    mov  byte [rel ov_ah], 0x43
+    call ov_disk_local
+    movzx ebx, byte [rel ov_cf]
+    lea  rsi, [rel ov_m_dk7]
+    call sub_puts
+    movzx eax, word [rel ov_ax]
+    call sub_puthex32
+    mov  edi, OV_STAGE
+    xor  eax, eax
+    mov  ecx, 8 * 128
+    rep  stosd
+    mov  byte [rel ov_ah], 0x42
+    call ov_disk_local
+    push rsi
+    push rdi
+    mov  esi, OV_STAGE
+    mov  edi, OV_STAGE + 0x20000
+    mov  ecx, 8 * 128
+    repe cmpsd
+    pop  rdi
+    pop  rsi
+    lea  rsi, [rel ov_m_dk5]
+    jne  .bad
+    test ebx, ebx
+    jnz  .bad
+    lea  rsi, [rel ov_m_dk6]
+.bad:
+    call sub_puts
+    pop  rbx
+    ret
+ov_disk_local:                           ; ov_disk without the reply
+    push rbx
+    push r12
+    push r13
+    push r8
+    mov  byte [rel ov_local], 1
+    call ov_disk.go
+    mov  byte [rel ov_local], 0
+    pop  r8
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+ov_serve:
+    push rbx
+    push r12
+    push r13
+    lea  rsi, [rel ov_m_open]
+    call sub_puts
+    ; Drain what the shell left behind (the Enter key's release code is
+    ; still in the 8042 after typing "overlord": that closed the hatch at
+    ; once in gate6b, so it never seemed to re-open).
+    mov  ecx, 64
+.dr:
+    in   al, 0x64
+    test al, 1
+    jz   .drc
+    in   al, 0x60
+    loop .dr
+    mov  ecx, 64
+.drc:
+    mov  dx, [0x7FEC]
+    test dx, dx
+    jz   .dd
+    add  dx, 5
+    in   al, dx
+    cmp  al, 0xFF
+    je   .dd
+    test al, 1
+    jz   .dd
+    sub  dx, 5
+    in   al, dx
+    loop .drc
+.dd:
+    xor  eax, eax
+    mov  [rel ov_rxn], eax
+    mov  [rel ov_idle], eax
+    mov  [rel ov_told], eax
+    call ov_arm_rx
+.wait:
+    ; local console wins: a key press (8042 make code) or a COM byte closes
+    ; the hatch. Release codes, prefixes and mouse bytes are dropped.
+    in   al, 0x64
+    test al, 1
+    jz   .nk
+    mov  ah, al
+    in   al, 0x60
+    test ah, 0x20                        ; mouse byte
+    jnz  .wait
+    cmp  al, 0xE0
+    jae  .wait                           ; prefixes / ack / errors
+    test al, 0x80                        ; release
+    jnz  .wait
+    jmp  .close
+.nk:
+    mov  dx, [0x7FEC]
+    test dx, dx
+    jz   .nc
+    add  dx, 5
+    in   al, dx
+    cmp  al, 0xFF
+    je   .nc
+    test al, 1
+    jz   .nc
+    sub  dx, 5
+    in   al, dx
+    jmp  .close
+.nc:
+    call ov_rx_take
+    test eax, eax
+    jnz  .got
+    inc  dword [rel ov_idle]
+    cmp  dword [rel ov_idle], 3000000    ; a few seconds of nothing
+    jb   .wait
+    mov  dword [rel ov_idle], 0
+    call ov_status                       ; say what the NIC sees (first times)
+    mov  rdx, [rel ov_mmio]              ; ack status; RX back on if it stopped
+    mov  word [rdx + 0x3E], 0xFFFF
+    or   byte [rdx + 0x37], 0x08
+    jmp  .wait
+.got:
+    mov  dword [rel ov_idle], 0
+    mov  dword [rel ov_told], 0          ; after traffic, report idle state again
+    inc  dword [rel ov_rxn]
+    cmp  dword [rel ov_rxn], 6           ; show the first frames on screen
+    ja   .q
+    call ov_show_rx
+.q: call ov_frame
+    jmp  .wait
+.close:
+    lea  rsi, [rel ov_m_closed]
+    call sub_puts
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; ov_show_rx: "[overlord] frame N: type XXXX op XX from MAC" (first frames)
+ov_show_rx:
+    push rbx
+    lea  rsi, [rel ov_m_rx1]
+    call sub_puts
+    mov  eax, [rel ov_rxn]
+    call sub_putdec
+    lea  rsi, [rel ov_m_rx2]
+    call sub_puts
+    movzx eax, byte [OV_RXB + 12]
+    call ov_hex2
+    movzx eax, byte [OV_RXB + 13]
+    call ov_hex2
+    lea  rsi, [rel ov_m_rx3]
+    call sub_puts
+    movzx eax, byte [OV_RXB + 14]
+    call ov_hex2
+    lea  rsi, [rel ov_m_rx4]
+    call sub_puts
+    xor  ebx, ebx
+.m: movzx eax, byte [OV_RXB + 6 + rbx]
+    call ov_hex2
+    inc  ebx
+    cmp  ebx, 6
+    jae  .d
+    mov  al, ':'
+    call sub_putc
+    jmp  .m
+.d: mov  al, 10
+    call sub_putc
+    pop  rbx
+    ret
+
+; ov_status: while nothing has arrived, say what the NIC sees (3 times)
+ov_status:
+    inc  dword [rel ov_told]
+    cmp  dword [rel ov_told], 3
+    ja   .x
+    push rbx
+    mov  rbx, [rel ov_mmio]
+    lea  rsi, [rel ov_m_st1]
+    call sub_puts
+    movzx eax, byte [rbx + 0x6C]         ; PHYstatus: bit 1 link
+    lea  rsi, [rel ov_m_down]
+    test al, 2
+    jz   .l
+    lea  rsi, [rel ov_m_upl]
+.l: push rax
+    call sub_puts
+    pop  rax
+    call ov_hex2
+    lea  rsi, [rel ov_m_st2]
+    call sub_puts
+    movzx eax, byte [rbx + 0x37]
+    call ov_hex2
+    lea  rsi, [rel ov_m_st3]
+    call sub_puts
+    mov  eax, [rbx + 0x44]
+    call sub_puthex32
+    lea  rsi, [rel ov_m_st4]
+    call sub_puts
+    mov  eax, [rel ov_rxi]
+    shl  eax, 4
+    mov  eax, [OV_RXD + rax]
+    call sub_puthex32
+    lea  rsi, [rel ov_m_st5]
+    call sub_puts
+    movzx eax, word [rbx + 0x3E]
+    call sub_puthex32
+    lea  rsi, [rel ov_m_st6]
+    call sub_puts
+    mov  eax, [rel ov_rxn]
+    call sub_putdec
+    mov  al, 10
+    call sub_putc
+    pop  rbx
+.x: ret
+
+; ov_frame: one received frame at OV_RXB → act, reply
+ov_frame:
+    cmp  word [OV_RXB + 12], 0xB588      ; ours only
+    jne  .x
+    movzx eax, byte [OV_RXB + 14]
+    cmp  eax, 0x0A
+    ja   .ping
+    lea  rdx, [rel ov_ops]
+    jmp  [rdx + rax*8]
+.ping:
+    mov  al, 0x80
+    call ov_hdr
+    mov  dword [OV_TXB + 15], 'ECHO'
+    mov  byte  [OV_TXB + 19], ':'
+    push rsi
+    push rdi
+    mov  esi, OV_RXB + 15
+    mov  edi, OV_TXB + 20
+    mov  ecx, 39
+    rep  movsb
+    pop  rdi
+    pop  rsi
+    mov  ecx, 60
+    jmp  ov_send
+.x: ret
+
+ov_read32:
+    mov  ebx, [OV_RXB + 15]
+    mov  eax, [rbx]
+    mov  r12d, eax
+    mov  al, 0x81
+    jmp  ov_reply_av
+ov_write32:
+    mov  ebx, [OV_RXB + 15]
+    mov  eax, [OV_RXB + 19]
+    mov  [rbx], eax
+    mov  r12d, [rbx]
+    cmp  ebx, OV_CON                     ; the remote-shell doorbell
+    jne  .r
+    call ov_console
+.r: mov  al, 0x82
+ov_reply_av:                             ; ebx = address, r12d = value
+    call ov_hdr
+    mov  [OV_TXB + 15], ebx
+    mov  [OV_TXB + 19], r12d
+    mov  ecx, 60
+    jmp  ov_send
+
+ov_readblk:
+    mov  ebx, [OV_RXB + 15]
+    movzx r12d, word [OV_RXB + 19]
+    cmp  r12d, OV_MAXDW
+    jbe  .c
+    mov  r12d, OV_MAXDW
+.c: mov  al, 0x83
+    call ov_hdr
+    mov  [OV_TXB + 15], ebx
+    mov  [OV_TXB + 19], r12w
+    push rsi
+    push rdi
+    mov  esi, ebx
+    mov  edi, OV_TXB + 21
+    mov  ecx, r12d
+    rep  movsd
+    pop  rdi
+    pop  rsi
+    lea  ecx, [r12*4 + 21]
+    jmp  ov_send
+
+ov_pciread:
+    movzx eax, byte [OV_RXB + 15]        ; bus
+    shl  eax, 16
+    movzx ecx, byte [OV_RXB + 16]        ; device
+    shl  ecx, 11
+    or   eax, ecx
+    movzx ecx, byte [OV_RXB + 17]        ; function
+    shl  ecx, 8
+    or   eax, ecx
+    movzx ecx, byte [OV_RXB + 18]        ; register
+    call pci_rd32
+    mov  r12d, eax
+    mov  al, 0x84
+    call ov_hdr
+    mov  eax, [OV_RXB + 15]
+    mov  [OV_TXB + 15], eax
+    mov  [OV_TXB + 19], r12d
+    mov  ecx, 60
+    jmp  ov_send
+
+ov_stage:
+    mov  ebx, [OV_RXB + 15]              ; offset in the staging buffer
+    movzx r12d, word [OV_RXB + 19]
+    cmp  r12d, OV_MAXDW
+    jbe  .c
+    mov  r12d, OV_MAXDW
+.c: lea  eax, [rbx + r12*4]
+    cmp  eax, OV_STAGESZ
+    ja   .r                              ; outside the buffer: nothing written
+    push rsi
+    push rdi
+    mov  esi, OV_RXB + 21
+    lea  edi, [rbx + OV_STAGE]
+    mov  ecx, r12d
+    rep  movsd
+    pop  rdi
+    pop  rsi
+.r: mov  al, 0x86
+    call ov_hdr
+    mov  [OV_TXB + 15], ebx
+    mov  [OV_TXB + 19], r12w
+    mov  ecx, 60
+    jmp  ov_send
+
+ov_params:                               ; 0x05: INT 13h AH=48h
+    movzx eax, byte [OV_RXB + 15]
+    mov  [rel ov_drive], al
+    mov  edi, OV_THUNK + 0x300           ; result buffer (real-mode reachable)
+    xor  eax, eax
+    mov  ecx, 8
+    rep  stosd
+    mov  word [OV_THUNK + 0x300], 0x1E
+    mov  byte [rel ov_ah], 0x48
+    mov  dword [rel ov_si], OV_THUNK + 0x300
+    call ov_bios13
+    mov  al, 0x85
+    call ov_hdr
+    mov  al, [rel ov_drive]
+    mov  [OV_TXB + 15], al
+    mov  al, [rel ov_cf]
+    mov  [OV_TXB + 16], al
+    mov  ax, [rel ov_ax]
+    mov  [OV_TXB + 17], ax
+    mov  eax, [OV_THUNK + 0x310]
+    mov  [OV_TXB + 19], eax
+    mov  eax, [OV_THUNK + 0x314]
+    mov  [OV_TXB + 23], eax
+    mov  ax, [OV_THUNK + 0x318]
+    mov  [OV_TXB + 27], ax
+    mov  ecx, 60
+    jmp  ov_send
+
+ov_dwrite:
+    mov  byte [rel ov_ah], 0x43
+    jmp  ov_disk
+ov_dread:
+    mov  byte [rel ov_ah], 0x42
+ov_disk:                                 ; byte15 drive, 16..23 LBA, 24..25 count
+    movzx eax, byte [OV_RXB + 15]
+    mov  [rel ov_drive], al
+.go:
+    mov  rbx, [OV_RXB + 16]              ; LBA
+    movzx r12d, word [OV_RXB + 24]
+    cmp  r12d, OV_MAXSEC
+    jbe  .c
+    mov  r12d, OV_MAXSEC
+.c: mov  r13d, r12d                      ; sectors left
+    xor  r8d, r8d                        ; byte offset in the stage
+    mov  byte [rel ov_cf], 0
+    mov  word [rel ov_ax], 0
+.piece:                                  ; 64 sectors (32 KB) per BIOS call
+    test r13d, r13d
+    jz   .done
+    mov  ecx, 64
+    cmp  r13d, ecx
+    jae  .n
+    mov  ecx, r13d
+.n: mov  edi, OV_THUNK + 0x300           ; disk address packet
+    mov  byte [rdi], 16
+    mov  byte [rdi + 1], 0
+    mov  [rdi + 2], cx
+    mov  eax, r8d
+    and  eax, 0xFFFF
+    mov  [rdi + 4], ax                   ; offset
+    mov  eax, r8d
+    add  eax, OV_STAGE
+    shr  eax, 4
+    and  eax, 0xF000                     ; segment (64 KB steps)
+    mov  [rdi + 6], ax
+    mov  [rdi + 8], rbx
+    mov  dword [rel ov_si], OV_THUNK + 0x300
+    push rcx
+    call ov_bios13
+    pop  rcx
+    cmp  byte [rel ov_cf], 0
+    jne  .done                           ; first failure is what we report
+    add  rbx, rcx
+    sub  r13d, ecx
+    shl  ecx, 9
+    add  r8d, ecx
+    jmp  .piece
+.done:
+    cmp  byte [rel ov_local], 0
+    jne  .x
+    mov  al, 0x87
+    call ov_hdr
+    mov  al, [rel ov_drive]
+    mov  [OV_TXB + 15], al
+    mov  rax, [OV_RXB + 16]
+    mov  [OV_TXB + 16], rax
+    mov  [OV_TXB + 24], r12w
+    mov  al, [rel ov_cf]
+    mov  [OV_TXB + 26], al
+    mov  ax, [rel ov_ax]
+    mov  [OV_TXB + 27], ax
+    mov  ecx, 60
+    jmp  ov_send
+.x: ret
+
+ov_bootdrv:
+    mov  al, 0x89
+    call ov_hdr
+    mov  al, [0x7FD7]                    ; stage2's .drive: the BIOS boot drive
+    mov  [OV_TXB + 15], al
+    mov  ecx, 60
+    jmp  ov_send
+
+ov_reboot:
+    cmp  dword [OV_RXB + 15], 0xDEADC0DE
+    jne  .x
+    lea  rsi, [rel ov_m_reboot]
+    call sub_puts
+    mov  al, 0x8A
+    call ov_hdr
+    mov  ecx, 60
+    call ov_send
+    mov  ecx, 0x0FFFFFFF
+.d: dec  ecx
+    jnz  .d
+.k: in   al, 0x64
+    test al, 2
+    jnz  .k
+    mov  al, 0xFE                        ; 8042: pulse the reset line
+    out  0x64, al
+.h: hlt
+    jmp  .h
+.x: ret
+
+; ── remote shell ────────────────────────────────────────────────────────────
+ov_console:
+    push rbx
+    mov  rax, [rel io_putc]
+    mov  [rel ov_saved_putc], rax
+    lea  rax, [rel ov_con_putc]
+    mov  [rel io_putc], rax
+    mov  dword [OV_CON + 8], 0
+    mov  byte [OV_CON + 0x1FF], 0        ; line ≤ 255 bytes
+    mov  esi, OV_CON + 0x100
+    call sub_dispatch
+    test eax, eax
+    jnz  .r
+    lea  rsi, [rel ov_m_unk]
+    call sub_puts
+.r:
+    mov  rax, [rel ov_saved_putc]
+    mov  [rel io_putc], rax
+    mov  eax, [OV_CON]
+    mov  [OV_CON + 4], eax               ; done = the doorbell's sequence
+    pop  rbx
+    ret
+ov_con_putc:                             ; al → OV_CONOUT and the local console
+    push rcx
+    mov  ecx, [OV_CON + 8]
+    cmp  ecx, OV_CONMAX
+    jae  .s
+    mov  [OV_CONOUT + rcx], al
+    inc  dword [OV_CON + 8]
+.s: pop  rcx
+    jmp  [rel ov_saved_putc]
+
+; ── BIOS INT 13h from long mode: long → real → long ──────────────────────────
+; in: [ov_ah], [ov_drive], [ov_si] (DS:SI with DS = 0) → [ov_ax], [ov_cf]
+ov_bios13:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    pushfq
+    cli
+    mov  rax, cr4                        ; a face session still open? close it first:
+    bt   rax, 13                         ; real mode must start from the substrate's own state
+    jnc  .clean
+    call vx_close
+.clean:
+    lea  rsi, [rel ov_thunk]
+    mov  edi, OV_THUNK
+    mov  ecx, ov_thunk_end - ov_thunk
+    rep  movsb
+    mov  al, [rel ov_ah]
+    mov  [OV_THUNK + (otk_ah - ov_thunk)], al
+    mov  al, [rel ov_drive]
+    mov  [OV_THUNK + (otk_dl - ov_thunk)], al
+    mov  eax, [rel ov_si]
+    mov  [OV_THUNK + (otk_si - ov_thunk)], ax
+    sgdt [rel ov_gdt_save]
+    sidt [rel ov_idt_save]
+    mov  [OV_THUNK + (otk_rsp - ov_thunk)], rsp
+    mov  rax, cr3
+    mov  [OV_THUNK + (otk_cr3 - ov_thunk)], eax
+    mov  eax, OV_THUNK + (otk_gdtr - ov_thunk)
+    lgdt [rax]
+    push qword 0x18                      ; 32-bit code
+    mov  eax, OV_THUNK + (otk_pm32 - ov_thunk)
+    push rax
+    retfq
+ov_back64:                               ; the thunk returns here (64-bit, CS 0x08)
+    mov  ax, 0x10
+    mov  ds, ax
+    mov  es, ax
+    mov  ss, ax
+    mov  fs, ax
+    mov  gs, ax
+    mov  rsp, [OV_THUNK + (otk_rsp - ov_thunk)]
+    lgdt [rel ov_gdt_save]               ; the runtime's own GDT again (same layout 0x08/0x10)
+    lidt [rel ov_idt_save]
+    mov  ax, [OV_THUNK + (otk_ax - ov_thunk)]
+    mov  [rel ov_ax], ax
+    mov  al, [OV_THUNK + (otk_cf - ov_thunk)]
+    mov  [rel ov_cf], al
+    popfq
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbp
+    pop  rbx
+    ret
+
+ov_thunk:
+    align 8, db 0
+otk_gdt:
+    dq 0
+    dq 0x00AF9A000000FFFF                ; 0x08 64-bit code
+    dq 0x00CF92000000FFFF                ; 0x10 data, flat
+    dq 0x00CF9A000000FFFF                ; 0x18 32-bit code, flat
+    dq 0x00009A000000FFFF                ; 0x20 16-bit code, base 0
+    dq 0x000092000000FFFF                ; 0x28 16-bit data, base 0
+otk_gdtr:
+    dw 6 * 8 - 1
+    dq OV_THUNK + (otk_gdt - ov_thunk)
+otk_ivt:
+    dw 0x3FF
+    dd 0
+otk_rsp: dq 0
+otk_cr3: dd 0
+otk_ah:  db 0
+otk_dl:  db 0
+otk_si:  dw 0
+otk_ax:  dw 0
+otk_cf:  db 0
+    align 4, db 0
+[bits 32]
+otk_pm32:
+    mov  eax, cr0
+    and  eax, 0x7FFFFFFF                 ; paging off: out of long mode
+    mov  cr0, eax
+    mov  ecx, 0xC0000080
+    rdmsr
+    and  eax, ~0x100                     ; LME off
+    wrmsr
+    jmp  0x20:(OV_THUNK + (otk_pm16 - ov_thunk))
+[bits 16]
+otk_pm16:
+    mov  ax, 0x28
+    mov  ds, ax
+    mov  es, ax
+    mov  ss, ax
+    mov  eax, cr0
+    and  eax, ~1
+    mov  cr0, eax
+    jmp  0x0000:(OV_THUNK + (otk_rm - ov_thunk))
+otk_rm:
+    xor  ax, ax
+    mov  ds, ax
+    mov  es, ax
+    mov  ss, ax
+    mov  fs, ax
+    mov  gs, ax
+    mov  sp, OV_THUNK - 16
+    lidt [OV_THUNK + (otk_ivt - ov_thunk)]
+    sti
+    xor  ax, ax                          ; AL = 0: AH=43h writes without verify
+    mov  ah, [OV_THUNK + (otk_ah - ov_thunk)]
+    mov  dl, [OV_THUNK + (otk_dl - ov_thunk)]
+    mov  si, [OV_THUNK + (otk_si - ov_thunk)]
+    int  0x13
+    mov  [OV_THUNK + (otk_ax - ov_thunk)], ax
+    setc byte [OV_THUNK + (otk_cf - ov_thunk)]
+    cli
+    ; back: PAE + the runtime's page tables, LME, protection + paging
+    lgdt [OV_THUNK + (otk_gdtr - ov_thunk)]
+    mov  eax, cr4
+    or   eax, 0x20
+    mov  cr4, eax
+    mov  eax, [OV_THUNK + (otk_cr3 - ov_thunk)]
+    mov  cr3, eax
+    mov  ecx, 0xC0000080
+    rdmsr
+    or   eax, 0x100
+    wrmsr
+    mov  eax, cr0
+    or   eax, 0x80000001
+    mov  cr0, eax
+    jmp  dword 0x08:ov_back64
+[bits 64]
+ov_thunk_end:
+
+    align 8, db 0
+ov_ops:
+    dq ov_frame.ping, ov_read32, ov_write32, ov_readblk, ov_pciread
+    dq ov_params, ov_stage, ov_dwrite, ov_dread, ov_bootdrv, ov_reboot
+
+ov_m_up:     db "[overlord] RTL8168 up, MAC ",0
+ov_m_up2:    db ", EtherType 0x88B5 (Josef's Overlord protocol, round 19 + remote shell)",10,0
+ov_m_none:   db "[overlord] no RTL8168 (10EC:8168) on this machine",10,0
+ov_m_open:   db "[overlord] hatch open: driven from the cable now. Any key returns to the local shell.",10,0
+ov_m_closed: db "[overlord] hatch closed (local key). 'overlord' opens it again.",10,0
+ov_m_rx1:    db "[overlord] frame ",0
+ov_m_rx2:    db ": type ",0
+ov_m_rx3:    db " op ",0
+ov_m_rx4:    db " from ",0
+ov_m_st1:    db "[overlord] idle: link ",0
+ov_m_upl:    db "UP (PHYstatus ",0
+ov_m_down:   db "DOWN (PHYstatus ",0
+ov_m_st2:    db "), CR ",0
+ov_m_st3:    db ", RCR ",0
+ov_m_st4:    db ", RX next ",0
+ov_m_st5:    db ", ISR ",0
+ov_m_st6:    db ", frames so far ",0
+ov_m_txbad:  db "[overlord] reply not sent: the NIC never took the TX descriptor",10,0
+ov_m_reboot: db "[overlord] reboot requested (0xDEADC0DE)",10,0
+ov_m_unk:    db "?",10,0
+ov_m_dk1:    db "[overlord] BIOS disk path from long mode: drive ",0
+ov_m_dk2:    db ", ",0
+ov_m_dk3:    db " sectors (AH=48h carry ",0
+ov_m_dk4:    db ")",10,"[overlord] LBA 0 read back to the stage: signature ",0
+ov_m_dk5:    db 10,"[overlord] write-back / re-read MISMATCH or BIOS error",10,0
+ov_m_dk7:    db ", write AX ",0
+ov_m_dk6:    db 10,"[overlord] LBA 0-7 written back unchanged and re-read identical: the hatch can write this disk",10,0
+
+section .bss
+ov_mmio:       resq 1
+ov_bdf:        resd 1
+ov_rxn:        resd 1
+ov_rxi:        resd 1
+ov_idle:       resd 1
+ov_told:       resd 1
+ov_txbad:      resd 1
+ov_si:         resd 1
+ov_ax:         resw 1
+ov_ah:         resb 1
+ov_drive:      resb 1
+ov_cf:         resb 1
+ov_up:         resb 1
+ov_local:      resb 1
+               alignb 8
+ov_saved_putc: resq 1
+ov_gdt_save:   resb 16
+ov_idt_save:   resb 16
+section .text
