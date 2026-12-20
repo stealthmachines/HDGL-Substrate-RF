@@ -123,8 +123,11 @@ section .text
 section .text
 %include "hdgl_delta.asm"
 %include "rf_ladder_modem.asm"
+%include "rf_static.asm"
+%include "rf_wf.asm"
 %include "rf_shell.asm"
 %include "say.asm"
+%include "tunnel.asm"
 %include "face_step.asm"
 
 ; ── layer 7: soundcard DMA (bare metal only: port I/O and MMIO) ─────────────
@@ -202,6 +205,8 @@ sub_sys:
 
 ; sub_putc: al = byte. Honors the quiet flag. METAL turns \n into \r\n.
 sub_putc:
+    cmp  byte [rel io_catch], 0          ; a tunnel answer being caught
+    jne  tn_capc
     cmp  byte [rel io_quiet], 0
     jne  .q
     push rax
@@ -759,6 +764,25 @@ sub_dispatch:
     call rf_cmd
     jmp  .done
 .f7:
+    cmp  dword [rsi], 'zchg'             ; zchg://… and hdgl://… asked of the peer
+    je   .url
+    cmp  dword [rsi], 'hdgl'
+    jne  .nurl
+.url:
+    cmp  word [rsi + 4], ':/'
+    jne  .nurl
+    cmp  byte [rsi + 6], '/'
+    jne  .nurl
+    call tn_get
+    jmp  .done
+.nurl:
+    lea  rdi, [rel c_tunnel]
+    call sub_word
+    test eax, eax
+    jz   .ftn
+    call tn_cmd
+    jmp  .done
+.ftn:
     lea  rdi, [rel c_say]
     call sub_word
     test eax, eax
@@ -925,6 +949,7 @@ c_field:     db "field",0
 c_audio:     db "audio",0
 c_rf:        db "rf",0
 c_say:       db "say",0
+c_tunnel:    db "tunnel",0
 c_hear:      db "hear",0
 %ifdef HDGL_LINKED
 m_prompt:    db "Router64-RF> ",0
@@ -937,6 +962,7 @@ sub_payload_end:
 section .bss
 layer_rsp:        resq 1
 io_quiet:         resb 1
+io_catch:         resb 1
 io_byte:          resb 1
                   alignb 8
 dec_buf:          resb 32

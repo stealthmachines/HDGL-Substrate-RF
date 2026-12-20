@@ -6,7 +6,7 @@ INC  := -I layer0_ring/ -I layer1_precision/ -I layer2_field/ -I layer3_lattice/
 SRC  := $(wildcard layer*/*.asm layer6_face/dialects/*.asm)
 B    := build
 SUB_LBA     := 256
-SUB_SECTORS := 128
+SUB_SECTORS := 192
 SQL_LBA     := 2048
 IMG_SECTORS := 81920
 
@@ -40,7 +40,7 @@ $(B)/mbr.bin: boot/mbr.asm | $(B)
 $(B)/stage2.bin: boot/stage2.asm | $(B)
 	$(NASM) -f bin $< -o $@ -l $(B)/stage2.lst
 	@grep -q '000001D7 80 *\.drive' $(B)/stage2.lst || { echo "stage2 .drive moved: update STAGE2_DRIVE in boot/runtime64.asm"; exit 1; }
-$(B)/runtime64.bin: boot/runtime64.asm | $(B)
+$(B)/runtime64.bin: boot/runtime64.asm Makefile | $(B)
 	$(NASM) -f bin -DSUB_LBA=$(SUB_LBA) -DSUB_SECTORS=$(SUB_SECTORS) $< -o $@
 $(B)/BOOTX64.EFI: boot/hdgl_uefi_stub.asm | $(B)
 	$(NASM) -f bin $< -o $@

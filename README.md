@@ -98,6 +98,11 @@ IDE/legacy mode.
 | `rf loop [n]` | Layer 8: modulates frame n (no n: frames 0..3) and feeds the samples straight back into the receiver `rf_demod_poll`; reconstructs the block and compares it bit for bit |
 | `rf send [n] [ac97] [44] [line] [mic]` | Layer 8: plays frame n through the soundcard; the receiver reads each stretch of the DMA ring the card's engine has consumed (before it is refilled), reconstructs and compares; a good frame is stored in HDGL-SQL table `rf`. With `line` the machine records while it plays and the receiver hears only its own line-in (cable from its green jack to its blue jack; add `mic` for the pink jack) |
 | `rf recv [secs] [ac97] [44] [mic]` | Layer 7+8: records from the line-in (HDA input pin: Line In, else Mic, rear jacks first; `mic` = the mic jack; AC'97 PCM-in) for up to secs seconds (default 20). First it takes 4 looks of 1/16 s at the noise; the quietest counts (so a passing burst doesn't raise it); onset level = max(64, 4 × noise peak). Every recorded stretch goes to the same receiver as `rf send`; a good frame is checked against block n, reported and stored in HDGL-SQL |
+| `rf carrier [tones\|waterfall\|static]` | Layer 8: which carrier every frame (rf, say, tunnel) rides. `tones` = the octave ladder (default). `waterfall` = the whole band at once, sounding like hiss (below). `static` = white noise shaped by the fractal library's atoms (slow, robust). No word: says which one is on |
+| `rf noise [rms]` | software loop only: adds white noise of that RMS to what `rf loop` / `say loop` / `tunnel loop` hear (0 = off) |
+| `say <words>` / `hear [secs] [mic]` / `say key <secret>` / `say loop <words>` | sealed words between machines over the analog link; `hear` opens and prints them; both ends need the same secret (until set, the link's public secret, said plainly) |
+| `zchg://<name>` / `hdgl://<view> [args]` | ask the machine at the other end of the cable: a name it publishes, or a view of its own lattice (`genome`, `lattice`, `field`, `ring`, `flash`); the answer comes back sealed, in parts |
+| `tunnel serve [n]` / `tunnel name <name> <value>` / `tunnel mic` / `tunnel loop <url>` | answer n requests; publish a name; listen on the mic jack; the whole round trip in software |
 | `rf get [n]` | Layer 8: reads row n back out of HDGL-SQL, decodes its ΔΩ packet and compares with block n |
 | `rf regs` | the `/dev/rf_audio`-style register view: MAGIC, F0, RATE, BAUD, BPS, SNR, LOCK, OK, BAD, UNDER, LEN, ATOM, TXSYM, RXSYM, OFFSET |
 | `sql …` | the HDGL-SQL store (v0.6 asm, metal build, loaded from LBA 2048 on first use); needs a legacy IDE/ATA channel (not Q35's AHCI) |
@@ -170,6 +175,23 @@ All Router64 v0.4 commands are unchanged (`help` lists them).
   between them only as sound on a cable. In Gate 5 that cable is a host
   audio server that resamples it twice; on the bench it is the 3.5 mm cord.
 
+* **Waterfall carrier** (`rf carrier waterfall`): 84 tones at bins 4..87 of
+  a 256-sample symbol (750 Hz .. 16.3 kHz at 48 kHz), all the same height,
+  plus a 64-sample cyclic lead. Each tone carries 2 bits a symbol as a
+  quarter-turn step of its phase from the symbol before (differential, so the
+  cable's delay and colouring cancel). On top, every tone of every symbol
+  gets a fresh key phase, phimix(link key, "WF" | symbol number): without the
+  key each tone's phase is a new random number every symbol, so the sound is
+  84 equal tones of random phase = band-limited white noise, an even
+  waterfall with nothing repeating. 168 bits a symbol = 24 Hamming(7,4) words
+  whose bits sit 12 tones apart = 12 bytes a 320-sample symbol, 14.4 kbit/s at
+  48 kHz. Sync: symbol 0 is keyed noise both ends can make, found by
+  normalised correlation. Symbol 1 is the phase reference.
+* **Static carrier** (`rf carrier static`, forum /t/1248, static_mod v6):
+  x = w · m, w = fresh white noise, m = a library atom (Cantor / Thue-Morse
+  gate × Weierstrass AM, 65 candidates). Only about 10 of the 65 loudness
+  contours are told apart in 16 frames, so 8 atoms are used: 3 bits a
+  1024-sample symbol, 140 bit/s. The receiver uses frame energies only.
 * **flash_capture** per frame n: (a, b) = FIRE^n of L4's boot-entropy seed,
   k = ⌊Λφ(a)⌋, N = b² + ab − a² (alternates sign, |N| conserved),
   r = {Λφ(a)}·10^6. Λφ is computed exactly up to n = 40; past that it is

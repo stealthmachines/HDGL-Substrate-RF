@@ -71,14 +71,14 @@ self "HDA hda-micro, rf send 3 line mic" "rf send 3 line mic" -device intel-hda 
 self "AC'97, rf send 0 ac97 line"        "rf send 0 ac97 line" -device AC97,audiodev=snd0
 
 # words between machines: `say` seals and sends, `hear` opens and prints
-saytest() { # name rx-key tx-key expect
-  n=$1; rk=$2; tk=$3; want=$4
+saytest() { # name rx-key tx-key expect [carrier]
+  n=$1; rk=$2; tk=$3; want=$4; car=${5:-tones}
   cp $IMG $B/gate5rx.img
-  QD_PERSIST=1 python3 tests/qemu_drive.py $B/gate5rx.img $B/gate5say.raw "say key $rk" "hear 25" -- -m 128 \
+  QD_PERSIST=1 python3 tests/qemu_drive.py $B/gate5rx.img $B/gate5say.raw "rf carrier $car" "say key $rk" "hear 25" -- -m 128 \
     -audiodev pa,id=snd0,server=$SV,in.name=cable.monitor,out.name=cable -device intel-hda -device hda-duplex,audiodev=snd0 &
   rp=$!
   sleep 7
-  python3 tests/qemu_drive.py $IMG $B/gate5sayt.raw "say key $tk" "say hello Josef, words over the lattice" -- -m 128 \
+  python3 tests/qemu_drive.py $IMG $B/gate5sayt.raw "rf carrier $car" "say key $tk" "say hello Josef, words over the lattice" -- -m 128 \
     -audiodev pa,id=snd0,server=$SV,out.name=cable -device intel-hda -device hda-duplex,audiodev=snd0
   wait $rp
   t=$(tr -d '\r' < $B/gate5say.raw)
@@ -87,6 +87,34 @@ saytest() { # name rx-key tx-key expect
 }
 saytest "say: same secret, words arrive sealed and open" zchg zchg ': hello Josef, words over the lattice'
 saytest "say: another secret, the seal refuses"          zchg other 'seal does not open'
+saytest "say on the waterfall carrier (keyed hiss, whole band)" zchg zchg ': hello Josef, words over the lattice' waterfall
+saytest "say on the static carrier (fractal-library atoms)"  zchg zchg ': hello Josef, words over the lattice' static
+
+# zchg:// and hdgl:// across the cable: one machine serves, the other asks
+tuntest() { # name url expect
+  n=$1; url=$2; want=$3
+  cp $IMG $B/gate5rx.img
+  QD_PERSIST=1 python3 tests/qemu_drive.py $B/gate5rx.img $B/gate5srv.raw "rf carrier waterfall" "tunnel name josef hello from the lattice name table" "tunnel serve 1" -- -m 128 \
+    -audiodev pa,id=snd0,server=$SV,in.name=cable.monitor,out.name=cable -device intel-hda -device hda-duplex,audiodev=snd0 &
+  rp=$!
+  sleep 8
+  python3 tests/qemu_drive.py $IMG $B/gate5ask.raw "rf carrier waterfall" "$url" -- -m 128 \
+    -audiodev pa,id=snd0,server=$SV,in.name=cable.monitor,out.name=cable -device intel-hda -device hda-duplex,audiodev=snd0
+  wait $rp
+  t=$(tr -d '\r' < $B/gate5ask.raw)
+  echo "$t" | grep '^\[tunnel\]' | sed 's/^/        /'
+  if echo "$t" | grep -q "$want"; then ok "$n"; else bad "$n"; echo "$t" | tail -8 | sed 's/^/        /'; tr -d '\r' < $B/gate5srv.raw | tail -6 | sed 's/^/   srv  /'; fi
+}
+# QEMU's HDA records silence once a machine has played and then listens on
+# its own (the H81 does not: it says, then hears). The asking side must do
+# exactly that, so the round trip is proven on the bench, and here only when
+# GATE5_TUNNEL=1 (to see whether a QEMU release fixed it).
+if [ "${GATE5_TUNNEL:-0}" = 1 ]; then
+tuntest "tunnel: zchg://josef resolved by the other machine" "zchg://josef" 'hello from the lattice name table'
+tuntest "tunnel: hdgl://genome, the other machine's lattice" "hdgl://genome" 'GENOME64'
+else
+  echo "  skip  tunnel across two QEMUs (QEMU HDA records silence after playing; GATE5_TUNNEL=1 to try): software round trip is in gate4"
+fi
 
 echo "== Gate 5: $pass passed, $fail failed"
 [ $fail -eq 0 ]

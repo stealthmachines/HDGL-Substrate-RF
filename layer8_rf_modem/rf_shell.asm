@@ -225,7 +225,14 @@ rf_prepare:
     shr  eax, 2                          ; quarter second of silence each side
     mov  [rel rf_lead], rax
     mov  eax, [rel rf_nsym]
-    shl  rax, 8
+    mov  ecx, RF_SYM
+    cmp  byte [rel rf_carrier], 1
+    jne  .sw
+    mov  ecx, ST_SYM
+.sw:cmp  byte [rel rf_carrier], 2
+    jne  .sh
+    mov  ecx, WF_SYM
+.sh:imul rax, rcx
     add  rax, [rel rf_lead]
     mov  [rel rf_total], rax             ; lead + symbols (tail added by player)
     mov  dword [rel rf_rx_good], 0
@@ -234,6 +241,17 @@ rf_prepare:
     pop  r12
     pop  rbx
     ret
+
+; rf_put_q: the link quality: SNR in dB (tones) or preamble match in % (static)
+rf_put_q:
+    mov  eax, [rel rf_regs + RF_SNR]
+    shr  eax, 16
+    call sub_putdec
+    lea  rsi, [rel rf_m_db]
+    cmp  byte [rel rf_carrier], 0
+    je   .p
+    lea  rsi, [rel rf_m_pct]
+.p: jmp  sub_puts
 
 ; rf_verify: after the receiver ran. eax = 1 if frame n came back bit-exact.
 rf_verify:
@@ -309,12 +327,12 @@ rf_report:
     mov  eax, [rel rf_regs + RF_OFFSET]
     call sub_putdec
     lea  rsi, [rel rf_m_snr]
+    cmp  byte [rel rf_carrier], 0
+    je   .snr
+    lea  rsi, [rel rf_m_match]
+.snr:
     call sub_puts
-    mov  eax, [rel rf_regs + RF_SNR]
-    shr  eax, 16
-    call sub_putdec
-    lea  rsi, [rel rf_m_db]
-    call sub_puts
+    call rf_put_q
     mov  eax, [rel rf_cur]
     call rf_flash_line
     lea  rsi, [rel rf_m_ok]
@@ -458,6 +476,7 @@ rf_loop1:
     lea  rdi, [rel rf_pcm]
     mov  ecx, ebx
     call rf_gen
+    call rf_addnoise
     lea  rsi, [rel rf_pcm]
     mov  ecx, ebx
     call rf_demod_poll
@@ -471,6 +490,61 @@ rf_loop1:
     pop  r12
     pop  rbx
     ret
+
+; rf_addnoise: ebx frames in rf_pcm get white noise of RMS rf_lnoise (the
+; software loop's stand-in for a weak cable)
+rf_addnoise:
+    cmp  dword [rel rf_lnoise], 0
+    je   .x
+    push rbx
+    lea  rdi, [rel rf_pcm]
+.n: test ebx, ebx
+    jz   .d
+    push rdi
+    call st_noise
+    pop  rdi
+    movsxd rax, eax
+    imul rax, [rel rf_noise_q]
+    sar  rax, 20
+    movsx edx, word [rdi]
+    add  eax, edx
+    cmp  eax, 32767
+    jle  .l
+    mov  eax, 32767
+.l: cmp  eax, -32767
+    jge  .k
+    mov  eax, -32767
+.k: mov  [rdi], ax
+    mov  [rdi + 2], ax
+    add  rdi, 4
+    dec  ebx
+    jmp  .n
+.d: pop  rbx
+.x: ret
+
+; rf_carrier_cmd: rsi → "carrier [static|tones]"
+rf_carrier_cmd:
+    add  rsi, 7
+.s: cmp  byte [rsi], ' '
+    jne  .w
+    inc  rsi
+    jmp  .s
+.w: cmp  dword [rsi], 'stat'
+    jne  .t
+    mov  byte [rel rf_carrier], 1
+.t: cmp  dword [rsi], 'tone'
+    jne  .wf
+    mov  byte [rel rf_carrier], 0
+.wf:cmp  dword [rsi], 'wate'
+    jne  .show
+    mov  byte [rel rf_carrier], 2
+.show:
+    cmp  byte [rel rf_carrier], 1
+    je   st_show
+    cmp  byte [rel rf_carrier], 2
+    je   wf_show
+    lea  rsi, [rel rf_m_tones]
+    jmp  sub_puts
 
 ; rf_cmd: rsi = line ("rf …")
 rf_cmd:
@@ -487,6 +561,10 @@ rf_cmd:
     je   .loop
     cmp  dword [r12], 'regs'
     je   .regs
+    cmp  dword [r12], 'carr'
+    je   .carrier
+    cmp  dword [r12], 'nois'
+    je   .noise
 %ifdef HDGL_METAL
     cmp  dword [r12], 'send'
     je   .send
@@ -528,6 +606,26 @@ rf_cmd:
     jmp  .x
 .one:
     call rf_loop1
+    jmp  .x
+.carrier:
+    mov  rsi, r12
+    call rf_carrier_cmd
+    jmp  .x
+.noise:
+    lea  rsi, [r12 + 5]
+    call rf_parse_num
+    cmp  eax, -1
+    jne  .nz
+    xor  eax, eax
+.nz:mov  [rel rf_lnoise], eax
+    imul rax, rax, 28
+    mov  [rel rf_noise_q], rax
+    lea  rsi, [rel rf_m_noise]
+    call sub_puts
+    mov  eax, [rel rf_lnoise]
+    call sub_putdec
+    mov  al, 10
+    call sub_putc
     jmp  .x
 .regs:
     call rf_sh_init
@@ -1167,11 +1265,7 @@ rf_recv_cmd:
     call sub_putdec
     lea  rsi, [rel rf_m_rxbad3]
     call sub_puts
-    mov  eax, [rel rf_regs + RF_SNR]
-    shr  eax, 16
-    call sub_putdec
-    lea  rsi, [rel rf_m_db]
-    call sub_puts
+    call rf_put_q
     mov  al, 10
     call sub_putc
     jmp  .x
@@ -1371,6 +1465,10 @@ rf_m_chk:    db ", check ",0
 rf_m_off:    db ", offset ",0
 rf_m_snr:    db ", SNR ",0
 rf_m_db:     db " dB",0
+rf_m_pct:    db "%",0
+rf_m_noise:  db "[rf] software loop adds white noise, RMS ",0
+rf_m_tones:  db "[rf] carrier = the octave ladder: 7 tones f0*2^k, on/off, 7 bits a 256-sample symbol. rf carrier static = white noise shaped by the fractal library",10,0
+rf_m_match:  db ", sync match ",0
 rf_m_dg1:    db "[rx] tones S0..S6 on/off dB: ",0
 rf_m_dg2:    db 10,"[rx] false starts skipped ",0
 rf_m_dg3:    db ", bytes off the air: ",0
@@ -1381,7 +1479,7 @@ rf_m_sum2:   db "/4 frames bit-exact",10,0
 rf_m_play:   db "rf send: played, underruns ",0
 rf_m_play2:  db ", receiver read ",0
 rf_m_play3:  db " samples from the ring",10,0
-rf_m_help:   db "rf loop [n] | rf regs"
+rf_m_help:   db "rf loop [n] | rf regs | rf carrier [tones|waterfall|static] | rf noise [rms]"
 %ifdef HDGL_METAL
              db " | rf send [n] [ac97] [44] [line] [mic] | rf recv [secs] [ac97] [44] [mic] | rf get [n] | rf cal [44] [ac97]"
 %endif
@@ -1408,7 +1506,7 @@ rf_m_peak:   db " frames, peak level ",0
 rf_m_nothing: db "[rx] no frame: nothing rose above the onset level",10,0
 rf_m_rxbad:  db "[rx] a signal, but no good frame (receiver state ",0
 rf_m_rxbad2: db ", bytes ",0
-rf_m_rxbad3: db ", preamble SNR ",0
+rf_m_rxbad3: db ", preamble quality ",0
 rf_m_nocap:  db "[rx] this card has no capture stream / ADC",10,0
 rf_m_nosql:  db "rf: no HDGL-SQL store in this runtime",10,0
 rf_m_notst:  db "rf: no store: ",0
@@ -1430,6 +1528,9 @@ rf_rnames:   db "MAGIC  ",0, "F0 Hz  ",0, "RATE   ",0, "BAUD   ",0
 section .bss
 alignb 8
 rf_ready:    resd 1
+rf_lnoise:    resd 1
+alignb 8
+rf_noise_q:  resq 1
 rf_kind:     resd 1
 rf_cur:      resd 1
 rf_pktlen:   resd 1

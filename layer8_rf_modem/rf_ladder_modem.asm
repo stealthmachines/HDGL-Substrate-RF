@@ -98,6 +98,18 @@ rf_frame:
     lea  eax, [r13 + 21]
     mov  [rel rf_txn], eax
     ; symbols: preamble, sync, data
+    cmp  byte [rel rf_carrier], 0
+    je   .tones
+    cmp  byte [rel rf_carrier], 2
+    jne  .atoms
+    call wf_frame                        ; the waterfall: the whole band at once
+    mov  r8d, [rel rf_nsym]
+    jmp  .dn
+.atoms:
+    call st_symbols                      ; the static carrier: atoms, not tones
+    mov  r8d, [rel rf_nsym]
+    jmp  .dn
+.tones:
     lea  rdi, [rel rf_txsym]
     xor  ecx, ecx
 .pre:
@@ -181,6 +193,10 @@ rf_frame:
 
 ; rf_gen: rdi = dst, ecx = frames. The au_gen generator for the modem.
 rf_gen:
+    cmp  byte [rel rf_carrier], 1
+    je   st_gen
+    cmp  byte [rel rf_carrier], 2
+    je   wf_gen
     push rbx
     push r12
     push r13
@@ -244,11 +260,19 @@ rf_rx_reset:
     mov  qword [rel rf_ncap], 0
     mov  qword [rel rf_scan], 0
     mov  dword [rel rf_regs + RF_LOCK], 0
+    cmp  byte [rel rf_carrier], 1
+    je   st_rx_reset
+    cmp  byte [rel rf_carrier], 2
+    je   wf_rx_reset
     ret
 
 ; rf_demod_poll: rsi = stereo s16 frames, ecx = count. Keeps the left
 ; channel, then runs the receiver over every whole symbol now available.
 rf_demod_poll:
+    cmp  byte [rel rf_carrier], 1
+    je   st_poll
+    cmp  byte [rel rf_carrier], 2
+    je   wf_poll
     push rbx
     ; still searching for an onset: keep only the last 128 samples, so a
     ; receiver can listen for as long as it likes
@@ -821,5 +845,5 @@ rf_rxfec:    resb 1
 rf_hadbad:   resb 1
 rf_txb:      resb RF_MAXB
 rf_rxb:      resb RF_MAXB
-rf_txsym:    resb RF_MAXB*2
+rf_txsym:    resb RF_MAXB*3
 section .text

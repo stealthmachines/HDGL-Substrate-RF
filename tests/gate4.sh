@@ -73,6 +73,23 @@ echo "$t" | sed -n '/SELECT n, k/,$p' | sed -n '2,5p' | sed 's/^/        /'
 echo "$t" | sed -n '/SELECT n, k/,$p' | grep -q '^3|' && [ "$(echo "$t" | sed -n '/SELECT n, k/,$p' | grep -c '^[0-3]|')" -eq 4 ] &&
   ok "sql SELECT: 4 rows (n, k, N, r, symbol, atom)" || bad "sql SELECT rows"
 
+# the other carriers and the tunnel, in software (hosted build, no soundcard)
+for car in waterfall static; do
+  t=$(printf 'rf carrier %s\nrf loop\nsay loop hello over the %s\n' $car $car | ./$B/substrate_linked 2>&1)
+  if echo "$t" | grep -q 'rf loop: 4/4 frames bit-exact' && echo "$t" | grep -q ": hello over the $car"; then
+    ok "rf carrier $car: 4 frame kinds + a sealed say, bit-exact through the software modem"
+  else bad "rf carrier $car"; echo "$t" | grep '^rf\|^\[' | tail -6 | sed 's/^/        /'; fi
+done
+t=$(printf 'rf carrier waterfall\nrf noise 1000\nrf loop\n' | ./$B/substrate_linked 2>&1)
+echo "$t" | grep -q 'rf loop: 4/4 frames bit-exact' && ok "waterfall under white noise (RMS 1000 against ~4500)" || bad "waterfall under noise"
+t=$(printf 'rf carrier static\nrf noise 3000\nrf loop 1\n' | ./$B/substrate_linked 2>&1)
+echo "$t" | grep -q 'reconstructed bit-exact' && ok "static atoms under white noise (RMS 3000 against ~4000)" || bad "static under noise"
+t=$(printf 'rf carrier waterfall\ntunnel name josef hello from the lattice name table\ntunnel loop zchg://josef\ntunnel loop zchg://nobody\ntunnel loop hdgl://genome\n' | ./$B/substrate_linked 2>&1)
+if echo "$t" | grep -q '^hello from the lattice name table' && echo "$t" | grep -q '^no such name here' &&
+   echo "$t" | grep -q 'GENOME64'; then
+  ok "tunnel loop: zchg://josef resolved, zchg://nobody refused, hdgl://genome answered in parts"
+else bad "tunnel loop"; echo "$t" | grep '^\[tunnel\]' | sed 's/^/        /'; fi
+
 cp $B/rf_frame_ICH6_HDA___hda_duplex_48k.wav $B/rf_frame.wav 2>/dev/null
 echo "== Gate 4: $pass passed, $fail failed"
 [ $fail -eq 0 ]

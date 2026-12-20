@@ -22,7 +22,7 @@
 ; corrected (the real cable's errors are single weak tones).
 ; ============================================================================
 
-SAY_MAX     equ 200
+SAY_MAX     equ 227                      ; 13 + 227 + 16 = 256
 SAY_SEALED  equ SAY_MAX
 
 section .text
@@ -160,6 +160,7 @@ say_rx:
     ret
 .say:
     push rbx
+    mov  byte [rel say_got], 0
     call say_init
     movzx ebx, byte [rel zd_out + 12]
     cmp  ebx, SAY_MAX
@@ -192,6 +193,8 @@ say_rx:
     mov  eax, [rel zd_out + 4]
     cmp  eax, [rel say_last_seq]
     jne  .new
+    cmp  byte [rel say_quiet], 0
+    jne  .done
     lea  rsi, [rel say_m_dup]
     call sub_puts
     jmp  .done
@@ -218,6 +221,9 @@ say_rx:
     inc  ecx
     jmp  .o
 .oe:mov  byte [rdi + rcx], 0
+    mov  byte [rel say_got], 1
+    cmp  byte [rel say_quiet], 0
+    jne  .done
     lea  rsi, [rel say_m_from]
     call sub_puts
     mov  eax, [rel zd_out + 8]
@@ -256,25 +262,7 @@ say_cmd:
     je   .loop
 %ifdef HDGL_METAL
     mov  rsi, r12
-    call say_build
-    lea  rsi, [rel say_m_sending]
-    call sub_puts
-    mov  eax, [rel say_seq]
-    call sub_putdec
-    mov  al, 10
-    call sub_putc
-    mov  ebx, 2                          ; twice: one damaged copy loses nothing
-.tx:
-    mov  byte [rel rf_custom], 1
-    mov  eax, [rel say_seq]
-    lea  rdi, [rel say_arg]
-    call rf_utoa
-    mov  byte [rdi], 0
-    lea  rsi, [rel say_arg]
-    call rf_send_cmd
-    dec  ebx
-    jnz  .tx
-    mov  byte [rel rf_custom], 0
+    call say_send
     jmp  .x
 %else
     jmp  .help
@@ -316,6 +304,32 @@ say_cmd:
     ret
 
 %ifdef HDGL_METAL
+; say_send: rsi = words → sealed and played twice (one damaged copy loses nothing)
+say_send:
+    push rbx
+    call say_init
+    call say_build
+    lea  rsi, [rel say_m_sending]
+    call sub_puts
+    mov  eax, [rel say_seq]
+    call sub_putdec
+    mov  al, 10
+    call sub_putc
+    mov  ebx, 2
+.tx:
+    mov  byte [rel rf_custom], 1
+    mov  eax, [rel say_seq]
+    lea  rdi, [rel say_arg]
+    call rf_utoa
+    mov  byte [rdi], 0
+    lea  rsi, [rel say_arg]
+    call rf_send_cmd
+    dec  ebx
+    jnz  .tx
+    mov  byte [rel rf_custom], 0
+    pop  rbx
+    ret
+
 hear_cmd:                                ; rsi = line ("hear …")
     add  rsi, 4
     call say_init
@@ -349,4 +363,6 @@ say_last_seq:  resd 1
 say_ready:     resb 1
 say_default:   resb 1
 rf_custom:     resb 1
+say_quiet:     resb 1
+say_got:       resb 1
 section .text
