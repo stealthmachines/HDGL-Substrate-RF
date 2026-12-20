@@ -13,15 +13,17 @@
 ;   say loop <words>   the whole path in software (seal, modulate, demodulate,
 ;                      open), no soundcard: a self-test anywhere
 ;
-; Frame (one 256-byte rf block, symbol = message number):
-;   0  'SAY1'   4 number   8 sender   12 length + words (sealed, 12..239)
-;   240..255 tag = phimix(key, bytes 0..239)
+; Frame (its own rf packet, only as long as the words; symbol = message number):
+;   0 'SAY1'  4 number  8 sender  12 length  13 words (sealed)  13+len tag
+;   tag = phimix(key, bytes 0..12+len), 16 bytes, checked before opening.
 ; Sealing is additive (byte + keystream mod 256), keystream = phimix(key,
-; "say:" | number | sender); the tag is checked before anything is opened.
+; "say:" | number | sender). On the air each 4 bits ride one symbol as a
+; Hamming(7,4) word over the 7 tones: any one tone wrong in a symbol is
+; corrected (the real cable's errors are single weak tones).
 ; ============================================================================
 
 SAY_MAX     equ 200
-SAY_SEALED  equ 228                      ; bytes 12..239
+SAY_SEALED  equ SAY_MAX
 
 section .text
 
@@ -87,12 +89,11 @@ say_stream:
     mov  qword [rel zh_olen], SAY_SEALED
     jmp  zh_phimix
 
-; say_tag: block rsi → say_t (16 bytes) = phimix(key, block[0..239])
+; say_tag: block rsi, ecx = bytes covered → say_t (16 bytes) = phimix(key, block)
 say_tag:
     lea  rdi, [rel say_key]
     mov  rdx, rsi
     mov  esi, 32
-    mov  ecx, 240
     lea  rax, [rel say_t]
     mov  [rel zh_out], rax
     mov  qword [rel zh_olen], 16
@@ -124,20 +125,28 @@ say_build:
     jmp  .c
 .e: mov  [rdi + 12], cl
     call say_stream                      ; rdi = rf_plain
+    movzx ecx, byte [rel rf_plain + 12]
     lea  rsi, [rel say_ks]
-    lea  rdi, [rel rf_plain + 12]
-    mov  ecx, SAY_SEALED
+    lea  rdi, [rel rf_plain + 13]
+    jrcxz .sd
 .s: mov  al, [rsi]
     add  [rdi], al                       ; additive seal
     inc  rsi
     inc  rdi
     loop .s
+.sd:
+    movzx ecx, byte [rel rf_plain + 12]
+    add  ecx, 13
+    mov  ebx, ecx
     lea  rsi, [rel rf_plain]
     call say_tag
     lea  rsi, [rel say_t]
-    lea  rdi, [rel rf_plain + 240]
+    lea  rdi, [rel rf_plain]
+    add  rdi, rbx
     mov  ecx, 16
     rep  movsb
+    add  ebx, 16
+    mov  [rel say_pktlen], ebx
     mov  byte [rel rf_custom], 1
     pop  rbx
     ret
@@ -152,10 +161,17 @@ say_rx:
 .say:
     push rbx
     call say_init
+    movzx ebx, byte [rel zd_out + 12]
+    cmp  ebx, SAY_MAX
+    jbe  .lok
+    mov  ebx, SAY_MAX
+.lok:
+    lea  ecx, [rbx + 13]
     lea  rsi, [rel zd_out]
     call say_tag
     lea  rsi, [rel say_t]                ; constant time: every byte compared
-    lea  rdi, [rel zd_out + 240]
+    lea  rdi, [rel zd_out + 13]
+    add  rdi, rbx
     xor  eax, eax
     xor  ecx, ecx
 .t: mov  dl, [rsi + rcx]
@@ -186,21 +202,22 @@ say_rx:
     mov  [rel say_last_seq], eax
     lea  rdi, [rel zd_out]
     call say_stream
-    lea  rsi, [rel say_ks]
-    lea  rdi, [rel say_plain]
-    lea  rbx, [rel zd_out + 12]
+    movzx edx, byte [rel zd_out + 12]
+    cmp  edx, SAY_MAX
+    jbe  .l
+    mov  edx, SAY_MAX
+.l: lea  rsi, [rel say_ks]
+    lea  rdi, [rel say_plain + 1]
+    lea  rbx, [rel zd_out + 13]
     xor  ecx, ecx
-.o: mov  al, [rbx + rcx]
+.o: cmp  ecx, edx
+    jae  .oe
+    mov  al, [rbx + rcx]
     sub  al, [rsi + rcx]                 ; additive open
     mov  [rdi + rcx], al
     inc  ecx
-    cmp  ecx, SAY_SEALED
-    jb   .o
-    movzx ecx, byte [rel say_plain]
-    cmp  ecx, SAY_MAX
-    jbe  .l
-    mov  ecx, SAY_MAX
-.l: mov  byte [rdi + 1 + rcx], 0
+    jmp  .o
+.oe:mov  byte [rdi + rcx], 0
     lea  rsi, [rel say_m_from]
     call sub_puts
     mov  eax, [rel zd_out + 8]
@@ -324,6 +341,7 @@ say_t:         resb 16
 say_ks:        resb SAY_SEALED
 say_plain:     resb SAY_SEALED + 4
 say_arg:       resb 16
+say_pktlen:    resd 1
 say_from:      resd 1
 say_seq:       resd 1
 say_last_from: resd 1

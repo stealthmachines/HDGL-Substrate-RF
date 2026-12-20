@@ -113,6 +113,29 @@ rf_frame:
     mov  byte [rdi + RF_PRE], 0x2A
     mov  byte [rdi + RF_PRE + 1], 0x55
     mov  r8d, RF_PRE + 2                 ; symbol out
+    cmp  byte [rel rf_fec], 0
+    je   .plain
+    ; Hamming(7,4): each 4 bits as one 7-tone symbol, one wrong tone corrected;
+    ; the second sync symbol says so (0x33)
+    mov  byte [rdi + RF_PRE + 1], 0x33
+    xor  ecx, ecx
+    lea  rdx, [rel rf_ham_enc]
+.fb:cmp  ecx, [rel rf_txn]
+    jae  .dn
+    lea  rsi, [rel rf_txb]
+    movzx eax, byte [rsi + rcx]
+    mov  r9d, eax
+    and  eax, 15
+    mov  al, [rdx + rax]
+    mov  [rdi + r8], al
+    inc  r8d
+    shr  r9d, 4
+    mov  al, [rdx + r9]
+    mov  [rdi + r8], al
+    inc  r8d
+    inc  ecx
+    jmp  .fb
+.plain:
     xor  r9d, r9d                        ; bit accumulator
     xor  r10d, r10d                      ; bits in it
     xor  ecx, ecx                        ; byte in
@@ -217,6 +240,7 @@ rf_rx_reset:
 .o:
     mov  dword [rel rf_st], 0
     mov  dword [rel rf_resyncs], 0
+    mov  byte [rel rf_hadbad], 0
     mov  qword [rel rf_ncap], 0
     mov  qword [rel rf_scan], 0
     mov  dword [rel rf_regs + RF_LOCK], 0
@@ -461,10 +485,15 @@ rf_rx_run:
     mov  ecx, 0x2A
     cmp  dword [rel rf_symn], 0
     je   .sy
+    mov  byte [rel rf_rxfec], 1          ; 0x33: Hamming-coded frame
+    cmp  eax, 0x33
+    je   .sok
+    mov  byte [rel rf_rxfec], 0
     mov  ecx, 0x55
 .sy:
     cmp  eax, ecx
     jne  .resync
+.sok:
     inc  dword [rel rf_symn]
     cmp  dword [rel rf_symn], 2
     jb   .again
@@ -478,6 +507,16 @@ rf_rx_run:
     mov  rax, [rel rf_pos]
     call rf_sym_at
     add  qword [rel rf_pos], RF_SYM
+    cmp  byte [rel rf_rxfec], 0
+    je   .d7
+    lea  rdx, [rel rf_ham_dec]           ; one wrong tone corrected
+    movzx eax, byte [rdx + rax]
+    mov  ecx, [rel rf_accn]
+    shl  eax, cl
+    or   [rel rf_acc], eax
+    add  dword [rel rf_accn], 4
+    jmp  .db
+.d7:
     mov  ecx, [rel rf_accn]
     shl  eax, cl
     or   [rel rf_acc], eax
@@ -500,13 +539,20 @@ rf_rx_run:
     jne  .resync
     movzx eax, word [rdx + 3]
     cmp  eax, RF_MAXB - 21
-    ja   .bad
+    ja   .resync
     add  eax, 21
     mov  [rel rf_need], eax
 .dn:
     cmp  ecx, [rel rf_need]
     jb   .db
     call rf_rx_frame
+    cmp  dword [rel rf_rx_good], 0
+    jne  .fin
+    mov  byte [rel rf_hadbad], 1         ; a damaged copy: keep listening for the next
+    mov  rax, [rel rf_pos]
+    mov  [rel rf_scan], rax
+    jmp  .resync
+.fin:
     mov  dword [rel rf_st], 5
     jmp  .x
 .resync:
@@ -678,10 +724,27 @@ rf_rx_frame:
     movzx ecx, byte [rdx + 2]
     cmp  eax, ecx
     jne  .bad
+    cmp  dword [rel rf_rxb + 13], 0x31594153   ; "SAY1": words, not a ΔΩ block
+    jne  .zd
+    lea  rdi, [rel zd_out]
+    xor  eax, eax
+    mov  ecx, 256 / 8
+    rep  stosq
+    lea  rsi, [rel rf_rxb + 13]
+    lea  rdi, [rel zd_out]
+    movzx ecx, word [rel rf_rxb + 3]
+    cmp  ecx, 256
+    jbe  .sc
+    mov  ecx, 256
+.sc:rep  movsb
+    xor  eax, eax
+    jmp  .zdd
+.zd:
     mov  rax, [rel rf_rx_symbol]
     lea  rsi, [rel rf_rxb + 13]
     movzx edx, word [rel rf_rxb + 3]
     call zd_decode
+.zdd:
     test eax, eax
     jnz  .bad
     inc  dword [rel rf_regs + RF_OK]
@@ -695,6 +758,17 @@ rf_rx_frame:
     mov  dword [rel rf_rx_good], 0
     pop  rbx
     ret
+
+rf_ham_enc:  db 0x00, 0x07, 0x19, 0x1E, 0x2A, 0x2D, 0x33, 0x34, 0x4B, 0x4C, 0x52, 0x55, 0x61, 0x66, 0x78, 0x7F
+rf_ham_dec:
+    db 0x00, 0x00, 0x00, 0x01, 0x00, 0x01, 0x01, 0x01, 0x00, 0x02, 0x04, 0x08, 0x09, 0x05, 0x03, 0x01
+    db 0x00, 0x02, 0x0A, 0x06, 0x07, 0x0B, 0x03, 0x01, 0x02, 0x02, 0x03, 0x02, 0x03, 0x02, 0x03, 0x03
+    db 0x00, 0x0C, 0x04, 0x06, 0x07, 0x05, 0x0D, 0x01, 0x04, 0x05, 0x04, 0x04, 0x05, 0x05, 0x04, 0x05
+    db 0x07, 0x06, 0x06, 0x06, 0x07, 0x07, 0x07, 0x06, 0x0E, 0x02, 0x04, 0x06, 0x07, 0x05, 0x03, 0x0F
+    db 0x00, 0x0C, 0x0A, 0x08, 0x09, 0x0B, 0x0D, 0x01, 0x09, 0x08, 0x08, 0x08, 0x09, 0x09, 0x09, 0x08
+    db 0x0A, 0x0B, 0x0A, 0x0A, 0x0B, 0x0B, 0x0A, 0x0B, 0x0E, 0x02, 0x0A, 0x08, 0x09, 0x0B, 0x03, 0x0F
+    db 0x0C, 0x0C, 0x0D, 0x0C, 0x0D, 0x0C, 0x0D, 0x0D, 0x0E, 0x0C, 0x04, 0x08, 0x09, 0x05, 0x0D, 0x0F
+    db 0x0E, 0x0C, 0x0A, 0x06, 0x07, 0x0B, 0x0D, 0x0F, 0x0E, 0x0E, 0x0E, 0x0F, 0x0E, 0x0F, 0x0F, 0x0F
 
 ; rf_init: Goertzel coefficients (needs fx_init), regs for eax = rate
 rf_init:
@@ -742,6 +816,9 @@ rf_accn:     resd 1
 rf_txn:      resd 1
 rf_nsym:     resd 1
 rf_rx_good:  resd 1
+rf_fec:      resb 1
+rf_rxfec:    resb 1
+rf_hadbad:   resb 1
 rf_txb:      resb RF_MAXB
 rf_rxb:      resb RF_MAXB
 rf_txsym:    resb RF_MAXB*2

@@ -200,9 +200,21 @@ rf_prepare:
     call rf_init
     mov  eax, ebx
     call rf_block
+    mov  byte [rel rf_fec], 0
+    cmp  byte [rel rf_custom], 0
+    je   .zd
+    mov  byte [rel rf_fec], 1            ; say: its own short packet, Hamming-coded
+    lea  rsi, [rel rf_plain]
+    lea  rdi, [rel zd_pkt]
+    mov  ecx, [rel say_pktlen]
+    mov  eax, ecx
+    rep  movsb
+    jmp  .pk
+.zd:
     mov  eax, ebx
     lea  rsi, [rel rf_plain]
     call zd_encode
+.pk:
     mov  [rel rf_pktlen], eax
     mov  eax, ebx
     lea  rsi, [rel zd_pkt]
@@ -251,6 +263,12 @@ rf_report:
     call sub_puts
     mov  eax, [rel rf_cur]
     call sub_putdec
+    cmp  dword [rel zd_pkt], 'SAY1'      ; sealed words: no dOmega kind
+    jne  .kind
+    lea  rsi, [rel rf_m_saykind]
+    call sub_puts
+    jmp  .pkt
+.kind:
     lea  rsi, [rel rf_m_kind]
     call sub_puts
     lea  rsi, [rel zd_pkt]
@@ -263,6 +281,7 @@ rf_report:
     call sub_puts
     movzx eax, byte [rel zd_pkt + 1]
     call sub_putdec
+.pkt:
     lea  rsi, [rel rf_m_pkt]
     call sub_puts
     mov  eax, [rel rf_pktlen]
@@ -1130,6 +1149,8 @@ rf_recv_cmd:
     call rf_rx_diag
     cmp  dword [rel rf_st], 0
     jne  .some
+    cmp  byte [rel rf_hadbad], 0         ; damaged copies, none good
+    jne  .some
     lea  rsi, [rel rf_m_nothing]
     call sub_puts
     jmp  .x
@@ -1338,6 +1359,7 @@ rf_d3:       db " Hz slot=",0
 rf_d4:       db " phi-lattice frame text ;",0
 rf_runtxt:   db "status: rung lock held, frame ",0
 rf_kname:    db "EXACT",0,0,0, "SPARSE",0,0, "RAW",0,0,0,0,0, "RUN",0,0,0,0,0
+rf_m_saykind: db ": SAY sealed words, Hamming 7,4",0
 rf_m_fr:     db "rf frame ",0
 rf_m_kind:   db ": dOmega ",0
 rf_m_k:      db " k=",0
