@@ -202,6 +202,7 @@ tf_cmd:
     jmp  .x
 .vx:
     call tf_ept
+    VMW  0x4004, 0xFFFFFFFF              ; every fault of the face exits: we see the first one
     mov  qword [rel vx_g + 16], 0xE0     ; DL: the CD drive
     mov  dword [rel fs_body + FB_BACK], FB_VMX
     xor  r12d, r12d
@@ -318,6 +319,8 @@ tf_report:
 tf_exit:
     cmp  byte [rel tf_mode], 0
     je   .not
+    cmp  eax, 0
+    je   tf_exc
     cmp  eax, 10
     je   tf_cpuid
     cmp  eax, 31
@@ -330,6 +333,49 @@ tf_exit:
     je   tf_io
 .not:
     xor  eax, eax
+    ret
+
+; the face faulted (exception bitmap): say what, where, and stop it, so the
+; first fault is seen instead of the triple fault it would become
+tf_exc:
+    lea  rsi, [rel tf_m_exc]
+    call sub_puts
+    mov  edx, 0x4404
+    vmread rax, rdx
+    movzx eax, al
+    call sub_puthex32
+    lea  rsi, [rel tf_m_err]
+    call sub_puts
+    mov  edx, 0x4406
+    vmread rax, rdx
+    call sub_puthex32
+    lea  rsi, [rel tf_m_q]
+    call sub_puts
+    mov  edx, 0x6400
+    vmread rax, rdx
+    call sub_puthex32
+    lea  rsi, [rel tf_m_cr3]
+    call sub_puts
+    mov  edx, 0x6802
+    vmread rax, rdx
+    call sub_puthex32
+    lea  rsi, [rel tf_m_idt]
+    call sub_puts
+    mov  edx, 0x6818
+    vmread rax, rdx
+    call sub_puthex32
+    mov  al, '/'
+    call sub_putc
+    mov  edx, 0x4812
+    vmread rax, rdx
+    call sub_puthex32
+    lea  rsi, [rel tf_m_irq]
+    call sub_puts
+    mov  eax, [rel vx_irqs]
+    call sub_putdec
+    mov  al, 10
+    call sub_putc
+    xor  eax, eax                        ; not handled: the face stops (reason 0)
     ret
 
 tf_skip:
@@ -494,8 +540,28 @@ tf_io:
     jae  .rd
     mov  [rsi + rcx*2], dx
     inc  dword [rel tf_nports]
-.rd:test ebx, 8
-    jz   .ok
+.rd:test ebx, 0x10
+    jnz  .ok
+    test ebx, 8
+    jz   .wr
+    cmp  edx, 0x92                       ; system control A: A20 on, no reset
+    jne  .r61
+    mov  byte [rel vx_g], 0x02
+    jmp  .ok
+.r61:cmp  edx, 0x61                       ; system control B: refresh bit toggles per read
+    jne  .ones
+    xor  byte [rel tf_p61], 0x30
+    mov  al, [rel tf_p61]
+    mov  [rel vx_g], al
+    jmp  .ok
+.wr:cmp  edx, 0x61
+    jne  .ok
+    mov  al, [rel vx_g]
+    and  al, 0x0F
+    and  byte [rel tf_p61], 0xF0
+    or   [rel tf_p61], al
+    jmp  .ok
+.ones:
     test ebx, 0x10
     jnz  .ok
     mov  rax, -1                         ; nothing there yet: all ones
@@ -730,6 +796,12 @@ tf_m_ports: db "[templeos] ports it touched (devices still to give it as nodes):
 tf_m_scr:   db "[templeos] its text screen:",10,0
 tf_m_int:   db "[templeos] firmware call not given yet: INT ",0
 tf_m_ah:    db " AX ",0
+tf_m_exc:   db 10,"[templeos] the face faulted: vector ",0
+tf_m_err:   db "  error ",0
+tf_m_q:     db "  CR2/qual ",0
+tf_m_cr3:   db "  CR3 ",0
+tf_m_idt:   db "  IDT ",0
+tf_m_irq:   db 10,"[templeos] machine interrupts kept out of the face so far: ",0
 
 section .bss
 alignb 8
@@ -739,4 +811,5 @@ tf_vec:     resd 1
 tf_nports:  resd 1
 tf_ports:   resw 32
 tf_mode:    resb 1
+tf_p61:     resb 1
 section .text

@@ -57,6 +57,13 @@ vx_open:
     mov  [rel vx_cr0_save], rax
     mov  rax, cr4
     mov  [rel vx_cr4_save], rax
+    in   al, 0x21                        ; PIC masks: the machine's interrupts stay out of the session
+    mov  [rel vx_pic], al
+    in   al, 0xA1
+    mov  [rel vx_pic + 1], al
+    mov  al, 0xFF
+    out  0x21, al
+    out  0xA1, al
     mov  byte [rel vx_saved], 1
     mov  rsi, [rel vx_gdt_save + 2]
     mov  edi, VX_GDT
@@ -142,6 +149,10 @@ vx_close:
     mov  cr4, rax
     mov  rax, [rel vx_cr0_save]
     mov  cr0, rax
+    mov  al, [rel vx_pic]
+    out  0x21, al
+    mov  al, [rel vx_pic + 1]
+    out  0xA1, al
     mov  byte [rel vx_saved], 0
 .d: ret
 
@@ -175,7 +186,7 @@ vx_fill:
     jnc  .t
     mov  ebx, 0x0C                       ; 0x481.. → 0x48D..
 .t:
-    mov  eax, 1 << 6                     ; pin: preemption timer
+    mov  eax, (1 << 6) | 1               ; pin: preemption timer + real interrupts exit (never reach the face)
     lea  ecx, [rbx + 0x481]
     call vx_ctl
     VMW  0x4000, rax
@@ -187,7 +198,7 @@ vx_fill:
     mov  ecx, 0x48B
     call vx_ctl
     VMW  0x401E, rax
-    mov  eax, (1 << 9) | (1 << 20) | (1 << 21) ; exit: host 64-bit, save/load EFER
+    mov  eax, (1 << 9) | (1 << 15) | (1 << 20) | (1 << 21) ; exit: host 64-bit, ack interrupt, save/load EFER
     lea  ecx, [rbx + 0x483]
     call vx_ctl
     VMW  0x400C, rax
@@ -396,6 +407,8 @@ vx_exit:                                 ; rsp = host RSP, guest GPRs live
     pop  rax
     jnz  vx_step.enter
 %endif
+    cmp  eax, 1                          ; a real interrupt: the machine's, not the face's
+    je   .irq
     cmp  eax, 30
     je   .io
     cmp  eax, 12
@@ -434,6 +447,12 @@ vx_exit:                                 ; rsp = host RSP, guest GPRs live
     jmp  vx_step.out
 .timer:
     jmp  vx_step.out
+.irq:                                    ; acknowledged on exit; end it at the PICs and go on
+    inc  qword [rel vx_irqs]
+    mov  al, 0x20
+    out  0xA0, al
+    out  0x20, al
+    jmp  vx_step.enter
 .io:
     mov  edx, 0x6400
     vmread rbx, rdx                      ; qualification
@@ -483,4 +502,7 @@ vx_err:        resd 1
 vx_on:         resb 1
 vx_launched:   resb 1
 vx_saved:      resb 1
+vx_pic:        resb 2
+alignb 8
+vx_irqs:       resq 1
 section .text
