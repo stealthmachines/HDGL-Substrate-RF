@@ -487,6 +487,10 @@ vx_exit:                                 ; rsp = host RSP, guest GPRs live
     ret
 .hlt:
     call .skip
+    mov  edx, 0x4824                     ; HLT ends the STI shadow (sti; hlt idles):
+    vmread rax, rdx                      ; the face can take its next interrupt at once
+    and  eax, ~1
+    vmwrite rdx, rax
     mov  dword [r12 + FB_STATE], 1
     jmp  vx_step.out
 .timer:
