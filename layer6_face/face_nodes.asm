@@ -34,6 +34,9 @@ tfn_in:
     ret
 
 tfn_reset:                               ; every run: a fresh set of devices
+    mov  word [rel tf_irq_pend], 0
+    mov  qword [rel tf_irq_given], 0
+    mov  qword [rel tf_reflect], 0
     lea  rdi, [rel tfn_state]
     mov  ecx, tfn_state_end - tfn_state
     xor  eax, eax
@@ -680,4 +683,177 @@ pic_base: resb 2
 pic_step: resb 2
 pic_icw4: resb 2
 tfn_state_end:
+section .text
+
+; ── the face's own interrupts, given in face time ────────────────────────────
+; Lines wait in tf_irq_pend (bit n = IRQ n of its interrupt controllers) and are
+; given only as the face's own controllers allow: its masks, its vector bases,
+; its IF and interrupt shadow. The machine's interrupts never reach it.
+tf_inject:
+    mov  edx, 0x4016
+    vmread rax, rdx
+    bt   eax, 31
+    jc   .ret                            ; an event is already on its way in
+    call .ready                          ; eax = deliverable lines
+    test eax, eax
+    jz   .nowin
+    mov  edx, 0x6820
+    vmread r8, rdx
+    bt   r8d, 9                          ; its IF
+    jnc  .win
+    mov  edx, 0x4824
+    vmread r8, rdx
+    test r8d, 3                          ; STI / MOV SS shadow
+    jnz  .win
+    bsf  ecx, eax
+    cmp  ecx, 8
+    jae  .sl
+    movzx eax, byte [rel pic_base]
+    add  eax, ecx
+    jmp  .v
+.sl:movzx eax, byte [rel pic_base + 1]
+    lea  eax, [rax + rcx - 8]
+.v: or   eax, 0x80000000                 ; external interrupt, valid
+    mov  edx, 0x4016
+    vmwrite rdx, rax
+    movzx eax, word [rel tf_irq_pend]
+    btr  eax, ecx
+    mov  [rel tf_irq_pend], ax
+    inc  qword [rel tf_irq_given]
+    call .ready
+    test eax, eax
+    jnz  .win                            ; more waiting: exit when it can take the next
+.nowin:
+    mov  edx, 0x4002
+    vmread rax, rdx
+    btr  eax, 2
+    vmwrite rdx, rax
+.ret:
+    ret
+.win:
+    mov  edx, 0x4002
+    vmread rax, rdx
+    bts  eax, 2                          ; interrupt-window exiting
+    vmwrite rdx, rax
+    ret
+.ready:                                  ; → eax = pending lines its controllers let through
+    xor  eax, eax
+    cmp  byte [rel pic_base], 0
+    je   .rx
+    cmp  word [rel pic_step], 0
+    jne  .rx
+    movzx ecx, byte [rel pic_mask]
+    movzx edx, byte [rel pic_mask + 1]
+    shl  edx, 8
+    or   ecx, edx
+    test ecx, 4                          ; cascade masked: the second controller is silent
+    jz   .c
+    or   ecx, 0xFF00
+.c: not  ecx
+    movzx eax, word [rel tf_irq_pend]
+    and  eax, ecx
+.rx:ret
+
+; an exit cut the delivery of an event short: hand it in again on the next entry
+tf_idtv:
+    mov  edx, 0x4408
+    vmread rax, rdx
+    bt   eax, 31
+    jnc  .x
+    and  eax, 0x80000FFF
+    mov  r8, rax
+    bt   eax, 11
+    jnc  .ne
+    mov  edx, 0x440A
+    vmread rax, rdx
+    mov  edx, 0x4018
+    vmwrite rdx, rax
+.ne:mov  edx, 0x440C
+    vmread rax, rdx
+    mov  edx, 0x401A
+    vmwrite rdx, rax
+    mov  edx, 0x4016
+    vmwrite rdx, r8
+.x: ret
+
+; the substrate types into the face: text → scan codes (set 1) in its key queue
+tf_type:                                 ; rsi = text (0-terminated); Enter at the end
+    mov  eax, [rel tf_keyi]
+    cmp  eax, [rel tf_keyn]
+    jb   .l
+    mov  dword [rel tf_keyi], 0          ; all given: start the queue over
+    mov  dword [rel tf_keyn], 0
+.l: movzx eax, byte [rsi]
+    test eax, eax
+    jz   .enter
+    inc  rsi
+    and  eax, 0x7F
+    lea  rdx, [rel tf_sc1]
+    movzx eax, byte [rdx + rax]
+    test eax, eax
+    jz   .l
+    test al, 0x80
+    jz   .ns
+    push rax
+    mov  al, 0x2A                        ; shift down
+    call .put
+    pop  rax
+    and  eax, 0x7F
+    call .key
+    mov  al, 0xAA                        ; shift up
+    call .put
+    jmp  .l
+.ns:call .key
+    jmp  .l
+.enter:
+    mov  al, 0x1C
+.key:
+    push rax
+    call .put
+    pop  rax
+    or   al, 0x80                        ; release
+.put:
+    mov  ecx, [rel tf_keyn]
+    cmp  ecx, 1024
+    jae  .px
+    lea  rdx, [rel tf_keys]
+    mov  [rdx + rcx], al
+    inc  dword [rel tf_keyn]
+.px:ret
+
+tf_tick:                                 ; one lattice tick of face time
+    or   word [rel tf_irq_pend], 1       ; its timer line
+    test byte [TF_HPET + 0x10], 1        ; its HPET runs on lattice ticks
+    jz   .k
+    add  qword [TF_HPET + 0xF0], TF_HPET_STEP
+.k: cmp  byte [rel kb_n], 0              ; next key once the last one was read
+    jne  .x
+    mov  ecx, [rel tf_keyi]
+    cmp  ecx, [rel tf_keyn]
+    jae  .x
+    lea  rdx, [rel tf_keys]
+    mov  al, [rdx + rcx]
+    inc  dword [rel tf_keyi]
+    call kb_push
+    or   word [rel tf_irq_pend], 2       ; its keyboard line
+.x: ret
+
+tf_sc1:                                  ; ASCII -> scan code set 1 (bit 7 = with shift)
+    db 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0E, 0x0F, 0x1C, 0x00, 0x00, 0x1C, 0x00, 0x00
+    db 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00
+    db 0x39, 0x82, 0xA8, 0x84, 0x85, 0x86, 0x88, 0x28, 0x8A, 0x8B, 0x89, 0x8D, 0x33, 0x0C, 0x34, 0x35
+    db 0x0B, 0x02, 0x03, 0x04, 0x05, 0x06, 0x07, 0x08, 0x09, 0x0A, 0xA7, 0x27, 0xB3, 0x0D, 0xB4, 0xB5
+    db 0x83, 0x9E, 0xB0, 0xAE, 0xA0, 0x92, 0xA1, 0xA2, 0xA3, 0x97, 0xA4, 0xA5, 0xA6, 0xB2, 0xB1, 0x98
+    db 0x99, 0x90, 0x93, 0x9F, 0x94, 0x96, 0xAF, 0x91, 0xAD, 0x95, 0xAC, 0x1A, 0x2B, 0x1B, 0x87, 0x8C
+    db 0x29, 0x1E, 0x30, 0x2E, 0x20, 0x12, 0x21, 0x22, 0x23, 0x17, 0x24, 0x25, 0x26, 0x32, 0x31, 0x18
+    db 0x19, 0x10, 0x13, 0x1F, 0x14, 0x16, 0x2F, 0x11, 0x2D, 0x15, 0x2C, 0x9A, 0xAB, 0x9B, 0xA9, 0x00
+
+section .bss
+alignb 8
+tf_irq_given: resq 1
+tf_reflect:   resq 1
+tf_keyi:      resd 1
+tf_keyn:      resd 1
+tf_irq_pend:  resw 1
+tf_keys:      resb 1024
 section .text

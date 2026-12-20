@@ -68,6 +68,8 @@ vx_open:
     out  0x21, al
     out  0xA1, al
     mov  byte [rel vx_saved], 1
+    cmp  byte [rel vx_keep], 0           ; resuming a kept face: its x87/SSE is still at VX_FPG
+    jne  .fpk
     mov  eax, VX_FPH                     ; the face gets a fresh x87/SSE of its own
     fxsave [rax]
     fninit
@@ -76,6 +78,7 @@ vx_open:
     mov  dword [rax + 24], 0x1F80        ; MXCSR at reset
     mov  eax, VX_FPH
     fxrstor [rax]
+.fpk:
     mov  rsi, [rel vx_gdt_save + 2]
     mov  edi, VX_GDT
     mov  ecx, 3
@@ -114,10 +117,17 @@ vx_open:
     push rax
     xor  eax, eax
     mov  ecx, 2048
+    cmp  byte [rel vx_keep], 0
+    je   .z
+    mov  ecx, 1024                       ; kept face: its VMCS stays as VMCLEAR left it
+.z:
     rep  stosd                           ; VX_ON and VX_VMCS zeroed
     pop  rax
     mov  [VX_ON], eax
+    cmp  byte [rel vx_keep], 0
+    jne  .rk
     mov  [VX_VMCS], eax
+.rk:
     mov  qword [rel vx_tmp], VX_ON
     vmxon [rel vx_tmp]
     jc   .fail
@@ -128,8 +138,12 @@ vx_open:
     vmptrld [rel vx_tmp]
     jc   .fail
     jz   .fail
+    cmp  byte [rel vx_keep], 0
+    jne  .kept
+    mov  byte [rel vx_alive], 0          ; a fresh VMCS: no kept face any more
     call vx_ept
     call vx_fill
+.kept:
     mov  byte [rel vx_launched], 0
     mov  eax, 1
     jmp  .x
@@ -144,6 +158,8 @@ vx_open:
 vx_close:
     cmp  byte [rel vx_on], 0
     je   .c
+    mov  qword [rel vx_tmp], VX_VMCS     ; the face's state written back to its VMCS region
+    vmclear [rel vx_tmp]
     vmxoff
     mov  byte [rel vx_on], 0
 .c: mov  rax, cr4
@@ -359,6 +375,12 @@ vx_step:
     inc  dword [rel vx_sx]
     cmp  dword [rel vx_sx], VX_EXIT_CAP
     ja   .out
+%ifndef NO_OVERLORD
+    cmp  byte [rel tf_mode], 0
+    je   .ni
+    call tf_inject                       ; the face's own interrupts, in face time
+.ni:
+%endif
     mov  [rel vx_host_rsp], rsp
     mov  rax, rsp
     mov  edx, 0x6C14
@@ -528,6 +550,8 @@ vx_err:        resd 1
 vx_on:         resb 1
 vx_launched:   resb 1
 vx_saved:      resb 1
+vx_keep:       resb 1                     ; 1: vx_open resumes the face kept in VX_VMCS
+vx_alive:      resb 1                     ; 1: VX_VMCS + EPT hold a face that can be resumed
 alignb 4
 vx_sx:         resd 1
 vx_pic:        resb 2

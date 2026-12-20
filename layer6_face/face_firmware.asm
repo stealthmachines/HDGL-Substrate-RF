@@ -185,12 +185,64 @@ tf_ept:
 tf_cmd:
     push rbx
     push r12
+    push r13
+    xor  r13d, r13d                      ; 1: start a fresh face
+    mov  ebx, -1
+.sp:cmp  byte [rsi], ' '
+    jne  .w
+    inc  rsi
+    jmp  .sp
+.w: cmp  word [rsi], 'ne'                ; "new": a fresh face even if one is kept
+    jne  .w2
+    cmp  byte [rsi + 2], 'w'
+    jne  .w2
+    mov  r13d, 1
+    add  rsi, 3
+    jmp  .sp
+.w2:cmp  dword [rsi], 'type'             ; "type <text>": keys for the face, then run
+    jne  .w3
+    add  rsi, 4
+    cmp  byte [rsi], ' '
+    jne  .t0
+    inc  rsi
+.t0:call tf_type
+    mov  ebx, 600
+    jmp  .go
+.w3:cmp  dword [rsi], 'scre'             ; "screen": show it, no ticks
+    jne  .num
+    xor  ebx, ebx
+    jmp  .go
+.num:
     call rf_parse_num
     mov  ebx, eax
+.go:
     cmp  ebx, -1
     jne  .n
     mov  ebx, 2000
 .n:
+    test r13d, r13d
+    jnz  .fresh
+    cmp  byte [rel vx_alive], 0
+    je   .fresh
+    ; resume the kept face: same VMCS, memory, nodes, keys
+    lea  rsi, [rel tf_m_keep]
+    call sub_puts
+    mov  byte [rel tf_mode], 1
+    mov  byte [rel vx_keep], 1
+    lea  rdi, [rel fs_body]
+    call vx_open
+    mov  byte [rel vx_keep], 0
+    test eax, eax
+    jnz  .run
+    mov  byte [rel tf_mode], 0
+    lea  rsi, [rel tf_m_novmx]
+    call sub_puts
+    jmp  .x
+.fresh:
+    test ebx, ebx
+    jnz  .f1
+    mov  ebx, 2000                       ; "screen" with no face yet: start one
+.f1:
     lea  rsi, [rel tf_m0]
     call sub_puts
     cmp  byte [rel tf_iso_ok], 0          ; the ISO node is read once per boot: it stays in
@@ -231,7 +283,7 @@ tf_cmd:
     mov  qword [rel fs_body + FB_MEM], TF_GRAM
     mov  word [rel fs_body + FB_IP], 0x7C00
     mov  word [rel fs_body + FB_SP], 0x7C00
-    mov  dword [rel tf_nports], 0        ; each run starts with a fresh face
+    mov  dword [rel tf_nports], 0        ; each fresh face starts with fresh nodes
     mov  dword [rel tf_nmsr], 0
     call tfn_reset
     lea  rdi, [rel fs_body]
@@ -245,9 +297,11 @@ tf_cmd:
     jmp  .x
 .vx:
     call tf_ept
-    VMW  0x4004, 0xFFFFFFFF              ; every fault of the face exits: we see the first one
+    VMW  0x4004, 0xFFFFFFFF              ; every fault of the face exits: first ones are reported
     mov  qword [rel vx_g + 16], 0xE0     ; DL: the CD drive
     mov  dword [rel fs_body + FB_BACK], FB_VMX
+.run:
+    mov  dword [rel fs_body + FB_STATE], 0
     xor  r12d, r12d
 .t:
     cmp  r12d, ebx
@@ -255,10 +309,7 @@ tf_cmd:
     lea  rdi, [rel sub_lattice]
     lea  rsi, [rel sub_lattice_tick]
     call phi_lattice_tick
-    test byte [TF_HPET + 0x10], 1        ; the face's HPET runs on lattice ticks
-    jz   .nh
-    add  qword [TF_HPET + 0xF0], TF_HPET_STEP
-.nh:
+    call tf_tick                         ; face time: its timer, HPET, next key
     lea  rdi, [rel fs_body]
     mov  ecx, 1
     call face_step
@@ -269,7 +320,16 @@ tf_cmd:
     call tf_report
     call vx_close
     mov  byte [rel tf_mode], 0
-.x: pop  r12
+    xor  eax, eax
+    cmp  dword [rel fs_body + FB_STATE], 2
+    setne al
+    mov  [rel vx_alive], al              ; kept for the next command unless it stopped
+    test al, al
+    jz   .x
+    lea  rsi, [rel tf_m_kept]
+    call sub_puts
+.x: pop  r13
+    pop  r12
     pop  rbx
     ret
 
@@ -304,6 +364,24 @@ tf_report:
     call sub_puts
     mov  rax, [rel vx_irqs]
     call sub_putdec
+    mov  al, 10
+    call sub_putc
+    lea  rsi, [rel tf_m_given]
+    call sub_puts
+    mov  rax, [rel tf_irq_given]
+    call sub_putdec
+    lea  rsi, [rel tf_m_refl]
+    call sub_puts
+    mov  rax, [rel tf_reflect]
+    call sub_putdec
+    lea  rsi, [rel tf_m_pic]
+    call sub_puts
+    movzx eax, word [rel pic_base]
+    call sub_puthex32
+    mov  al, '/'
+    call sub_putc
+    movzx eax, word [rel pic_mask]
+    call sub_puthex32
     mov  al, 10
     call sub_putc
     ; ports it touched that are not nodes yet
@@ -370,6 +448,11 @@ tf_report:
 tf_exit:
     cmp  byte [rel tf_mode], 0
     je   .not
+    push rax
+    call tf_idtv                         ; an event cut short is handed in again
+    pop  rax
+    cmp  eax, 7                          ; interrupt window: tf_inject gives the line now
+    je   tf_win
     cmp  eax, 0
     je   tf_exc
     cmp  eax, 10
@@ -388,7 +471,45 @@ tf_exit:
 
 ; the face faulted (exception bitmap): say what, where, and stop it, so the
 ; first fault is seen instead of the triple fault it would become
+tf_win:
+    mov  eax, 1
+    ret
+
 tf_exc:
+    mov  edx, 0x2806                     ; once the face runs 64-bit with its own IDT,
+    vmread rax, rdx                      ; its faults go to its own handlers
+    bt   eax, 10
+    jnc  .stop
+    mov  edx, 0x4812
+    vmread rax, rdx
+    cmp  eax, 0x3FF
+    jbe  .stop
+    mov  edx, 0x4404
+    vmread rax, rdx
+    mov  r8, rax
+    movzx ecx, al
+    cmp  ecx, 14
+    jne  .np
+    mov  edx, 0x6400
+    vmread rax, rdx
+    mov  cr2, rax                        ; the faulting address, as its handler reads it
+.np:bt   r8d, 11
+    jnc  .ne
+    mov  edx, 0x4406
+    vmread rax, rdx
+    mov  edx, 0x4018
+    vmwrite rdx, rax
+.ne:mov  edx, 0x440C
+    vmread rax, rdx
+    mov  edx, 0x401A
+    vmwrite rdx, rax
+    and  r8d, 0x80000FFF
+    mov  edx, 0x4016
+    vmwrite rdx, r8
+    inc  qword [rel tf_reflect]
+    mov  eax, 1
+    ret
+.stop:
     lea  rsi, [rel tf_m_exc]
     call sub_puts
     mov  edx, 0x4404
@@ -1021,6 +1142,11 @@ tf_m_at:    db 10,"[templeos] face at CS:RIP ",0
 tf_m_cr0:   db "  CR0 ",0
 tf_m_efer:  db "  EFER ",0
 tf_m_exits: db "  exits ",0
+tf_m_keep:  db "[templeos] resuming the face kept from the last command",10,0
+tf_m_kept:  db "[templeos] face kept: 'moire templeos [ticks]' resumes it, 'moire templeos type <text>' types to it, 'moire templeos screen' shows it, 'moire templeos new' starts over",10,0
+tf_m_given: db "[templeos] face interrupts given ",0
+tf_m_refl:  db "  faults handed to its own handlers ",0
+tf_m_pic:   db "  its PIC bases/masks ",0
 tf_m_irq2:  db "  machine interrupts kept out ",0
 tf_m_isok:  db "[templeos] ISO node already in substrate RAM from this boot",10,0
 tf_m_ports: db "[templeos] ports it touched (devices still to give it as nodes): ",0
