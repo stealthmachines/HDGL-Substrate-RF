@@ -17,6 +17,8 @@ VX_ON       equ 0x0CC4000                ; VMXON region
 VX_VMCS     equ 0x0CC5000                ; the face's VMCS
 VX_TSS      equ 0x0CC6000                ; host TSS (VMX needs a host TR)
 VX_GDT      equ 0x0CC7000                ; host GDT: the runtime's 0x08/0x10 + TSS 0x18
+VX_FPH      equ 0x0CC8000                ; the substrate's x87/SSE state while a face runs
+VX_FPG      equ 0x0CC8200                ; the face's own x87/SSE state
 VX_SLICE    equ 0x4000                   ; preemption timer per share (TSC >> rate)
 VX_EXIT_CAP equ 0x4000                   ; exits in one share before it ends anyway
 
@@ -66,6 +68,14 @@ vx_open:
     out  0x21, al
     out  0xA1, al
     mov  byte [rel vx_saved], 1
+    mov  eax, VX_FPH                     ; the face gets a fresh x87/SSE of its own
+    fxsave [rax]
+    fninit
+    mov  eax, VX_FPG
+    fxsave [rax]
+    mov  dword [rax + 24], 0x1F80        ; MXCSR at reset
+    mov  eax, VX_FPH
+    fxrstor [rax]
     mov  rsi, [rel vx_gdt_save + 2]
     mov  edi, VX_GDT
     mov  ecx, 3
@@ -341,6 +351,10 @@ vx_step:
 %endif
     mov  edx, 0x482E
     vmwrite rdx, rax
+    mov  eax, VX_FPH                     ; swap x87/SSE: the face's in, ours kept
+    fxsave [rax]
+    mov  eax, VX_FPG
+    fxrstor [rax]
 .enter:
     inc  dword [rel vx_sx]
     cmp  dword [rel vx_sx], VX_EXIT_CAP
@@ -478,6 +492,10 @@ vx_exit:                                 ; rsp = host RSP, guest GPRs live
     jmp  vx_step.enter
 
 vx_step.out:
+    mov  eax, VX_FPG                     ; swap back: the face's x87/SSE kept, ours in
+    fxsave [rax]
+    mov  eax, VX_FPH
+    fxrstor [rax]
     mov  r12, [rel vx_body]
     mov  ax, [rel vx_g]                  ; the body shows the face's registers
     mov  [r12 + FB_AX], ax

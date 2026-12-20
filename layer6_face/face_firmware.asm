@@ -162,8 +162,16 @@ tf_cmd:
 .n:
     lea  rsi, [rel tf_m0]
     call sub_puts
+    cmp  byte [rel tf_iso_ok], 0          ; the ISO node is read once per boot: it stays in
+    je   .ld                              ; substrate RAM (no firmware disk call after a face run)
+    lea  rsi, [rel tf_m_isok]
+    call sub_puts
+    mov  eax, [rel tf_iso_sec]
+    jmp  .iso
+.ld:
     call tf_load_iso
     test eax, eax
+    setnz byte [rel tf_iso_ok]
     jnz  .iso
     lea  rsi, [rel tf_m_noiso]
     call sub_puts
@@ -254,6 +262,10 @@ tf_report:
     lea  rsi, [rel tf_m_exits]
     call sub_puts
     mov  rax, [rel fs_body + FB_STEPS]
+    call sub_putdec
+    lea  rsi, [rel tf_m_irq2]
+    call sub_puts
+    mov  rax, [rel vx_irqs]
     call sub_putdec
     mov  al, 10
     call sub_putc
@@ -918,6 +930,8 @@ tf_m_at:    db 10,"[templeos] face at CS:RIP ",0
 tf_m_cr0:   db "  CR0 ",0
 tf_m_efer:  db "  EFER ",0
 tf_m_exits: db "  exits ",0
+tf_m_irq2:  db "  machine interrupts kept out ",0
+tf_m_isok:  db "[templeos] ISO node already in substrate RAM from this boot",10,0
 tf_m_ports: db "[templeos] ports it touched (devices still to give it as nodes): ",0
 tf_m_scr:   db "[templeos] its text screen:",10,0
 tf_m_int:   db "[templeos] firmware call not given yet: INT ",0
@@ -938,6 +952,7 @@ tf_nports:  resd 1
 tf_ports:   resw 32
 tf_mode:    resb 1
 tf_p61:     resb 1
+tf_iso_ok:  resb 1
 tf_cmos_ix: resb 1
 tf_cmos:    resb 128
 alignb 8
