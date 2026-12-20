@@ -330,6 +330,11 @@ tf_cmd:
     jne  .t
 .done:
     call tf_view
+    cmp  byte [rel tf_quiet], 0          ; a fresh face: end its loader's dot line first
+    jne  .dq
+    mov  al, 10
+    call sub_putc
+.dq:
     cmp  byte [rel tf_full], 0
     je   .st
     call tf_report

@@ -312,6 +312,7 @@ runtime_entry:
 ;    it; USB keyboards appear here through the BIOS's legacy emulation).
 ;    al = ASCII, or 0 if no key is ready. No IRQ.
 .kbd_shift  db 0
+.kbd_e0     db 0
 .kbd_poll:
     push rbx
     in   al, 0x64
@@ -320,6 +321,33 @@ runtime_entry:
     test al, 0x20               ; from the mouse: drop it
     jnz  .kp_drop
     in   al, 0x60
+    cmp  al, 0xE0               ; extended key follows
+    je   .kp_e0
+    cmp  byte [.kbd_e0], 0
+    je   .kp_ne
+    mov  byte [.kbd_e0], 0
+    test al, 0x80
+    jnz  .kp_none
+    mov  bl, 0x80
+    cmp  al, 0x48               ; arrow up
+    je   .kp_ext
+    inc  bl
+    cmp  al, 0x50               ; arrow down
+    je   .kp_ext
+    inc  bl
+    cmp  al, 0x49               ; Page Up
+    je   .kp_ext
+    inc  bl
+    cmp  al, 0x51               ; Page Down
+    je   .kp_ext
+    jmp  .kp_none
+.kp_ext:
+    movzx eax, bl
+    jmp  .kp_x
+.kp_e0:
+    mov  byte [.kbd_e0], 1
+    jmp  .kp_none
+.kp_ne:
     cmp  al, 0x2A               ; shift down
     je   .kp_sd
     cmp  al, 0x36
@@ -457,6 +485,7 @@ runtime_entry:
 .vg_s:
     imul edi, ecx, 160
     add  edi, 0xB8000
+    call .sb_keep               ; the row leaving the screen joins the scrollback
     lea  esi, [edi + 160]
     neg  ecx
     add  ecx, 24
@@ -959,6 +988,20 @@ runtime_entry:
     mov  rcx, 0
 .sh_read:
     call .com1_recv
+    cmp  al, 0x82
+    je   .sh_pgup
+    cmp  al, 0x83
+    je   .sh_pgdn
+    cmp  qword [.vga_off], 0     ; any other key: back to the live screen
+    je   .sh_rk
+    call .sb_live
+.sh_rk:
+    cmp  al, 0x80
+    je   .sh_up
+    cmp  al, 0x81
+    je   .sh_down
+    cmp  al, 0x80
+    jae  .sh_read
     cmp  al, 13
     je   .sh_got
     cmp  al, 10
@@ -984,8 +1027,57 @@ runtime_entry:
     mov  al, 8
     call .com1_send
     jmp  .sh_read
+.sh_pgup:
+    call .sb_up
+    jmp  .sh_read
+.sh_pgdn:
+    call .sb_down
+    jmp  .sh_read
+.sh_up:
+    mov  rax, [.hist_pos]
+    cmp  rax, [.hist_n]
+    jae  .sh_read
+    inc  qword [.hist_pos]
+    jmp  .sh_hload
+.sh_down:
+    cmp  qword [.hist_pos], 0
+    je   .sh_read
+    dec  qword [.hist_pos]
+.sh_hload:                     ; erase the line, put the remembered one in
+    test rcx, rcx
+    jz   .sh_he
+    mov  al, 8
+    call .com1_send
+    mov  al, ' '
+    call .com1_send
+    mov  al, 8
+    call .com1_send
+    dec  rcx
+    jmp  .sh_hload
+.sh_he:
+    mov  rdi, .sh_buf
+    cmp  qword [.hist_pos], 0
+    je   .sh_read
+    mov  rax, [.hist_w]
+    sub  rax, [.hist_pos]
+    and  eax, HIST_N - 1
+    shl  eax, 8
+    lea  rsi, [HIST_AT + rax]
+.sh_hc:
+    mov  al, [rsi]
+    test al, al
+    jz   .sh_read
+    mov  [rdi], al
+    call .com1_send
+    inc  rsi
+    inc  rdi
+    inc  rcx
+    cmp  rcx, 255
+    jb   .sh_hc
+    jmp  .sh_read
 .sh_got:
     mov  byte [rdi], 0
+    call .hist_add
     mov  al, 13
     call .com1_send
     mov  al, 10
@@ -1099,6 +1191,9 @@ runtime_entry:
     cmp  eax, 1
     je   .sh_loop
     call .sh_cmd_sql           ; HDGL-SQL store (hdgl_store.asm, HDGL-SQL asm/metal)
+    cmp  eax, 1
+    je   .sh_loop
+    call .sh_cmd_basics          ; reboot, halt, cls, history
     cmp  eax, 1
     je   .sh_loop
     call .sub_shell_hook         ; HDGL-Substrate-RF commands
@@ -4157,7 +4252,317 @@ runtime_entry:
     'b4096 N    Base4096 encode node',13,10,\
     'xform N    transform field',13,10,\
     'sectors    disk layout',13,10,\
-    'help       this list',13,10,'boot [N]   phi-bridge + chainload drive N (default 0x81)',13,10,'advance    lk_advance: entropy ratchet, invalidate epoch',13,10,'attest     lk_commit: PCR chain step, print hash',13,10,'cap <name> lk_cap: capability token for name',13,10,'seal <msg> phi_stream_seal: AEAD-encrypt, print hex',13,10,'unseal <h> phi_stream_open: constant-time verify+decrypt',13,10,'nic        list detected router NICs',13,10,'uart       list detected serial ports',13,10,'-- substrate (layers 0-6) --',13,10,'ring       Z[phi] ring, full run, exit 161',13,10,'f4096      Slot4096 213-word FIRE/WATER check',13,10,'field      L2 fixed-point constants check',13,10,'lattice    seed 128 slots, tick to LOCK',13,10,'flash      FIRE 47 ladder, conserved charge N',13,10,'genome [h] L5 64^3 basin settle+update, GENOME64',13,10,'c64        enter the C64 face (exit leaves)',13,10,'alpine     enter the Alpine face (exit leaves)',13,10,'face [settle] face status / settle to LOCK edge',13,10,'audio      find soundcard, walk HDA codec',13,10,'rf cal|send|get|loop|regs  ladder modem (rf help)',13,10,'sql ...    HDGL-SQL store: open <secret>|put|get|del|begin|end|stat|close|<SQL>',13,10,'substrate  all layer checks',13,10,0,0
+    'help       this list',13,10,'boot [N]   phi-bridge + chainload drive N (default 0x81)',13,10,'advance    lk_advance: entropy ratchet, invalidate epoch',13,10,'attest     lk_commit: PCR chain step, print hash',13,10,'cap <name> lk_cap: capability token for name',13,10,'seal <msg> phi_stream_seal: AEAD-encrypt, print hex',13,10,'unseal <h> phi_stream_open: constant-time verify+decrypt',13,10,'nic        list detected router NICs',13,10,'uart       list detected serial ports',13,10,'-- substrate (layers 0-6) --',13,10,'ring       Z[phi] ring, full run, exit 161',13,10,'f4096      Slot4096 213-word FIRE/WATER check',13,10,'field      L2 fixed-point constants check',13,10,'lattice    seed 128 slots, tick to LOCK',13,10,'flash      FIRE 47 ladder, conserved charge N',13,10,'genome [h] L5 64^3 basin settle+update, GENOME64',13,10,'c64        enter the C64 face (exit leaves)',13,10,'alpine     enter the Alpine face (exit leaves)',13,10,'face [settle] face status / settle to LOCK edge',13,10,'audio      find soundcard, walk HDA codec',13,10,'rf cal|send|get|loop|regs  ladder modem (rf help)',13,10,'sql ...    HDGL-SQL store: open <secret>|put|get|del|begin|end|stat|close|<SQL>',13,10,'substrate  all layer checks',13,10,'-- console --',13,10,'reboot     restart the machine',13,10,'halt       stop the CPU (power button to leave)',13,10,'cls        clear the console',13,10,'history    commands remembered (arrow up/down recall them)',13,10,'PgUp/PgDn  scroll back through what the console printed',13,10,0,0
+
+
+; ── console basics: scrollback, command history, reboot/halt/cls ───────────
+SB_AT     equ 0x0CD0000         ; scrollback: 256 rows of 160 bytes
+SB_N      equ 256
+SB_LIVE   equ 0x0CDA000         ; the live console rows while scrolled back
+HIST_AT   equ 0x0CDB000         ; 16 remembered command lines of 256 bytes
+HIST_N    equ 16
+.vga_off  dq 0                  ; rows scrolled back (0 = live)
+.sb_w     dq 0
+.sb_n     dq 0
+.hist_w   dq 0
+.hist_n   dq 0
+.hist_pos dq 0
+
+.sb_keep:                       ; rdi = the row leaving the screen
+    push rax
+    push rcx
+    push rsi
+    push rdi
+    mov  rsi, rdi
+    mov  rax, [.sb_w]
+    imul eax, eax, 160
+    lea  rdi, [SB_AT + rax]
+    mov  ecx, 160/8
+    rep  movsq
+    mov  rax, [.sb_w]
+    inc  eax
+    and  eax, SB_N - 1
+    mov  [.sb_w], rax
+    cmp  qword [.sb_n], SB_N
+    jae  .sbk_x
+    inc  qword [.sb_n]
+.sbk_x:
+    pop  rdi
+    pop  rsi
+    pop  rcx
+    pop  rax
+    ret
+
+.sb_top:                        ; → ecx = the console's first row
+    movzx ecx, byte [0x4F0]
+    cmp  ecx, 24
+    jb   .sbt_x
+    xor  ecx, ecx
+.sbt_x:
+    ret
+
+.sb_up:
+    push rcx
+    push rdi
+    call .sb_top
+    cmp  qword [.vga_off], 0
+    jne  .sbu_go
+    push rcx                    ; first step back: keep the live rows
+    imul esi, ecx, 160
+    add  esi, 0xB8000
+    mov  edi, SB_LIVE
+    neg  ecx
+    add  ecx, 25
+    imul ecx, ecx, 160/8
+    rep  movsq
+    pop  rcx
+.sbu_go:
+    mov  eax, 24
+    sub  eax, ecx               ; a page = the console rows less one
+    jnz  .sbu_p
+    mov  eax, 1
+.sbu_p:
+    add  rax, [.vga_off]
+    cmp  rax, [.sb_n]
+    jbe  .sbu_s
+    mov  rax, [.sb_n]
+.sbu_s:
+    mov  [.vga_off], rax
+    call .sb_draw
+    pop  rdi
+    pop  rcx
+    ret
+
+.sb_down:
+    cmp  qword [.vga_off], 0
+    je   .sbd_x
+    push rcx
+    push rdi
+    call .sb_top
+    mov  eax, 24
+    sub  eax, ecx
+    jnz  .sbd_p
+    mov  eax, 1
+.sbd_p:
+    mov  rdx, [.vga_off]
+    sub  rdx, rax
+    jg   .sbd_s
+    pop  rdi
+    pop  rcx
+    jmp  .sb_live
+.sbd_s:
+    mov  [.vga_off], rdx
+    call .sb_draw
+    pop  rdi
+    pop  rcx
+.sbd_x:
+    ret
+
+.sb_live:                       ; back to the live rows
+    cmp  qword [.vga_off], 0
+    je   .sbl_x
+    push rax
+    push rcx
+    push rsi
+    push rdi
+    call .sb_top
+    imul edi, ecx, 160
+    add  edi, 0xB8000
+    mov  esi, SB_LIVE
+    neg  ecx
+    add  ecx, 25
+    imul ecx, ecx, 160/8
+    rep  movsq
+    mov  qword [.vga_off], 0
+    pop  rdi
+    pop  rsi
+    pop  rcx
+    pop  rax
+.sbl_x:
+    ret
+
+.sb_draw:                       ; console rows = scrollback + live, .vga_off back
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    call .sb_top
+    mov  ebx, ecx               ; r = top..24
+.sbw_r:
+    cmp  ebx, 25
+    jae  .sbw_x
+    call .sb_top
+    mov  eax, 25
+    sub  eax, ecx               ; L live rows
+    add  rax, [.sb_n]
+    dec  rax
+    sub  rax, [.vga_off]
+    mov  edx, 24
+    sub  edx, ebx
+    sub  rax, rdx               ; v
+    imul edi, ebx, 160
+    add  edi, 0xB8000
+    test rax, rax
+    js   .sbw_blank
+    cmp  rax, [.sb_n]
+    jae  .sbw_live
+    mov  rdx, [.sb_w]
+    sub  rdx, [.sb_n]
+    add  rdx, rax
+    and  edx, SB_N - 1
+    imul esi, edx, 160
+    add  esi, SB_AT
+    jmp  .sbw_cp
+.sbw_live:
+    sub  rax, [.sb_n]
+    imul esi, eax, 160
+    add  esi, SB_LIVE
+.sbw_cp:
+    mov  ecx, 160/8
+    rep  movsq
+    jmp  .sbw_n
+.sbw_blank:
+    mov  rax, 0x0A200A200A200A20
+    mov  ecx, 160/8
+    rep  stosq
+.sbw_n:
+    inc  ebx
+    jmp  .sbw_r
+.sbw_x:
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+    ret
+
+.hist_add:                      ; rcx = length of .sh_buf
+    test rcx, rcx
+    jz   .ha_x
+    push rax
+    push rcx
+    push rsi
+    push rdi
+    mov  rax, [.hist_w]
+    shl  eax, 8
+    lea  rdi, [HIST_AT + rax]
+    mov  rsi, .sh_buf
+    inc  ecx
+    rep  movsb
+    mov  rax, [.hist_w]
+    inc  eax
+    and  eax, HIST_N - 1
+    mov  [.hist_w], rax
+    cmp  qword [.hist_n], HIST_N
+    jae  .ha_p
+    inc  qword [.hist_n]
+.ha_p:
+    pop  rdi
+    pop  rsi
+    pop  rcx
+    pop  rax
+.ha_x:
+    mov  qword [.hist_pos], 0
+    ret
+
+.sh_cmd_basics:
+    mov  rdi, .sh_reboot_s
+    call .sh_strcmp_word
+    test eax, eax
+    jz   .cb_h
+    mov  rsi, .sh_reboot_m
+    call .com1_str
+    mov  al, 0xFE               ; keyboard controller: pulse reset
+    out  0x64, al
+    mov  ecx, 0x1000000
+.cb_w:
+    dec  ecx
+    jnz  .cb_w
+    mov  dx, 0xCF9              ; chipset reset control: full reset
+    mov  al, 0x06
+    out  dx, al
+    mov  ecx, 0x1000000
+.cb_w2:
+    dec  ecx
+    jnz  .cb_w2
+    lidt [.cb_noidt]            ; last resort: a fault with no IDT resets the CPU
+    int3
+.cb_h:
+    mov  rdi, .sh_halt_s
+    call .sh_strcmp_word
+    test eax, eax
+    jz   .cb_c
+    mov  rsi, .sh_halt_m
+    call .com1_str
+.cb_hl:
+    cli
+    hlt
+    jmp  .cb_hl
+.cb_c:
+    mov  rdi, .sh_cls_s
+    call .sh_strcmp_word
+    test eax, eax
+    jnz  .cb_cls
+    mov  rdi, .sh_clear_s
+    call .sh_strcmp_word
+    test eax, eax
+    jz   .cb_hi
+.cb_cls:
+    call .sb_top
+    mov  [.vga_row], cl
+    mov  byte [.vga_col], 0
+    imul edi, ecx, 160
+    add  edi, 0xB8000
+    neg  ecx
+    add  ecx, 25
+    imul ecx, ecx, 160/8
+    mov  rax, 0x0A200A200A200A20
+    rep  stosq
+    mov  eax, 1
+    ret
+.cb_hi:
+    mov  rdi, .sh_hist_s
+    call .sh_strcmp_word
+    test eax, eax
+    jz   .cb_no
+    xor  ebx, ebx               ; oldest first
+.cb_hl2:
+    cmp  rbx, [.hist_n]
+    jae  .cb_ok
+    mov  rax, [.hist_w]
+    sub  rax, [.hist_n]
+    add  rax, rbx
+    and  eax, HIST_N - 1
+    shl  eax, 8
+    lea  rsi, [HIST_AT + rax]
+    mov  al, ' '
+    call .com1_send
+    call .com1_send
+    call .com1_str
+    mov  al, 13
+    call .com1_send
+    mov  al, 10
+    call .com1_send
+    inc  ebx
+    jmp  .cb_hl2
+.cb_ok:
+    mov  eax, 1
+    ret
+.cb_no:
+    xor  eax, eax
+    ret
+.cb_noidt   dw 0
+            dq 0
+.sh_reboot_s db 'reboot',0
+.sh_halt_s   db 'halt',0
+.sh_cls_s    db 'cls',0
+.sh_clear_s  db 'clear',0
+.sh_hist_s   db 'history',0
+.sh_reboot_m db '[runtime] rebooting',13,10,0
+.sh_halt_m   db '[runtime] halted: press the power button (or reset) to leave',13,10,0
 
 ; Command keyword strings
 ; Router extension strings
