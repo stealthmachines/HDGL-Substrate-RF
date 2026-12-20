@@ -266,6 +266,12 @@ keyboard closes it and the shell carries on; `overlord` opens it again.
   …`) and, while nothing arrives, up to 3 lines of link state
   (`[overlord] nothing received yet: link UP/DOWN (PHYstatus …), CR …, RCR …,
   RX descriptor …`). A send the NIC never takes prints `reply not sent`.
+* gate6d (second H81 try: gate6c took one frame, Windows' own IPv4 chatter,
+  then heard nothing): receive is now a ring of 8 descriptors with 16 KB
+  buffers at 0x0C80000, handed back to the NIC one by one and never rebuilt
+  while running; interrupts masked (IMR 0) and the status register (0x3E)
+  acknowledged. The idle line (`[overlord] idle: link …, CR, RCR, RX next,
+  ISR, frames so far`) prints up to 3 times after every burst of traffic.
 
 **No more Rufus.** After booting this version once from the stick, update it
 from Windows (elevated PowerShell, Python 3.13 with scapy, Overlord's tools

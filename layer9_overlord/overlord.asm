@@ -26,8 +26,10 @@
 
 OV_TXD      equ 0x0C60000                ; TX descriptor (16 B)
 OV_TXB      equ 0x0C61000                ; TX frame (≤ 1.5 KB)
-OV_RXD      equ 0x0C62000                ; RX descriptor
-OV_RXB      equ 0x0C63000                ; RX frame (16 KB)
+OV_RXD      equ 0x0C62000                ; RX ring: OV_RXN descriptors × 16 B
+OV_RXB      equ 0x0C63000                ; the frame being served (copied out of the ring)
+OV_RXR      equ 0x0C80000                ; RX ring buffers, 16 KB each (0x0C80000..0x0CA0000)
+OV_RXN      equ 8
 OV_CON      equ 0x0C68000                ; remote shell: +0 door, +4 done, +8 len, +0x100 line
 OV_CONOUT   equ OV_CON + 0x1000          ;   output, ≤ 60 KB
 OV_CONMAX   equ 0xF000
@@ -201,18 +203,88 @@ ov_hex2:                                 ; al → two hex digits
 .p: jmp  sub_putc
 
 ; ── receive: one descriptor, re-armed per frame (as v19) ─────────────────────
-ov_arm_rx:
+ov_arm_rx:                               ; RX off, fresh ring, RX on
+    push rcx
     mov  rdx, [rel ov_mmio]
-    mov  dword [OV_RXD], 0xC0000000 | 0x3FFF   ; own, ring end, buffer size
-    mov  dword [OV_RXD + 4], 0
-    mov  dword [OV_RXD + 8], OV_RXB
-    mov  dword [OV_RXD + 12], 0
+    and  byte  [rdx + 0x37], 0xF7        ; RX off while the ring is rebuilt
+    mov  word  [rdx + 0x3C], 0           ; no interrupts (polled machine)
+    xor  ecx, ecx
+.d: mov  eax, ecx
+    shl  eax, 4
+    add  eax, OV_RXD
+    mov  dword [rax], 0x80000000 | 0x3FFF ; own, buffer size
+    cmp  ecx, OV_RXN - 1
+    jne  .e
+    or   dword [rax], 0x40000000          ; ring end on the last
+.e: mov  dword [rax + 4], 0
+    push rax
+    mov  eax, ecx
+    shl  eax, 14
+    add  eax, OV_RXR
+    mov  r8d, eax
+    pop  rax
+    mov  [rax + 8], r8d
+    mov  dword [rax + 12], 0
+    inc  ecx
+    cmp  ecx, OV_RXN
+    jb   .d
     clflush [OV_RXD]
+    clflush [OV_RXD + 64]
     mfence
+    mov  dword [rel ov_rxi], 0
     mov  dword [rdx + 0xE4], OV_RXD
     mov  dword [rdx + 0xE8], 0
     mov  word  [rdx + 0xDA], 0x4000
-    or   byte  [rdx + 0x37], 0x08        ; RX enable
+    mov  word  [rdx + 0x3E], 0xFFFF      ; clear any stale status
+    or   byte  [rdx + 0x37], 0x08        ; RX on
+    pop  rcx
+    ret
+
+; ov_rx_take: if the ring's next descriptor holds a frame, copy it to OV_RXB,
+; hand the descriptor back to the NIC, eax = 1; else eax = 0.
+ov_rx_take:
+    push rsi
+    push rdi
+    push rcx
+    mov  edi, [rel ov_rxi]
+    shl  edi, 4
+    add  edi, OV_RXD
+    clflush [rdi]
+    mov  eax, [rdi]
+    test eax, 0x80000000
+    jnz  .none
+    mov  esi, [rdi + 8]                  ; that descriptor's buffer
+    lea  ecx, [rsi + 1536]
+    push rsi
+.f: clflush [rsi]
+    add  esi, 64
+    cmp  esi, ecx
+    jb   .f
+    pop  rsi
+    mfence
+    push rdi
+    mov  edi, OV_RXB
+    mov  ecx, 1536 / 4
+    rep  movsd
+    pop  rdi
+    mov  eax, 0x80000000 | 0x3FFF        ; back to the NIC
+    cmp  dword [rel ov_rxi], OV_RXN - 1
+    jne  .g
+    or   eax, 0x40000000
+.g: mov  [rdi], eax
+    clflush [rdi]
+    mfence
+    mov  eax, [rel ov_rxi]
+    inc  eax
+    and  eax, OV_RXN - 1
+    mov  [rel ov_rxi], eax
+    mov  eax, 1
+    jmp  .x
+.none:
+    xor  eax, eax
+.x: pop  rcx
+    pop  rdi
+    pop  rsi
     ret
 
 ; ── transmit: header, then ov_send (ecx = frame length, ≥ 60) ────────────────
@@ -457,32 +529,26 @@ ov_serve:
     in   al, dx
     jmp  .close
 .nc:
-    clflush [OV_RXD]
-    test dword [OV_RXD], 0x80000000
-    jz   .got
+    call ov_rx_take
+    test eax, eax
+    jnz  .got
     inc  dword [rel ov_idle]
     cmp  dword [rel ov_idle], 3000000    ; a few seconds of nothing
     jb   .wait
     mov  dword [rel ov_idle], 0
     call ov_status                       ; say what the NIC sees (first times)
-    mov  rdx, [rel ov_mmio]              ; and re-arm the receiver (as v19)
-    and  byte [rdx + 0x37], 0xF7
-    call ov_arm_rx
+    mov  rdx, [rel ov_mmio]              ; ack status; RX back on if it stopped
+    mov  word [rdx + 0x3E], 0xFFFF
+    or   byte [rdx + 0x37], 0x08
     jmp  .wait
 .got:
     mov  dword [rel ov_idle], 0
-    mov  eax, OV_RXB                     ; the frame in from RAM
-.fl:clflush [rax]
-    add  eax, 64
-    cmp  eax, OV_RXB + 1536
-    jb   .fl
-    mfence
+    mov  dword [rel ov_told], 0          ; after traffic, report idle state again
     inc  dword [rel ov_rxn]
     cmp  dword [rel ov_rxn], 6           ; show the first frames on screen
     ja   .q
     call ov_show_rx
 .q: call ov_frame
-    call ov_arm_rx
     jmp  .wait
 .close:
     lea  rsi, [rel ov_m_closed]
@@ -527,8 +593,6 @@ ov_show_rx:
 
 ; ov_status: while nothing has arrived, say what the NIC sees (3 times)
 ov_status:
-    cmp  dword [rel ov_rxn], 0
-    jne  .x
     inc  dword [rel ov_told]
     cmp  dword [rel ov_told], 3
     ja   .x
@@ -555,8 +619,18 @@ ov_status:
     call sub_puthex32
     lea  rsi, [rel ov_m_st4]
     call sub_puts
-    mov  eax, [OV_RXD]
+    mov  eax, [rel ov_rxi]
+    shl  eax, 4
+    mov  eax, [OV_RXD + rax]
     call sub_puthex32
+    lea  rsi, [rel ov_m_st5]
+    call sub_puts
+    movzx eax, word [rbx + 0x3E]
+    call sub_puthex32
+    lea  rsi, [rel ov_m_st6]
+    call sub_puts
+    mov  eax, [rel ov_rxn]
+    call sub_putdec
     mov  al, 10
     call sub_putc
     pop  rbx
@@ -979,12 +1053,14 @@ ov_m_rx1:    db "[overlord] frame ",0
 ov_m_rx2:    db ": type ",0
 ov_m_rx3:    db " op ",0
 ov_m_rx4:    db " from ",0
-ov_m_st1:    db "[overlord] nothing received yet: link ",0
+ov_m_st1:    db "[overlord] idle: link ",0
 ov_m_upl:    db "UP (PHYstatus ",0
 ov_m_down:   db "DOWN (PHYstatus ",0
 ov_m_st2:    db "), CR ",0
 ov_m_st3:    db ", RCR ",0
-ov_m_st4:    db ", RX descriptor ",0
+ov_m_st4:    db ", RX next ",0
+ov_m_st5:    db ", ISR ",0
+ov_m_st6:    db ", frames so far ",0
 ov_m_txbad:  db "[overlord] reply not sent: the NIC never took the TX descriptor",10,0
 ov_m_reboot: db "[overlord] reboot requested (0xDEADC0DE)",10,0
 ov_m_unk:    db "?",10,0
@@ -1000,6 +1076,7 @@ section .bss
 ov_mmio:       resq 1
 ov_bdf:        resd 1
 ov_rxn:        resd 1
+ov_rxi:        resd 1
 ov_idle:       resd 1
 ov_told:       resd 1
 ov_txbad:      resd 1
