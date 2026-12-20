@@ -130,6 +130,9 @@ section .text
 section .text
 %include "hdgl_audio_dma.asm"
 %include "audio_shell.asm"
+%ifndef NO_OVERLORD
+%include "overlord.asm"
+%endif
 %endif
 
 ; ════════════════════════════════════════════════════════════════════════════
@@ -648,6 +651,15 @@ sub_boot:
     call sub_putdec
     lea  rsi, [rel m_sum2]
     call sub_puts
+%ifdef HDGL_METAL
+%ifndef NO_OVERLORD
+    call ov_init                         ; Overlord hatch: open at boot when
+    test eax, eax                        ;   an RTL8168 is there; a local key
+    jz   .noov                           ;   closes it and the shell carries on
+    call ov_serve
+.noov:
+%endif
+%endif
     mov  eax, ebx
     pop  rbx
     ret
@@ -662,6 +674,17 @@ sub_dispatch:
     call fs_line                         ; a face holds the shell
     jmp  .done
 .free:
+%ifdef HDGL_METAL
+%ifndef NO_OVERLORD
+    lea  rdi, [rel c_overlord]
+    call sub_word
+    test eax, eax
+    jz   .fo
+    call ov_cmd
+    jmp  .done
+.fo:
+%endif
+%endif
     lea  rdi, [rel c_c64]
     call sub_word
     test eax, eax
@@ -856,6 +879,7 @@ c_flash:     db "flash",0
 c_substrate: db "substrate",0
 c_c64:       db "c64",0
 c_alpine:    db "alpine",0
+c_overlord:  db "overlord",0
 c_face:      db "face",0
 c_genome:    db "genome",0
 c_field:     db "field",0

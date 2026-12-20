@@ -18,7 +18,7 @@ command -v pactl >/dev/null || { echo "  skip  no pulseaudio/pactl installed"; e
 export XDG_RUNTIME_DIR=${XDG_RUNTIME_DIR:-/tmp}
 if [ -z "$PULSE_SERVER" ]; then
   pactl info >/dev/null 2>&1 || pulseaudio --daemonize=yes --exit-idle-time=-1 --disallow-exit 2>/dev/null
-  sleep 1
+  for i in 1 2 3 4 5 6 7 8 9 10; do pactl info >/dev/null 2>&1 && break; sleep 1; done
   s=$(pactl info 2>/dev/null | sed -n 's/^Server String: //p')
   [ -n "$s" ] || { bad "no PulseAudio server"; exit 1; }
   case $s in /*) s=unix:$s;; esac

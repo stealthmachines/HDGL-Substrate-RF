@@ -231,6 +231,43 @@ immutable build; faces private per key, handed off ZCHG-hole style. Windows
 bench: QEMU 11.1 (not on PATH, use the full path), Npcap running, scapy only
 in Python 3.13, Roxio video driver failed to install (audio works).
 
+## Overlord hatch (Layer 9, 2026-12-20)
+
+Josef's Overlord (github.com/stealthmachines/Overlord, round 19) inside the
+OS: the same RTL8168 bring-up and the same raw-Ethernet protocol (EtherType
+0x88B5), so his `tools/remote_control.py` drives this OS. It opens at boot
+when an RTL8168 is found ("[overlord] hatch open"); a key on the local
+keyboard closes it and the shell carries on; `overlord` opens it again.
+
+* Opcodes as round 19: PING, READ32, WRITE32, READ_BLOCK, PCI_READ,
+  DISK_GET_PARAMS, STAGE_WRITE_BLOCK, DISK_WRITE / DISK_READ (BIOS INT 13h,
+  reached from long mode through a real-mode thunk, 64 sectors per call),
+  GET_BOOT_DRIVE, REBOOT (0xDEADC0DE).
+* Staging buffer at **0x10000** (the payload lives at 0x60000): in
+  remote_control.py set `STAGE_BUF_ADDR = 0x10000`.
+* Remote shell over the same opcodes: WRITE32 the line (≤ 255 bytes) into
+  0x0C68100.., then WRITE32 a new sequence number to 0x0C68000; the OS runs
+  the line, puts its output at 0x0C69000 (length at 0x0C68008, done =
+  sequence at 0x0C68004). Payload commands only (rf, audio, c64, …).
+* `overlord disk`: runs the BIOS-disk path locally on the boot drive (read
+  LBA 0-7, write them back unchanged, re-read, compare). Passes in QEMU on
+  IDE and on a USB stick (xHCI).
+* Not yet sealed: anyone on the cable can drive it. Next: frames sealed with
+  Josef's key; `make NO_OVERLORD=1` leaves it out entirely for
+  the immutable close-up.
+* QEMU has no RTL8168 model: the network side is tested only on the H81.
+
+**No more Rufus.** After booting this version once from the stick, update it
+from Windows (elevated PowerShell, Python 3.13 with scapy, Overlord's tools
+folder):
+
+    py -3.13 -i remote_control.py
+    >>> STAGE_BUF_ADDR = 0x10000
+    >>> ping("hello")
+    >>> img = open(r"<new version>\build\hdgl_substrate_rf.img", "rb").read()
+    >>> install_image_to_disk(get_boot_drive(), img[:2048*512])   # boot + payload (1 MB); the store at LBA 2048 is kept
+    >>> reboot()
+
 ## Licensing
 
 LICENSING - ALL LICENSING, AS APPLICABLE, for original authors retain their original licensing.

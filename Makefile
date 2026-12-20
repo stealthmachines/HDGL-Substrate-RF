@@ -2,7 +2,7 @@
 # conscious_os_port self-test). `make` → build/hdgl_substrate_rf.img
 NASM ?= nasm
 INC  := -I layer0_ring/ -I layer1_precision/ -I layer2_field/ -I layer3_lattice/ -I layer4_flash/ \
-        -I layer5_genome/ -I layer6_face/ -I layer6_face/dialects/ -I layer7_audio_dma/ -I layer8_rf_modem/
+        -I layer5_genome/ -I layer6_face/ -I layer6_face/dialects/ -I layer7_audio_dma/ -I layer8_rf_modem/ -I layer9_overlord/
 SRC  := $(wildcard layer*/*.asm layer6_face/dialects/*.asm)
 B    := build
 SUB_LBA     := 256
@@ -17,7 +17,7 @@ $(B):
 
 # ── layers 0-6 payload (flat 64-bit, ORG 0x60000) ─────────────────────
 $(B)/substrate.bin: layer3_lattice/substrate.asm $(SRC) | $(B)
-	$(NASM) -f bin -w-other -DHDGL_METAL $(INC) $< -o $@
+	$(NASM) -f bin -w-other -DHDGL_METAL $(if $(NO_OVERLORD),-DNO_OVERLORD) $(INC) $< -o $@
 	@sz=$$(stat -c %s $@); max=$$(( $(SUB_SECTORS) * 512 )); \
 	  echo "  payload $$sz bytes (room $$max)"; test $$sz -le $$max
 
