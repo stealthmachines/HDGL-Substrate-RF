@@ -96,8 +96,8 @@ IDE/legacy mode.
 | `audio` | Layer 7: find the soundcard (PCI 04:03 Intel HDA, else 04:01 AC'97), reset it, walk the HDA codec (AFG, DAC, ADC, pins); prints what it found |
 | `rf cal [44] [ac97]` | Layer 7: plays the S0..S6 calibration ladder (f0 = 187.5 Hz × 2^k, 0.25 s each, after 0.25 s lead-in) at 48 kHz (or 44.1 kHz), 16-bit stereo, through a cyclic DMA ring that is refilled by polling the position register inside the lattice tick loop; PTT = RTS+DTR on the console UART while playing; reports underruns |
 | `rf loop [n]` | Layer 8: modulates frame n (no n: frames 0..3) and feeds the samples straight back into the receiver `rf_demod_poll`; reconstructs the block and compares it bit for bit |
-| `rf send [n] [ac97] [44]` | Layer 8: plays frame n through the soundcard; the receiver reads each stretch of the DMA ring the card's engine has consumed (before it is refilled), reconstructs and compares; a good frame is stored in HDGL-SQL table `rf` |
-| `rf recv [secs] [ac97] [44]` | Layer 7+8: records from the line-in (HDA input pin: Line In, else Mic; AC'97 PCM-in) for up to secs seconds (default 20). First 0.25 s measures the noise; onset level = max(300, 4 × noise peak). Every recorded stretch goes to the same receiver as `rf send`; a good frame is checked against block n, reported and stored in HDGL-SQL |
+| `rf send [n] [ac97] [44] [line] [mic]` | Layer 8: plays frame n through the soundcard; the receiver reads each stretch of the DMA ring the card's engine has consumed (before it is refilled), reconstructs and compares; a good frame is stored in HDGL-SQL table `rf`. With `line` the machine records while it plays and the receiver hears only its own line-in (cable from its green jack to its blue jack; add `mic` for the pink jack) |
+| `rf recv [secs] [ac97] [44] [mic]` | Layer 7+8: records from the line-in (HDA input pin: Line In, else Mic, rear jacks first; `mic` = the mic jack; AC'97 PCM-in) for up to secs seconds (default 20). First it takes 4 looks of 1/16 s at the noise; the quietest counts (so a passing burst doesn't raise it); onset level = max(64, 4 × noise peak). Every recorded stretch goes to the same receiver as `rf send`; a good frame is checked against block n, reported and stored in HDGL-SQL |
 | `rf get [n]` | Layer 8: reads row n back out of HDGL-SQL, decodes its ΔΩ packet and compares with block n |
 | `rf regs` | the `/dev/rf_audio`-style register view: MAGIC, F0, RATE, BAUD, BPS, SNR, LOCK, OK, BAD, UNDER, LEN, ATOM, TXSYM, RXSYM, OFFSET |
 | `sql …` | the HDGL-SQL store (v0.6 asm, metal build, loaded from LBA 2048 on first use); needs a legacy IDE/ATA channel (not Q35's AHCI) |
@@ -188,8 +188,20 @@ See `docs/LAYER_MAP.md` for the file/symbol map and memory map.
   ALC662 codec (vendor 0x10EC0662), DAC nid 2 → out pin nid 20 (green);
   `rf cal` plays S0..S6 with 0 underruns. (Fix: the Intel chipset only sees
   the CPU's cache when snooping is switched on, DEVC bit 11; QEMU hides this.)
+* gate5d: the H81's own `rf send 1` check comes back bit-exact (SNR 120 dB).
 * Line-in receiver `rf recv` (Gate 5) passes between two QEMUs joined by an
-  audio cable; not yet tried on a real cable.
+  audio cable, and `rf send n line` passes on one machine looped to itself.
+* First real cable (2026-12-18, H81 green → Windows pink): Windows recorded
+  the H81's `rf cal` / `rf send` loud enough to clip (mic level 84 %), but
+  QEMU-on-Windows (dsound) passed it to the guest ~40 dB down (peak ≤ 300),
+  under the old fixed onset floor of 300, and one noise reading was taken
+  during a burst. gate5e: onset floor 64, noise from the quietest of 4 looks.
+
+**Simplest real test: the H81 alone, one cable.** Plug a 3.5 mm cable from
+the H81's green jack into its own blue (line-in) jack and type
+`rf send 1 line`. Pink (mic) jack instead: `rf send 1 line mic`. Expect
+`[rx] heard ... samples through the line-in` and `reconstructed bit-exact`.
+No Windows, no QEMU: DAC → copper → ADC, both ends this OS.
 
 **The real-cable test.** Both ends run this OS, no Windows program in the
 signal path. QEMU on Windows (`dsound`) plays to and records from Windows'
@@ -208,7 +220,8 @@ signal path. QEMU on Windows (`dsound`) plays to and records from Windows'
    picks the Line In jack first, then the mic). Default playback device =
    the Windows green jack. Type `rf recv 60` on the H81, then `rf send 2`
    in Windows QEMU.
-3. If nothing is heard: `[rx] heard N frames, peak level P`. P near 0 = no
+3. Keep levels below clipping: Windows mic level ~50 %.
+4. If nothing is heard: `[rx] heard N frames, peak level P`. P near 0 = no
    signal (wrong jack/default device, volume); "a signal, but no good frame"
    = too loud (clipping) or too quiet: change the Windows volume and retry.
 

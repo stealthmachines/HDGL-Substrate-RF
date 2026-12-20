@@ -754,17 +754,29 @@ hda_pick_in:
     shr  ecx, 30
     cmp  ecx, 1                          ; no physical connection
     je   .n
+    ; score: line in 6, mic 4 (8 when `mic` was asked for), other 2;
+    ; +1 for a rear-panel jack (location bits 27:24 = 1)
+    mov  edx, eax
+    shr  edx, 24
+    and  edx, 15
+    cmp  edx, 1
+    sete dl
+    movzx edx, dl
     shr  eax, 20
     and  eax, 15
-    mov  ecx, 1
+    mov  ecx, 2
     cmp  eax, 0xA                        ; mic
     jne  .l
-    mov  ecx, 2
+    mov  ecx, 4
+    cmp  byte [rel au_in_mic], 0
+    je   .l
+    mov  ecx, 8
 .l:
     cmp  eax, 8                          ; line in
     jne  .s
-    mov  ecx, 3
+    mov  ecx, 6
 .s:
+    add  ecx, edx
     cmp  ecx, ebx
     jbe  .n
     mov  ebx, ecx
@@ -1087,6 +1099,11 @@ ac97_rec_start:
     mov  edx, [rel au_nam]
     add  edx, 0x1A                       ; record select: line in, both sides
     mov  ax, 0x0404
+    cmp  byte [rel au_in_mic], 0
+    je   .rs
+    xor  eax, eax                        ; `mic`: record select 0 = mic
+    mov  dword [rel au_ipin_kind], 0xA
+.rs:
     out  dx, ax
     mov  edx, [rel au_nam]
     add  edx, 0x1C                       ; record gain, unmuted
@@ -1208,39 +1225,12 @@ au_record:
 .st:
     test eax, eax
     jz   .out
-    xor  r14d, r14d                      ; last position (bytes in ring)
+    mov  dword [rel au_rec_last], 0
 .loop:
     lea  rdi, [rel sub_lattice]
     lea  rsi, [rel sub_lattice_tick]
     call phi_lattice_tick
-    cmp  dword [rel au_card], 2
-    je   .p97
-    call hda_rec_pos
-    jmp  .pos
-.p97:
-    call ac97_rec_pos
-.pos:
-    and  eax, ~3
-    mov  r15d, eax
-    cmp  eax, r14d
-    je   .chk
-    jb   .wrap
-    ; r14 .. eax
-    mov  ecx, eax
-    sub  ecx, r14d
-    lea  rsi, [r14 + AU_RING_IN]
-    call au_rec_hand
-    jmp  .moved
-.wrap:
-    mov  ecx, AU_RINGSZ                  ; r14 .. end, then 0 .. eax
-    sub  ecx, r14d
-    lea  rsi, [r14 + AU_RING_IN]
-    call au_rec_hand
-    mov  ecx, r15d
-    mov  rsi, AU_RING_IN
-    call au_rec_hand
-.moved:
-    mov  r14d, r15d
+    call au_rec_poll
 .chk:
     mov  rax, [rel au_rx_done]
     test rax, rax
@@ -1269,6 +1259,44 @@ au_record:
     pop  r13
     pop  r12
     pop  rbx
+    ret
+
+; au_rec_poll: one look at the capture position; hands what the ADC wrote
+; since the last look to au_rec_hand. Also called from au_play (duplex).
+au_rec_poll:
+    push r14
+    push r15
+    mov  r14d, [rel au_rec_last]
+    cmp  dword [rel au_card], 2
+    je   .p97
+    call hda_rec_pos
+    jmp  .pos
+.p97:
+    call ac97_rec_pos
+.pos:
+    and  eax, ~3
+    mov  r15d, eax
+    cmp  eax, r14d
+    je   .x
+    jb   .wrap
+    mov  ecx, eax
+    sub  ecx, r14d
+    lea  rsi, [r14 + AU_RING_IN]
+    call au_rec_hand
+    jmp  .moved
+.wrap:
+    mov  ecx, AU_RINGSZ                  ; r14 .. end, then 0 .. eax
+    sub  ecx, r14d
+    lea  rsi, [r14 + AU_RING_IN]
+    call au_rec_hand
+    mov  ecx, r15d
+    mov  rsi, AU_RING_IN
+    call au_rec_hand
+.moved:
+    mov  [rel au_rec_last], r15d
+.x:
+    pop  r15
+    pop  r14
     ret
 
 ; au_rec_hand: rsi = bytes, ecx = byte count → peak, frame count, [au_rx]
@@ -1543,6 +1571,20 @@ au_play:
     add  rax, AU_PER
     mov  r12, rax
 .rx:
+    ; duplex (rf send ... line): the receiver hears the ADC, not the ring
+    cmp  byte [rel au_duplex], 0
+    je   .rxr
+    push r12
+    push r13
+    push r14
+    push r15
+    call au_rec_poll
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    jmp  .nu
+.rxr:
     ; receiver: the stretch the engine consumed since the last poll, read
     ; out of the ring before the refill below overwrites it
     cmp  qword [rel au_rx], 0
@@ -1711,6 +1753,9 @@ au_card:       resd 1                    ; 1 HDA, 2 AC'97
 au_rate:       resd 1
 au_gcap:       resd 1
 au_statests:   resd 1
+au_rec_last:   resd 1
+au_duplex:     resb 1
+au_in_mic:     resb 1
 au_hda_step:   resd 1
 au_cad:        resd 1
 au_sd:         resd 1

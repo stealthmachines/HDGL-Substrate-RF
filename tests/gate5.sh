@@ -51,5 +51,24 @@ link() { # name send-cmd recv-cmd device-args...
 link "Intel HDA (hda-duplex) line-in" "rf send 1" "rf recv 25"      -device intel-hda -device hda-duplex,audiodev=snd0
 link "AC'97 PCM-in"                   "rf send 2" "rf recv 25 ac97" -device AC97,audiodev=snd0
 
+# one machine, one cable: `rf send n line` plays and records at once; the
+# receiver hears only its own ADC (bench: H81 green -> H81 blue or pink)
+self() { # name cmd device-args...
+  n=$1; c=$2; shift 2
+  python3 tests/qemu_drive.py $IMG $B/gate5self.raw "$c" -- -m 128 \
+    -audiodev pa,id=snd0,server=$SV,in.name=cable.monitor,out.name=cable "$@"
+  t=$(tr -d '\r' < $B/gate5self.raw)
+  echo "$t" | grep '^\[rx\]\|^rf frame' | sed 's/^/        /'
+  if echo "$t" | grep -q 'samples through the line-in' &&
+     echo "$t" | grep -q '^rf frame.*reconstructed bit-exact' &&
+     echo "$t" | grep -q 'stored in HDGL-SQL table rf: ok'; then
+    ok "$n: one machine, line-out -> cable -> its own line-in, bit-exact, stored"
+  else
+    bad "$n"; echo "$t" | grep '^\[audio\]\|^rf\|^sql' | sed 's/^/        /'
+  fi
+}
+self "HDA hda-micro, rf send 3 line mic" "rf send 3 line mic" -device intel-hda -device hda-micro,audiodev=snd0
+self "AC'97, rf send 0 ac97 line"        "rf send 0 ac97 line" -device AC97,audiodev=snd0
+
 echo "== Gate 5: $pass passed, $fail failed"
 [ $fail -eq 0 ]

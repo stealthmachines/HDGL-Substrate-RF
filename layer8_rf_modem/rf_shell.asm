@@ -602,7 +602,8 @@ rf_send_cmd:
     xor  ebx, ebx
 .o:
     mov  r12, rsi
-    xor  ecx, ecx                        ; bit0 ac97, bit1 44.1 kHz
+    xor  ecx, ecx                        ; bit0 ac97, bit1 44.1 kHz, bit2 line
+    mov  byte [rel au_in_mic], 0
 .op:
     cmp  byte [r12], 0
     je   .go
@@ -611,8 +612,18 @@ rf_send_cmd:
     or   ecx, 1
 .o4:
     cmp  word [r12], '44'
-    jne  .on
+    jne  .ol
     or   ecx, 2
+.ol:
+    cmp  dword [r12], 'line'
+    jne  .om
+    or   ecx, 4
+.om:
+    cmp  word [r12], 'mi'
+    jne  .on
+    cmp  byte [r12+2], 'c'
+    jne  .on
+    mov  byte [rel au_in_mic], 1
 .on:
     inc  r12
     jmp  .op
@@ -644,19 +655,71 @@ rf_send_cmd:
     mov  [rel au_rx], rax
     movzx eax, word [0x7FEC]
     mov  [rel au_ptt_port], eax
+    test r12d, 4
+    jnz  .line
     call au_play
     mov  [rel rf_regs + RF_UNDER], eax
+    jmp  .played
+.line:
+    ; line-out -> cable -> line-in on this same machine: play and record at
+    ; once; the receiver hears only what the ADC recorded
+    call rf_listen_prep                  ; noise, onset, "[rx] listening ..."
+    lea  rax, [rel rf_rx_feed]
+    mov  [rel au_rx], rax
+    lea  rax, [rel rf_rx_isdone]
+    mov  [rel au_rx_done], rax
+    call hda_or_97_rec_start
+    mov  dword [rel au_rec_last], 0
+    mov  byte [rel au_duplex], 1
+    call au_play
+    mov  byte [rel au_duplex], 0
+    mov  [rel rf_regs + RF_UNDER], eax
+    mov  eax, [rel au_rate]              ; keep listening up to 1 s more
+    mov  [rel au_rec_limit], rax
+    mov  qword [rel au_rec_frames], 0
+.tail:
+    call rf_rx_isdone
+    test eax, eax
+    jnz  .tdone
+    lea  rdi, [rel sub_lattice]
+    lea  rsi, [rel sub_lattice_tick]
+    call phi_lattice_tick
+    call au_rec_poll
+    mov  rax, [rel au_rec_limit]
+    cmp  [rel au_rec_frames], rax
+    jb   .tail
+.tdone:
+    call hda_or_97_rec_stop
+    lea  rsi, [rel rf_m_heard]
+    call sub_puts
+    mov  rax, [rel rf_ncap]
+    call sub_putdec
+    lea  rsi, [rel rf_m_heard2]
+    call sub_puts
+    mov  eax, [rel au_peak]
+    call sub_putdec
+    mov  al, 10
+    call sub_putc
+.played:
     mov  qword [rel au_rx], 0
+    mov  qword [rel au_rx_done], 0
     lea  rsi, [rel rf_m_play]
     call sub_puts
     mov  eax, [rel rf_regs + RF_UNDER]
     call sub_putdec
+    test r12d, 4
+    jz   .ring
+    mov  al, 10                          ; line: the [rx] line said what it heard
+    call sub_putc
+    jmp  .ver
+.ring:
     lea  rsi, [rel rf_m_play2]
     call sub_puts
     mov  rax, [rel rf_ncap]
     call sub_putdec
     lea  rsi, [rel rf_m_play3]
     call sub_puts
+.ver:
     call rf_verify
     mov  ebx, eax
     call rf_report
@@ -989,6 +1052,7 @@ rf_recv_cmd:
 .o:
     mov  r12, rsi
     xor  ecx, ecx
+    mov  byte [rel au_in_mic], 0
 .op:
     cmp  byte [r12], 0
     je   .go
@@ -997,8 +1061,14 @@ rf_recv_cmd:
     or   ecx, 1
 .o4:
     cmp  word [r12], '44'
-    jne  .on
+    jne  .om
     or   ecx, 2
+.om:
+    cmp  word [r12], 'mi'
+    jne  .on
+    cmp  byte [r12+2], 'c'
+    jne  .on
+    mov  byte [rel au_in_mic], 1
 .on:
     inc  r12
     jmp  .op
@@ -1019,42 +1089,9 @@ rf_recv_cmd:
     call rf_sh_init
     mov  eax, [rel au_rate]
     call rf_init
-    ; the line's own noise: a quarter second, nobody listening
-    mov  qword [rel au_rx], 0
-    mov  qword [rel au_rx_done], 0
-    mov  eax, [rel au_rate]
-    shr  eax, 2
-    mov  [rel au_rec_limit], rax
-    call au_record
+    call rf_listen_prep
     test eax, eax
     jz   .nocap
-    mov  eax, [rel au_peak]
-    mov  [rel rf_noise], eax
-    imul eax, eax, 4                     ; onset: 4 × the noise peak, ≥ 300
-    cmp  eax, 300
-    jae  .t
-    mov  eax, 300
-.t:
-    mov  [rel rf_onset], eax
-    lea  rsi, [rel rf_m_listen]
-    call sub_puts
-    mov  eax, [rel au_ipin_pick]
-    call sub_putdec
-    lea  rsi, [rel rf_m_kline]
-    cmp  dword [rel au_ipin_kind], 8
-    je   .k
-    lea  rsi, [rel rf_m_kmic]
-    cmp  dword [rel au_ipin_kind], 0xA
-    je   .k
-    lea  rsi, [rel rf_m_kother]
-.k:
-    call sub_puts
-    mov  eax, [rel rf_noise]
-    call sub_putdec
-    lea  rsi, [rel rf_m_onset]
-    call sub_puts
-    mov  eax, [rel rf_onset]
-    call sub_putdec
     lea  rsi, [rel rf_m_for]
     call sub_puts
     mov  eax, ebx
@@ -1152,6 +1189,74 @@ rf_recv_cmd:
     pop  rbx
     ret
 
+; rf_listen_prep: measure the line's own noise (4 looks of 1/16 s, nobody
+; listening; the quietest counts, so a burst passing by doesn't raise it),
+; set the onset level = max(64, 4 × noise), print "[rx] listening on ...".
+; eax = 0 if the card can't record.
+rf_listen_prep:
+    push rbx
+    push r12
+    mov  qword [rel au_rx], 0
+    mov  qword [rel au_rx_done], 0
+    mov  ebx, 0x7FFFFFFF
+    mov  r12d, 4
+.n:
+    mov  eax, [rel au_rate]
+    shr  eax, 4
+    mov  [rel au_rec_limit], rax
+    call au_record
+    test eax, eax
+    jz   .x
+    mov  eax, [rel au_peak]
+    cmp  eax, ebx
+    jae  .n2
+    mov  ebx, eax
+.n2:
+    dec  r12d
+    jnz  .n
+    mov  [rel rf_noise], ebx
+    lea  eax, [rbx*4]
+    cmp  eax, 64
+    jae  .t
+    mov  eax, 64
+.t:
+    mov  [rel rf_onset], eax
+    lea  rsi, [rel rf_m_listen]
+    call sub_puts
+    mov  eax, [rel au_ipin_pick]
+    call sub_putdec
+    lea  rsi, [rel rf_m_kline]
+    cmp  dword [rel au_ipin_kind], 8
+    je   .k
+    lea  rsi, [rel rf_m_kmic]
+    cmp  dword [rel au_ipin_kind], 0xA
+    je   .k
+    lea  rsi, [rel rf_m_kother]
+.k:
+    call sub_puts
+    mov  eax, [rel rf_noise]
+    call sub_putdec
+    lea  rsi, [rel rf_m_onset]
+    call sub_puts
+    mov  eax, [rel rf_onset]
+    call sub_putdec
+    mov  al, 10
+    call sub_putc
+    mov  eax, 1
+.x:
+    pop  r12
+    pop  rbx
+    ret
+
+hda_or_97_rec_start:
+    cmp  dword [rel au_card], 2
+    je   ac97_rec_start
+    jmp  hda_rec_start
+hda_or_97_rec_stop:
+    cmp  dword [rel au_card], 2
+    je   ac97_rec_stop
+    jmp  hda_rec_stop
+
 rf_rx_isdone:
     xor  eax, eax
     cmp  dword [rel rf_st], 5
@@ -1192,7 +1297,7 @@ rf_m_play2:  db ", receiver read ",0
 rf_m_play3:  db " samples from the ring",10,0
 rf_m_help:   db "rf loop [n] | rf regs"
 %ifdef HDGL_METAL
-             db " | rf send [n] [ac97] [44] | rf recv [secs] [ac97] [44] | rf get [n] | rf cal [44] [ac97]"
+             db " | rf send [n] [ac97] [44] [line] [mic] | rf recv [secs] [ac97] [44] [mic] | rf get [n] | rf cal [44] [ac97]"
 %endif
              db 10,0
 rf_m_fk:     db ", flash k=",0
@@ -1212,6 +1317,7 @@ rf_m_onset:  db ", onset level ",0
 rf_m_for:    db ", for up to ",0
 rf_m_secs:   db " s",10,0
 rf_m_heard:  db "[rx] heard ",0
+rf_m_heard2: db " samples through the line-in, peak level ",0
 rf_m_peak:   db " frames, peak level ",0
 rf_m_nothing: db "[rx] no frame: nothing rose above the onset level",10,0
 rf_m_rxbad:  db "[rx] a signal, but no good frame (receiver state ",0
