@@ -101,7 +101,6 @@ IDE/legacy mode.
 | `rf get [n]` | Layer 8: reads row n back out of HDGL-SQL, decodes its ΔΩ packet and compares with block n |
 | `rf regs` | the `/dev/rf_audio`-style register view: MAGIC, F0, RATE, BAUD, BPS, SNR, LOCK, OK, BAD, UNDER, LEN, ATOM, TXSYM, RXSYM, OFFSET |
 | `sql …` | the HDGL-SQL store (v0.6 asm, metal build, loaded from LBA 2048 on first use); needs a legacy IDE/ATA channel (not Q35's AHCI) |
-| `temple [drive]` | Layer 6: TempleOS as a face (HOST projection, Josef's hdgl-faces `z` design). Writes the phi-bridge mailbox at 0x50000 (settle = lattice slot 0, ">MAP" tag, u = 1, genome64, a per-boot face key = FOLD(settle, genome64, TSC), TSC), leaves long mode for real mode and hands the machine to TempleOS: the BIOS's next boot device (TempleOS CD/DVD), or with a drive number (e.g. `temple 81`) the boot sector of that BIOS disk. In TempleOS: `U32 *m=0x50000; "%X %X\n",m[0],m[6];`. Checked by `tests/temple.sh` (TEMPLEOS_ISO=...) |
 | `substrate` | all boot checks (L0, L1, L2, L3, L4, L6) |
 
 ### What the faces are
@@ -231,15 +230,6 @@ H81 3:0.0 ↔ Windows "Ethernet 8"), as a sealed hatch removable for the final
 immutable build; faces private per key, handed off ZCHG-hole style. Windows
 bench: QEMU 11.1 (not on PATH, use the full path), Npcap running, scapy only
 in Python 3.13, Roxio video driver failed to install (audio works).
-
-## TempleOS face (2026-12-20)
-
-`temple` boots TempleOS over the substrate: QEMU with this image as the disk
-and TempleOS's ISO as the CD (`-boot order=cd`) reaches the TempleOS
-desktop, and HolyC reads the mailbox the substrate left (screenshots in the
-deliverables' demo folder). TempleOS owns the machine afterwards (no
-substrate running beside it yet). On the H81: TempleOS needs a CD/DVD drive
-or a SATA disk in IDE/legacy mode (TempleOS has no USB disk driver).
 
 ## Licensing
 
