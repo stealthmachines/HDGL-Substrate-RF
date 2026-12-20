@@ -124,6 +124,11 @@ rf_utoa:
 
 ; rf_block: eax = n → rf_plain (256 bytes), rf_kind = n mod 4
 rf_block:
+    cmp  byte [rel rf_custom], 0         ; a say frame: rf_plain is already the block
+    je   .std
+    mov  dword [rel rf_kind], 3
+    ret
+.std:
     push rbx
     mov  ebx, eax
     and  eax, 3
@@ -1150,6 +1155,9 @@ rf_recv_cmd:
     call sub_putc
     jmp  .x
 .good:
+    call say_rx                          ; words from the other machine?
+    test eax, eax
+    jnz  .x
     ; what came off the air, described the way rf send describes a frame
     mov  rax, [rel rf_rx_symbol]
     mov  [rel rf_cur], eax

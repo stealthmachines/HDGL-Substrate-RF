@@ -70,5 +70,23 @@ self() { # name cmd device-args...
 self "HDA hda-micro, rf send 3 line mic" "rf send 3 line mic" -device intel-hda -device hda-micro,audiodev=snd0
 self "AC'97, rf send 0 ac97 line"        "rf send 0 ac97 line" -device AC97,audiodev=snd0
 
+# words between machines: `say` seals and sends, `hear` opens and prints
+saytest() { # name rx-key tx-key expect
+  n=$1; rk=$2; tk=$3; want=$4
+  cp $IMG $B/gate5rx.img
+  QD_PERSIST=1 python3 tests/qemu_drive.py $B/gate5rx.img $B/gate5say.raw "say key $rk" "hear 25" -- -m 128 \
+    -audiodev pa,id=snd0,server=$SV,in.name=cable.monitor,out.name=cable -device intel-hda -device hda-duplex,audiodev=snd0 &
+  rp=$!
+  sleep 7
+  python3 tests/qemu_drive.py $IMG $B/gate5sayt.raw "say key $tk" "say hello Josef, words over the lattice" -- -m 128 \
+    -audiodev pa,id=snd0,server=$SV,out.name=cable -device intel-hda -device hda-duplex,audiodev=snd0
+  wait $rp
+  t=$(tr -d '\r' < $B/gate5say.raw)
+  echo "$t" | grep '^\[say\]' | sed 's/^/        /'
+  if echo "$t" | grep -q "$want"; then ok "$n"; else bad "$n"; echo "$t" | tail -5 | sed 's/^/        /'; fi
+}
+saytest "say: same secret, words arrive sealed and open" zchg zchg ': hello Josef, words over the lattice'
+saytest "say: another secret, the seal refuses"          zchg other 'seal does not open'
+
 echo "== Gate 5: $pass passed, $fail failed"
 [ $fail -eq 0 ]

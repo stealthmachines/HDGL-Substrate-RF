@@ -124,6 +124,7 @@ section .text
 %include "hdgl_delta.asm"
 %include "rf_ladder_modem.asm"
 %include "rf_shell.asm"
+%include "say.asm"
 %include "face_step.asm"
 
 ; ── layer 7: soundcard DMA (bare metal only: port I/O and MMIO) ─────────────
@@ -758,6 +759,22 @@ sub_dispatch:
     call rf_cmd
     jmp  .done
 .f7:
+    lea  rdi, [rel c_say]
+    call sub_word
+    test eax, eax
+    jz   .fs
+    call say_cmd
+    jmp  .done
+.fs:
+%ifdef HDGL_METAL
+    lea  rdi, [rel c_hear]
+    call sub_word
+    test eax, eax
+    jz   .fh
+    call hear_cmd
+    jmp  .done
+.fh:
+%endif
     lea  rdi, [rel c_ring]
     call sub_word
     test eax, eax
@@ -907,6 +924,8 @@ c_genome:    db "genome",0
 c_field:     db "field",0
 c_audio:     db "audio",0
 c_rf:        db "rf",0
+c_say:       db "say",0
+c_hear:      db "hear",0
 %ifdef HDGL_LINKED
 m_prompt:    db "Router64-RF> ",0
 m_unknown:   db "?",10,0
