@@ -130,6 +130,7 @@ section .text
 section .text
 %include "hdgl_audio_dma.asm"
 %include "audio_shell.asm"
+%include "temple_face.asm"
 %endif
 
 ; ════════════════════════════════════════════════════════════════════════════
@@ -662,6 +663,16 @@ sub_dispatch:
     call fs_line                         ; a face holds the shell
     jmp  .done
 .free:
+%ifdef HDGL_METAL
+    lea  rdi, [rel c_temple]
+    call sub_word
+    test eax, eax
+    jz   .ft
+    add  rsi, 6                          ; past "temple"
+    call tf_cmd                          ; does not come back
+    jmp  .done
+.ft:
+%endif
     lea  rdi, [rel c_c64]
     call sub_word
     test eax, eax
@@ -856,6 +867,7 @@ c_flash:     db "flash",0
 c_substrate: db "substrate",0
 c_c64:       db "c64",0
 c_alpine:    db "alpine",0
+c_temple:    db "temple",0
 c_face:      db "face",0
 c_genome:    db "genome",0
 c_field:     db "field",0
