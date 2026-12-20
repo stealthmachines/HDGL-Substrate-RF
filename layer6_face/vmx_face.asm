@@ -170,11 +170,11 @@ vx_fill:
     mov  ecx, 0x48B
     call vx_ctl
     VMW  0x401E, rax
-    mov  eax, 1 << 9                     ; exit: host is 64-bit
+    mov  eax, (1 << 9) | (1 << 20) | (1 << 21) ; exit: host 64-bit, save/load EFER
     lea  ecx, [rbx + 0x483]
     call vx_ctl
     VMW  0x400C, rax
-    xor  eax, eax                        ; entry: guest is not 64-bit
+    mov  eax, 1 << 15                    ; entry: load the face's EFER (not 64-bit yet)
     lea  ecx, [rbx + 0x484]
     call vx_ctl
     VMW  0x4012, rax
@@ -188,6 +188,12 @@ vx_fill:
     VMW  0x201A, rax
     VMW  0x2800, -1                      ; VMCS link pointer
     VMW  0x2802, 0                       ; guest DEBUGCTL
+    VMW  0x2806, 0                       ; guest EFER
+    mov  ecx, 0xC0000080
+    rdmsr
+    shl  rdx, 32
+    or   rax, rdx
+    VMW  0x2C02, rax                     ; host EFER
     ; guest: real mode, all segments base 0 limit 64 KB
     xor  ecx, ecx
 .seg:
@@ -273,6 +279,10 @@ vx_fill:
     lea  rax, [rel vx_exit]
     VMW  0x6C16, rax
     ; guest general registers start from the body
+    lea  rdi, [rel vx_g]
+    xor  eax, eax
+    mov  ecx, 16
+    rep  stosq
     movzx eax, word [r12 + FB_AX]
     mov  [rel vx_g], rax
     pop  rbx
@@ -290,7 +300,15 @@ vx_step:
     mov  r12, rdi
     mov  [rel vx_body], rdi
 .enter:
-    VMW  0x482E, VX_SLICE
+    mov  eax, VX_SLICE
+%ifndef NO_OVERLORD
+    cmp  byte [rel tf_mode], 0
+    je   .sl
+    mov  eax, TF_SLICE
+.sl:
+%endif
+    mov  edx, 0x482E
+    vmwrite rdx, rax
     mov  [rel vx_host_rsp], rsp
     mov  rax, rsp
     mov  edx, 0x6C14
@@ -302,6 +320,14 @@ vx_step:
     mov  rbp, [rel vx_g + 40]
     mov  rsi, [rel vx_g + 48]
     mov  rdi, [rel vx_g + 56]
+    mov  r8,  [rel vx_g + 64]
+    mov  r9,  [rel vx_g + 72]
+    mov  r10, [rel vx_g + 80]
+    mov  r11, [rel vx_g + 88]
+    mov  r12, [rel vx_g + 96]
+    mov  r13, [rel vx_g + 104]
+    mov  r14, [rel vx_g + 112]
+    mov  r15, [rel vx_g + 120]
     mov  rax, [rel vx_g]
     cmp  byte [rel vx_launched], 0
     jne  .res
@@ -332,12 +358,27 @@ vx_exit:                                 ; rsp = host RSP, guest GPRs live
     mov  [rel vx_g + 40], rbp
     mov  [rel vx_g + 48], rsi
     mov  [rel vx_g + 56], rdi
+    mov  [rel vx_g + 64], r8
+    mov  [rel vx_g + 72], r9
+    mov  [rel vx_g + 80], r10
+    mov  [rel vx_g + 88], r11
+    mov  [rel vx_g + 96], r12
+    mov  [rel vx_g + 104], r13
+    mov  [rel vx_g + 112], r14
+    mov  [rel vx_g + 120], r15
     mov  byte [rel vx_launched], 1
     mov  r12, [rel vx_body]
     inc  qword [r12 + FB_STEPS]
     mov  edx, 0x4402
     vmread rax, rdx
     movzx eax, ax
+%ifndef NO_OVERLORD
+    push rax
+    call tf_exit                         ; the TempleOS face's own exits first
+    test eax, eax
+    pop  rax
+    jnz  vx_step.enter
+%endif
     cmp  eax, 30
     je   .io
     cmp  eax, 12
@@ -351,6 +392,14 @@ vx_exit:                                 ; rsp = host RSP, guest GPRs live
     call sub_puts
     mov  eax, [rel vx_err]
     call sub_putdec
+    cmp  dword [rel vx_err], 48          ; EPT: outside the face's memory
+    jne  .nl
+    lea  rsi, [rel vx_m_gpa]
+    call sub_puts
+    mov  edx, 0x2400
+    vmread rax, rdx
+    call sub_puthex32
+.nl:
     mov  al, 10
     call sub_putc
     jmp  vx_step.out
@@ -400,10 +449,11 @@ vx_step.out:
 
 vx_m_err:  db "[face] VT-x refused the entry, instruction error ",0
 vx_m_exit: db "[face] VT-x: the face stopped, exit reason ",0
+vx_m_gpa:  db ", at face-physical ",0
 
 section .bss
 alignb 8
-vx_g:          resq 8                    ; guest rax rcx rdx rbx (rsp) rbp rsi rdi
+vx_g:          resq 16                   ; guest rax rcx rdx rbx (rsp) rbp rsi rdi r8..r15
 vx_tmp:        resq 2
 vx_gdt_save:   resb 16
 vx_gdtr:       resb 16

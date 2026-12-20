@@ -246,6 +246,23 @@ moire_cmd:
     push rbx
     push r12
     add  rsi, 5                          ; past "moire"
+%ifdef HDGL_METAL
+%ifndef NO_OVERLORD
+.sp:cmp  byte [rsi], ' '
+    jne  .tw
+    inc  rsi
+    jmp  .sp
+.tw:cmp  dword [rsi], 'temp'
+    jne  .nt
+    cmp  dword [rsi + 4], 'leos'
+    jne  .nt
+    add  rsi, 8
+    pop  r12
+    pop  rbx
+    jmp  tf_cmd
+.nt:
+%endif
+%endif
     mov  byte [rel fs_want_vmx], 0
     push rsi
 .o: cmp  byte [rsi], 0

@@ -136,6 +136,9 @@ section .text
 %endif
 %include "vmx_probe.asm"
 %include "vmx_face.asm"
+%ifndef NO_OVERLORD
+%include "face_firmware.asm"
+%endif
 %endif
 
 ; ════════════════════════════════════════════════════════════════════════════
