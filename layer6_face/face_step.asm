@@ -240,7 +240,7 @@ fs_node_in:
 ; prints a line on its console node, reads the lattice node and yields with
 ; HLT. Shows: ticks, instructions, the backend, and that the substrate
 ; never stopped.
-FS_SHARE    equ 64
+FS_SHARE    equ 4096                     ; a share: until the face yields (HLT), at most this many steps
 
 moire_cmd:
     push rbx
@@ -360,7 +360,7 @@ fs_m0v: db "[face] demo face, real-mode code, VT-x backend (same contract, same 
 fs_m0n: db "[face] no usable VT-x on this machine: portable stepper backend instead; the lattice ticks before every share",10,0
 fs_m1: db 10,"[face] ",0
 fs_m2: db " lattice ticks, ",0
-fs_m3: db " face instructions, ",0
+fs_m3: db " face steps (stepper: instructions; VT-x: exits), ",0
 fs_m4: db " console bytes; the face yielded every tick and never left the substrate",10,0
 fs_m5: db " console bytes; the face stopped on an instruction it may not run",10,0
 
