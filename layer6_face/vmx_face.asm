@@ -53,6 +53,11 @@ vx_open:
     jne  .no
     ; host GDT with a TSS (copy the runtime's code/data descriptors)
     sgdt [rel vx_gdt_save]
+    mov  rax, cr0                        ; the substrate's own CR0/CR4, put back by vx_close
+    mov  [rel vx_cr0_save], rax
+    mov  rax, cr4
+    mov  [rel vx_cr4_save], rax
+    mov  byte [rel vx_saved], 1
     mov  rsi, [rel vx_gdt_save + 2]
     mov  edi, VX_GDT
     mov  ecx, 3
@@ -126,7 +131,19 @@ vx_close:
 .c: mov  rax, cr4
     btr  rax, 13
     mov  cr4, rax
-    ret
+    ; leave no trace of the session: the substrate's own GDT (a VM exit also
+    ; sets its limit to 0xFFFF), CR0 and CR4 exactly as they were before vx_open,
+    ; so the BIOS thunk (Overlord disk writes) drops to real mode from a clean state
+    cmp  byte [rel vx_saved], 0
+    je   .d
+    lgdt [rel vx_gdt_save]
+    mov  rax, [rel vx_cr4_save]
+    btr  rax, 13
+    mov  cr4, rax
+    mov  rax, [rel vx_cr0_save]
+    mov  cr0, rax
+    mov  byte [rel vx_saved], 0
+.d: ret
 
 ; EPT: guest-physical 0..64 KB → the body's window (16 pages, write-back)
 vx_ept:
@@ -457,10 +474,13 @@ vx_g:          resq 16                   ; guest rax rcx rdx rbx (rsp) rbp rsi r
 vx_tmp:        resq 2
 vx_gdt_save:   resb 16
 vx_gdtr:       resb 16
+vx_cr0_save:   resq 1
+vx_cr4_save:   resq 1
 vx_host_rsp:   resq 1
 vx_body:       resq 1
 vx_rev:        resd 1
 vx_err:        resd 1
 vx_on:         resb 1
 vx_launched:   resb 1
+vx_saved:      resb 1
 section .text

@@ -916,6 +916,11 @@ ov_bios13:
     push r15
     pushfq
     cli
+    mov  rax, cr4                        ; a face session still open? close it first:
+    bt   rax, 13                         ; real mode must start from the substrate's own state
+    jnc  .clean
+    call vx_close
+.clean:
     lea  rsi, [rel ov_thunk]
     mov  edi, OV_THUNK
     mov  ecx, ov_thunk_end - ov_thunk
