@@ -1,0 +1,683 @@
+; face_nodes.asm — devices a face finds where it looks for them, all of them
+; Omega nodes kept by the substrate (never the machine's chips):
+;   - its CD drive: an ATAPI device on the second IDE channel (0x170-0x177,
+;     0x376) whose disc is the ISO node already in substrate RAM
+;   - its keyboard controller (0x60/0x64): answers the controller's own
+;     commands; no keys yet
+;   - its interrupt controllers (0x20/0x21, 0xA0/0xA1): the face's own masks
+;     and vector bases, kept for when the substrate gives it interrupts
+; Entry from tf_io: ebx = I/O exit qualification, edx = port, vx_g = the face's
+; registers. Each node returns eax = 1 when the port is its own, 0 if not.
+section .text
+
+TFN_ISO     equ TF_ISO
+
+; value written by an OUT, by size
+%macro TFN_OUTVAL 0
+    mov  eax, [rel vx_g]
+%endmacro
+
+; tfn_in: eax = value for an IN of the exit's size
+tfn_in:
+    mov  ecx, ebx
+    and  ecx, 7
+    cmp  ecx, 0
+    jne  .w
+    mov  [rel vx_g], al
+    ret
+.w: cmp  ecx, 1
+    jne  .d
+    mov  [rel vx_g], ax
+    ret
+.d: mov  [rel vx_g], eax
+    mov  dword [rel vx_g + 4], 0
+    ret
+
+tfn_reset:                               ; every run: a fresh set of devices
+    lea  rdi, [rel tfn_state]
+    mov  ecx, tfn_state_end - tfn_state
+    xor  eax, eax
+    rep  stosb
+    call at_sig
+    mov  byte [rel at_stat], 0x50
+    mov  byte [rel pic_mask], 0xFF
+    mov  byte [rel pic_mask + 1], 0xFF
+    ret
+
+; ── dispatcher ───────────────────────────────────────────────────────────────
+tf_nodes:
+    test ebx, 0x10
+    jnz  .str
+    cmp  edx, 0x60
+    je   kb_io
+    cmp  edx, 0x64
+    je   kb_io
+    cmp  edx, 0x20
+    je   pic_io
+    cmp  edx, 0x21
+    je   pic_io
+    cmp  edx, 0xA0
+    je   pic_io
+    cmp  edx, 0xA1
+    je   pic_io
+    cmp  edx, 0x376
+    je   at_io
+    cmp  edx, 0x170
+    jb   .no
+    cmp  edx, 0x177
+    jbe  at_io
+.no:xor  eax, eax
+    ret
+.str:
+    cmp  edx, 0x170
+    je   at_str
+    xor  eax, eax
+    ret
+
+; ── keyboard controller ─────────────────────────────────────────────────────
+kb_push:                                 ; al → queue (4 deep)
+    movzx ecx, byte [rel kb_n]
+    cmp  ecx, 4
+    jae  .x
+    lea  rsi, [rel kb_q]
+    mov  [rsi + rcx], al
+    inc  byte [rel kb_n]
+.x: ret
+
+kb_io:
+    test ebx, 8
+    jz   .wr
+    cmp  edx, 0x64
+    jne  .rd60
+    mov  al, 0x1C                        ; system flag, last write was a command, unlocked
+    cmp  byte [rel kb_n], 0
+    je   .s
+    or   al, 1                           ; output buffer full
+.s: jmp  .ret
+.rd60:
+    xor  eax, eax
+    cmp  byte [rel kb_n], 0
+    je   .ret
+    lea  rsi, [rel kb_q]
+    mov  al, [rsi]
+    mov  ecx, [rsi + 1]                  ; shift the queue
+    mov  [rsi], ecx
+    dec  byte [rel kb_n]
+.ret:
+    movzx eax, al
+    call tfn_in
+    mov  eax, 1
+    ret
+.wr:
+    TFN_OUTVAL
+    cmp  edx, 0x64
+    jne  .w60
+    mov  byte [rel kb_cmd], 0
+    cmp  al, 0x20                        ; read the controller's config byte
+    jne  .c1
+    mov  al, 0x45
+    call kb_push
+    jmp  .ok
+.c1:cmp  al, 0xAA                        ; self test passed
+    jne  .c2
+    mov  al, 0x55
+    call kb_push
+    jmp  .ok
+.c2:cmp  al, 0xAB                        ; port test passed
+    jne  .c3
+    xor  eax, eax
+    call kb_push
+    jmp  .ok
+.c3:cmp  al, 0x60                        ; next byte on 0x60 is the config byte
+    je   .arg
+    cmp  al, 0xD4                        ; next byte on 0x60 goes to the mouse
+    je   .arg
+    cmp  al, 0xD1
+    je   .arg
+    jmp  .ok
+.arg:
+    mov  [rel kb_cmd], al
+    jmp  .ok
+.w60:
+    mov  cl, [rel kb_cmd]
+    mov  byte [rel kb_cmd], 0
+    cmp  cl, 0x60
+    je   .ok
+    cmp  cl, 0xD1
+    je   .ok
+    push rax
+    mov  al, 0xFA                        ; keyboard (or mouse) acknowledges
+    call kb_push
+    pop  rax
+    cmp  cl, 0xD4
+    je   .ok
+    cmp  al, 0xFF                        ; reset: passed
+    jne  .k2
+    mov  al, 0xAA
+    call kb_push
+    jmp  .ok
+.k2:cmp  al, 0xF2                        ; identify: MF2 keyboard
+    jne  .ok
+    mov  al, 0xAB
+    call kb_push
+    mov  al, 0x83
+    call kb_push
+.ok:mov  eax, 1
+    ret
+
+; ── interrupt controllers ───────────────────────────────────────────────────
+pic_io:
+    xor  ecx, ecx
+    cmp  edx, 0xA0
+    jb   .m
+    mov  ecx, 1                          ; second controller
+.m: lea  rsi, [rel pic_mask]
+    test ebx, 8
+    jz   .wr
+    xor  eax, eax
+    test edx, 1
+    jz   .r
+    mov  al, [rsi + rcx]                 ; mask
+.r: call tfn_in
+    mov  eax, 1
+    ret
+.wr:
+    TFN_OUTVAL
+    lea  rdi, [rel pic_step]
+    test edx, 1
+    jnz  .data
+    test al, 0x10                        ; ICW1: an initialisation starts
+    jz   .ok
+    and  al, 1
+    mov  [rel pic_icw4 + rcx], al
+    mov  byte [rdi + rcx], 2
+    jmp  .ok
+.data:
+    mov  dl, [rdi + rcx]
+    cmp  dl, 2
+    jne  .s3
+    lea  rsi, [rel pic_base]
+    mov  [rsi + rcx], al                 ; ICW2: its vector base
+    mov  byte [rdi + rcx], 3
+    jmp  .ok
+.s3:cmp  dl, 3
+    jne  .s4
+    mov  byte [rdi + rcx], 0
+    lea  rsi, [rel pic_icw4]
+    cmp  byte [rsi + rcx], 0
+    je   .ok
+    mov  byte [rdi + rcx], 4
+    jmp  .ok
+.s4:cmp  dl, 4
+    jne  .mask
+    mov  byte [rdi + rcx], 0
+    jmp  .ok
+.mask:
+    mov  [rsi + rcx], al
+.ok:mov  eax, 1
+    ret
+
+; ── CD drive: ATAPI on the second channel, the disc = the ISO node ──────────
+at_sig:                                  ; the ATAPI signature
+    mov  byte [rel at_cnt], 1
+    mov  byte [rel at_lba0], 1
+    mov  byte [rel at_lba1], 0x14
+    mov  byte [rel at_lba2], 0xEB
+    ret
+
+at_unit1:                                ; ZF = 0 when unit 1 is selected (nothing there)
+    test byte [rel at_dev], 0x10
+    ret
+
+at_done:                                 ; command complete
+    mov  byte [rel at_stat], 0x50
+    mov  byte [rel at_cnt], 3            ; I/O + C/D: status phase
+    mov  byte [rel at_mode], 0
+    ret
+
+at_fail:                                 ; command aborted (sense: illegal request)
+    mov  byte [rel at_stat], 0x51
+    mov  byte [rel at_err], 0x54
+    mov  byte [rel at_cnt], 3
+    mov  byte [rel at_mode], 0
+    ret
+
+at_chunk_start:                          ; next DRQ block of the data phase
+    mov  eax, [rel at_left]
+    cmp  eax, [rel at_limit]
+    jbe  .c
+    mov  eax, [rel at_limit]
+.c: mov  [rel at_chunk], eax
+    mov  [rel at_lba1], al
+    mov  [rel at_lba2], ah
+    mov  byte [rel at_cnt], 2            ; I/O: data to the face
+    mov  byte [rel at_stat], 0x58
+    mov  byte [rel at_mode], 2
+    ret
+
+at_data:                                 ; rsi = source, ecx = bytes → data phase
+    mov  [rel at_src], rsi
+    mov  [rel at_left], ecx
+    test ecx, ecx
+    jz   at_done
+    jmp  at_chunk_start
+
+at_take:                                 ; → al = next data byte (0 when none)
+    xor  eax, eax
+    cmp  byte [rel at_mode], 2
+    jne  .x
+    mov  rsi, [rel at_src]
+    mov  al, [rsi]
+    inc  qword [rel at_src]
+    dec  dword [rel at_left]
+    dec  dword [rel at_chunk]
+    jnz  .x
+    push rax
+    cmp  dword [rel at_left], 0
+    je   .end
+    call at_chunk_start
+    pop  rax
+    ret
+.end:
+    call at_done
+    pop  rax
+.x: ret
+
+at_put:                                  ; al = byte of the 12-byte packet
+    cmp  byte [rel at_mode], 1
+    jne  .x
+    mov  ecx, [rel at_pktn]
+    lea  rsi, [rel at_pkt]
+    mov  [rsi + rcx], al
+    inc  ecx
+    mov  [rel at_pktn], ecx
+    cmp  ecx, 12
+    jb   .x
+    call at_packet
+.x: ret
+
+at_be32:                                 ; rsi → eax big-endian dword at [rsi]
+    mov  eax, [rsi]
+    bswap eax
+    ret
+
+at_packet:
+    lea  rsi, [rel at_pkt]
+    movzx eax, byte [rsi]
+    cmp  al, 0x28
+    je   .rd10
+    cmp  al, 0xA8
+    je   .rd12
+    cmp  al, 0x25
+    je   .cap
+    cmp  al, 0x12
+    je   .inq
+    cmp  al, 0x03
+    je   .sense
+    cmp  al, 0x43
+    je   .toc
+    cmp  al, 0x46
+    je   .conf
+    cmp  al, 0x5A
+    je   .mode
+    cmp  al, 0x00
+    je   at_done
+    cmp  al, 0x1B
+    je   at_done
+    cmp  al, 0x1E
+    je   at_done
+    cmp  al, 0x2B
+    je   at_done
+    cmp  al, 0xBB
+    je   at_done
+    jmp  at_fail
+.rd10:
+    movzx ecx, word [rsi + 7]
+    xchg cl, ch
+    jmp  .rd
+.rd12:
+    mov  ecx, [rsi + 6]
+    bswap ecx
+.rd:
+    lea  rsi, [rsi + 2]
+    call at_be32                         ; eax = first block
+    mov  edx, [rel tf_iso_sec]
+    shr  edx, 2                          ; blocks on the disc
+    mov  r8d, eax
+    add  r8d, ecx
+    jc   at_fail
+    cmp  r8d, edx
+    ja   at_fail
+    shl  rax, 11
+    lea  rsi, [rax + TFN_ISO]
+    shl  ecx, 11
+    jmp  at_data
+.cap:
+    lea  rdi, [rel at_buf]
+    mov  eax, [rel tf_iso_sec]
+    shr  eax, 2
+    dec  eax
+    bswap eax
+    mov  [rdi], eax
+    mov  dword [rdi + 4], 0x00080000     ; 2048, big-endian
+    mov  rsi, rdi
+    mov  ecx, 8
+    jmp  at_data
+.inq:
+    lea  rdi, [rel at_buf]
+    lea  rsi, [rel at_inq]
+    mov  ecx, 36
+    rep  movsb
+    movzx ecx, byte [rel at_pkt + 4]
+    cmp  ecx, 36
+    jbe  .q
+    mov  ecx, 36
+.q: lea  rsi, [rel at_buf]
+    jmp  at_data
+.sense:
+    lea  rdi, [rel at_buf]
+    xor  eax, eax
+    mov  ecx, 18
+    rep  stosb
+    mov  byte [rel at_buf], 0x70
+    mov  byte [rel at_buf + 7], 10
+    movzx ecx, byte [rel at_pkt + 4]
+    cmp  ecx, 18
+    jbe  .q
+    mov  ecx, 18
+    jmp  .q
+.toc:                                    ; one data track from block 0
+    lea  rdi, [rel at_buf]
+    mov  dword [rdi], 0x01010A00         ; length 10, first 1, last 1
+    mov  dword [rdi + 4], 0x00011400     ; reserved, ADR/control 0x14, track 1, reserved
+    mov  dword [rdi + 8], 0
+    mov  ecx, 12
+.alloc:                                  ; ecx = what we have; allocation length in pkt 7..8
+    movzx eax, word [rel at_pkt + 7]
+    xchg al, ah
+    cmp  ecx, eax
+    jbe  .q
+    mov  ecx, eax
+    jmp  .q
+.conf:                                   ; current profile: CD-ROM
+    lea  rdi, [rel at_buf]
+    mov  dword [rdi], 0x04000000         ; data length 4 (big-endian)
+    mov  dword [rdi + 4], 0x08000000     ; reserved, profile 0x0008
+    mov  ecx, 8
+    jmp  .alloc
+.mode:
+    lea  rdi, [rel at_buf]
+    mov  dword [rdi], 0x06000000         ; mode data length 6
+    mov  dword [rdi + 4], 0
+    mov  ecx, 8
+    jmp  .alloc
+
+at_identify:                             ; IDENTIFY PACKET DEVICE → 512 bytes
+    lea  rdi, [rel at_buf]
+    xor  eax, eax
+    mov  ecx, 128
+    rep  stosd
+    lea  rdi, [rel at_buf]
+    mov  word [rdi], 0x8580              ; ATAPI, CD/DVD, removable, 12-byte packets
+    mov  word [rdi + 49*2], 0x0200       ; LBA
+    mov  word [rdi + 53*2], 0x0006
+    lea  rsi, [rel at_model]             ; model, words 27..46, ATA byte order
+    lea  rdi, [rel at_buf + 27*2]
+    mov  ecx, 20
+.m: mov  ax, [rsi]
+    xchg al, ah
+    mov  [rdi], ax
+    add  rsi, 2
+    add  rdi, 2
+    loop .m
+    lea  rsi, [rel at_buf]
+    mov  dword [rel at_limit], 512
+    mov  ecx, 512
+    call at_data
+    mov  byte [rel at_cnt], 1
+    ret
+
+at_command:                              ; al = command
+    mov  byte [rel at_err], 0
+    cmp  al, 0xA0
+    je   .pkt
+    cmp  al, 0xA1
+    je   at_identify
+    cmp  al, 0xEC                        ; ATA IDENTIFY: not for a packet device
+    je   .abort_sig
+    cmp  al, 0x08
+    je   .reset
+    cmp  al, 0xEF
+    je   at_done
+    cmp  al, 0x91
+    je   at_done
+    cmp  al, 0xE0
+    jae  .idle
+    jmp  .abort
+.idle:
+    jmp  at_done
+.pkt:
+    movzx eax, byte [rel at_lba1]
+    mov  ah, [rel at_lba2]
+    and  eax, 0xFFFE
+    jnz  .l
+    mov  eax, 0xFFFE
+.l: mov  [rel at_limit], eax
+    mov  dword [rel at_pktn], 0
+    mov  byte [rel at_mode], 1
+    mov  byte [rel at_cnt], 1            ; C/D: send the packet
+    mov  byte [rel at_stat], 0x58
+    ret
+.abort_sig:
+    call at_sig
+.abort:
+    mov  byte [rel at_err], 0x04
+    mov  byte [rel at_stat], 0x51
+    mov  byte [rel at_mode], 0
+    ret
+.reset:
+    call at_sig
+    mov  byte [rel at_err], 1
+    mov  byte [rel at_stat], 0x50
+    mov  byte [rel at_mode], 0
+    ret
+
+at_io:
+    lea  rdi, [rel at_regs]
+    test ebx, 8
+    jz   .wr
+    ; reads
+    cmp  edx, 0x376
+    je   .stat
+    mov  ecx, edx
+    sub  ecx, 0x170
+    cmp  ecx, 6
+    je   .dev
+    call at_unit1
+    jnz  .none
+    cmp  ecx, 0
+    je   .data
+    cmp  ecx, 7
+    je   .stat
+    movzx eax, byte [rdi + rcx]          ; err / cnt / lba0..2
+    jmp  .ret
+.dev:
+    movzx eax, byte [rel at_dev]
+    or   al, 0xA0
+    jmp  .ret
+.stat:
+    call at_unit1
+    jnz  .none
+    movzx eax, byte [rel at_stat]
+    jmp  .ret
+.none:
+    mov  eax, 0xFFFFFFFF
+    jmp  .ret
+.data:
+    mov  ecx, ebx
+    and  ecx, 7
+    inc  ecx                             ; bytes in this read
+    xor  edx, edx
+    push rbx
+    mov  ebx, ecx
+    xor  r8d, r8d
+.db:call at_take
+    movzx eax, al
+    mov  ecx, r8d
+    shl  eax, cl
+    or   edx, eax
+    add  r8d, 8
+    dec  ebx
+    jnz  .db
+    pop  rbx
+    mov  eax, edx
+.ret:
+    call tfn_in
+    mov  eax, 1
+    ret
+.wr:
+    TFN_OUTVAL
+    cmp  edx, 0x376
+    jne  .w1
+    mov  [rel at_ctl], al
+    test al, 4                           ; software reset
+    jz   .ok
+    call at_sig
+    mov  byte [rel at_stat], 0x50
+    mov  byte [rel at_mode], 0
+    jmp  .ok
+.w1:mov  ecx, edx
+    sub  ecx, 0x170
+    cmp  ecx, 0
+    je   .wdata
+    cmp  ecx, 7
+    je   .cmd
+    cmp  ecx, 6
+    je   .wdev
+    mov  [rdi + rcx], al                 ; feat / cnt / lba0..2
+    jmp  .ok
+.wdev:
+    mov  [rel at_dev], al
+    jmp  .ok
+.cmd:
+    call at_unit1
+    jnz  .ok
+    call at_command
+    jmp  .ok
+.wdata:
+    call at_unit1
+    jnz  .ok
+    mov  ecx, ebx
+    and  ecx, 7
+    inc  ecx
+    mov  edx, eax
+.wb:push rcx
+    push rdx
+    mov  al, dl
+    call at_put
+    pop  rdx
+    pop  rcx
+    shr  edx, 8
+    dec  ecx
+    jnz  .wb
+.ok:mov  eax, 1
+    ret
+
+; string I/O on the data port (rep insw / outsw): the face's buffer is at its
+; own address (TempleOS maps its memory 1:1, so linear = face-physical)
+at_str:
+    call at_unit1
+    jnz  .skip
+    mov  ecx, ebx
+    and  ecx, 7
+    inc  ecx                             ; element size
+    mov  r9d, ecx
+    mov  r10d, 1
+    test ebx, 0x20                       ; rep: count in RCX
+    jz   .one
+    mov  r10, [rel vx_g + 8]
+.one:
+    test ebx, 8
+    jz   .outs
+    mov  r11, [rel vx_g + 56]            ; RDI
+.il:test r10, r10
+    jz   .ifin
+    mov  rax, r11
+    add  rax, r9
+    cmp  rax, TF_GSIZE
+    ja   .ifin
+    mov  ecx, r9d
+.ib:push rcx
+    call at_take
+    pop  rcx
+    mov  [r11 + TF_GRAM], al
+    inc  r11
+    loop .ib
+    dec  r10
+    jmp  .il
+.ifin:
+    mov  [rel vx_g + 56], r11
+    jmp  .cnt
+.outs:
+    mov  r11, [rel vx_g + 48]            ; RSI
+.ol:test r10, r10
+    jz   .ofin
+    mov  rax, r11
+    add  rax, r9
+    cmp  rax, TF_GSIZE
+    ja   .ofin
+    mov  ecx, r9d
+.ob:push rcx
+    mov  al, [r11 + TF_GRAM]
+    call at_put
+    pop  rcx
+    inc  r11
+    loop .ob
+    dec  r10
+    jmp  .ol
+.ofin:
+    mov  [rel vx_g + 48], r11
+.cnt:
+    test ebx, 0x20
+    jz   .skip
+    mov  [rel vx_g + 8], r10             ; what's left of RCX (0 when all moved)
+.skip:
+    mov  eax, 1
+    ret
+
+at_inq:   db 5, 0x80, 0, 0x21, 31, 0, 0, 0
+          db "HDGL    "
+          db "Substrate faceCD"
+          db "1.0 "
+at_model: db "HDGL Substrate face CD                  "
+
+section .bss
+tfn_state:
+at_regs:                                 ; indexed by port - 0x170 (1..5 used)
+at_x0:    resb 1
+at_err:   resb 1
+at_cnt:   resb 1
+at_lba0:  resb 1
+at_lba1:  resb 1
+at_lba2:  resb 1
+at_dev:   resb 1
+at_stat:  resb 1
+at_ctl:   resb 1
+at_mode:  resb 1
+at_pkt:   resb 16
+alignb 8
+at_pktn:  resd 1
+at_limit: resd 1
+at_left:  resd 1
+at_chunk: resd 1
+at_src:   resq 1
+at_buf:   resb 512
+kb_q:     resb 8
+kb_n:     resb 1
+kb_cmd:   resb 1
+pic_mask: resb 2
+pic_base: resb 2
+pic_step: resb 2
+pic_icw4: resb 2
+tfn_state_end:
+section .text

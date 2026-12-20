@@ -233,6 +233,7 @@ tf_cmd:
     mov  word [rel fs_body + FB_SP], 0x7C00
     mov  dword [rel tf_nports], 0        ; each run starts with a fresh face
     mov  dword [rel tf_nmsr], 0
+    call tfn_reset
     lea  rdi, [rel fs_body]
     mov  byte [rel tf_mode], 1
     call vx_open
@@ -642,6 +643,13 @@ tf_io:
     call tf_skip
     mov  edx, ebx
     shr  edx, 16
+    call tf_nodes                        ; CD drive, keyboard controller, interrupt controllers
+    test eax, eax
+    jnz  .ok
+    mov  edx, 0x6400
+    vmread rbx, rdx
+    mov  edx, ebx
+    shr  edx, 16
     test ebx, 0x10                       ; string I/O: list it, skip it
     jnz  .lst
     cmp  edx, 0xE8
@@ -1046,3 +1054,4 @@ alignb 8
 tf_msrs:    resq 64                   ; 32 x (MSR, value)
 tf_nmsr:    resd 1
 section .text
+%include "face_nodes.asm"
