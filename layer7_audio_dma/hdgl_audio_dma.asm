@@ -1226,11 +1226,59 @@ au_record:
     test eax, eax
     jz   .out
     mov  dword [rel au_rec_last], 0
+    mov  dword [rel au_rec_kicks], 0
+    rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    mov  [rel au_wd_t], rax              ; time of the last progress
+    mov  rcx, [rel au_rec_frames]
+    mov  [rel au_wd_f], rcx
 .loop:
     lea  rdi, [rel sub_lattice]
     lea  rsi, [rel sub_lattice_tick]
     call phi_lattice_tick
     call au_rec_poll
+    ; watchdog: a capture stream that stops moving (seen on QEMU's dsound
+    ; input, second listen of a boot) is restarted once, then given up on,
+    ; instead of waiting forever
+    rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    mov  rcx, [rel au_rec_frames]
+    cmp  rcx, [rel au_wd_f]
+    je   .still
+    mov  [rel au_wd_f], rcx
+    mov  [rel au_wd_t], rax
+    jmp  .chk
+.still:
+    sub  rax, [rel au_wd_t]
+    mov  rcx, 1 << 33                    ; a few seconds of TSC
+    cmp  rax, rcx
+    jb   .chk
+    inc  dword [rel au_rec_kicks]
+    cmp  dword [rel au_rec_kicks], 2
+    jae  .dead
+    lea  rsi, [rel au_m_kick]
+    call sub_puts
+    cmp  dword [rel au_card], 2
+    je   .k97
+    call hda_rec_stop
+    call hda_rec_start
+    jmp  .kd
+.k97:
+    call ac97_rec_stop
+    call ac97_rec_start
+.kd:
+    mov  dword [rel au_rec_last], 0
+    rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    mov  [rel au_wd_t], rax
+    jmp  .chk
+.dead:
+    lea  rsi, [rel au_m_dead]
+    call sub_puts
+    jmp  .stop
 .chk:
     mov  rax, [rel au_rx_done]
     test rax, rax
@@ -1732,6 +1780,9 @@ au_gen_ladder:                           ; rdi = dst, ecx = frames
     pop  rbx
     ret
 
+au_m_kick:   db "[audio] the capture stream stopped moving: restarted it",10,0
+au_m_dead:   db "[audio] the capture stream stopped again: listen ended",10,0
+
 section .bss
 alignb 8
 au_bar:        resq 1
@@ -1754,6 +1805,10 @@ au_rate:       resd 1
 au_gcap:       resd 1
 au_statests:   resd 1
 au_rec_last:   resd 1
+au_rec_kicks:  resd 1
+               alignb 8
+au_wd_t:       resq 1
+au_wd_f:       resq 1
 au_duplex:     resb 1
 au_in_mic:     resb 1
 au_hda_step:   resd 1
