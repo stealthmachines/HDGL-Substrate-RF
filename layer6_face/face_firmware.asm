@@ -387,6 +387,12 @@ tf_cmd:
     mov  ebx, 3000
     jmp  .go
 .w4b:
+    cmp  dword [rsi], 'disk'             ; "disk [reset]": TempleOS's C: in HDGL-SQL
+    jne  .w4l
+    add  rsi, 4
+    call td_cmd
+    jmp  .x
+.w4l:
     cmp  dword [rsi], 'live'             ; "live": keyboard and mouse go to the
     jne  .w4c                            ; face until Scroll Lock
     lea  rsi, [rel tf_m_live]
@@ -468,6 +474,7 @@ tf_cmd:
     call sub_putdec
     lea  rsi, [rel tf_m2]
     call sub_puts
+    call td_load                         ; its C: out of HDGL-SQL (once per boot)
     call tf_prepare
     test eax, eax
     jz   .pp0
@@ -547,6 +554,20 @@ tf_cmd:
     lea  rsi, [rel tf_m_sqlans]          ; TempleOS shows the answer
     call tf_type
 .nq:
+    cmp  byte [rel td_flushgo], 0        ; C: asked to be written out (its flush,
+    je   .nf                             ;   or enough waiting): pause, write, go on
+    cmp  byte [rel vx_alive], 0
+    je   .nf
+    call vx_close
+    call td_flush
+    mov  byte [rel tf_mode], 1
+    mov  byte [rel vx_keep], 1
+    lea  rdi, [rel fs_body]
+    call vx_open
+    mov  byte [rel vx_keep], 0
+    test eax, eax
+    jz   .done
+.nf:
     inc  r12d
     test r12d, 15                        ; its screen, in place, as it changes
     jnz  .nv
@@ -574,6 +595,7 @@ tf_cmd:
 .rp:
     call vx_close
     mov  byte [rel tf_mode], 0
+    call td_flush                        ; C: into the table whenever the face stops
     call tf_say_out
     call tf_sql_out
     xor  eax, eax
@@ -1524,3 +1546,4 @@ tf_msrs:    resq 64                   ; 32 x (MSR, value)
 tf_nmsr:    resd 1
 section .text
 %include "face_nodes.asm"
+%include "face_disk.asm"

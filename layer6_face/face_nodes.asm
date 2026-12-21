@@ -46,6 +46,7 @@ tfn_reset:                               ; every run: a fresh set of devices
     rep  stosb
     call at_sig
     mov  byte [rel at_stat], 0x50
+    call ad_reset
     mov  byte [rel pic_mask], 0xFF
     mov  byte [rel pic_mask + 1], 0xFF
     ret
@@ -68,7 +69,13 @@ tf_nodes:
     je   pic_io
     cmp  edx, 0x376
     je   at_io
-    cmp  edx, 0x170
+    cmp  edx, 0x3F6                      ; its hard disk C: (face_disk.asm)
+    je   ad_io
+    cmp  edx, 0x1F0
+    jb   .cd
+    cmp  edx, 0x1F7
+    jbe  ad_io
+.cd:cmp  edx, 0x170
     jb   .no
     cmp  edx, 0x177
     jbe  at_io
@@ -77,6 +84,8 @@ tf_nodes:
 .str:
     cmp  edx, 0x170
     je   at_str
+    cmp  edx, 0x1F0
+    je   ad_str
     xor  eax, eax
     ret
 

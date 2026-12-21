@@ -44,11 +44,31 @@ disk_write:
 ; bs_sql: rsi = "sql …" line. The module is read once, its vector pointed
 ; at disk_read/disk_write, then it runs the line.
 bs_sql:
+    cmp  dword [rsi], 'sql '             ; "sql open <secret>": remembered, so
+    jne  .ns                             ;   Temple's C: knows the store is open
+    cmp  dword [rsi + 4], 'open'
+    jne  .ns
+    cmp  byte [rsi + 8], ' '
+    jne  .ns
+    push rsi
+    push rdi
+    push rcx
+    lea  rsi, [rsi + 9]
+    lea  rdi, [rel bs_secret]
+    mov  ecx, 63
+.sc:lodsb
+    cmp  al, ' '
+    jbe  .se
+    stosb
+    loop .sc
+.se:mov  byte [rdi], 0
+    pop  rcx
+    pop  rdi
+    pop  rsi
+.ns:
     cmp  byte [rel bs_on], 0
     jne  .go
-    lea  rax, [rel rf_sink]              ; the console: the payload's sink
-    mov  [BS_VEC], rax                   ;   (prints through io_putc, so the
-    lea  rax, [rel sv_read]              ;   hatch captures what sql says)
+    lea  rax, [rel sv_read]
     mov  [BS_VEC + 8], rax
     lea  rax, [rel sv_write]
     mov  [BS_VEC + 16], rax
@@ -76,7 +96,12 @@ bs_sql:
     lea  rsi, [rel bs_m_on]
     call sub_puts
     pop  rsi
-.go:mov  rax, BS_MOD + 8
+.go:mov  rax, [rel bs_sink]              ; the console: the payload's sink
+    test rax, rax                        ;   (prints through io_putc, so the
+    jnz  .sk                             ;   hatch captures what sql says),
+    lea  rax, [rel rf_sink]              ;   or a caller's own (Temple's C:)
+.sk:mov  [BS_VEC], rax
+    mov  rax, BS_MOD + 8
     jmp  rax                             ; returns eax to the caller
 .miss:
     pop  rsi
@@ -175,6 +200,8 @@ bs_m_miss: db "sql: no store module on this disk (sectors 2048+)",10,0
 section .bss
 alignb 8
 bs_rt:     resq 1
+bs_sink:   resq 1
 bs_on:     resb 1
+bs_secret: resb 64
 
 section .text
