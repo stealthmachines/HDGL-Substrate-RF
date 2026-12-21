@@ -262,6 +262,8 @@ ov_rx_take:
     mov  eax, [rdi]
     test eax, 0x80000000
     jnz  .none
+    and  eax, 0x3FFF                     ; frame length (with the 4-byte CRC)
+    mov  [rel ov_rxlen], eax
     mov  esi, [rdi + 8]                  ; that descriptor's buffer
     lea  ecx, [rsi + 1536]
     push rsi
@@ -317,8 +319,11 @@ ov_hdr:                                  ; broadcast, our MAC, 0x88B5; al = opco
 ov_send:
     push rbx
     cmp  ecx, 60
-    jae  .l
+    jae  .s
     mov  ecx, 60
+.s: cmp  byte [rel ov_seal], 0
+    je   .l
+    call ov_sealtx                       ; ecx += 20
 .l: mov  ebx, 3                          ; retries
 .a:
     mov  rdx, [rel ov_mmio]
@@ -365,6 +370,148 @@ ov_send:
     pop  rbx
     ret
 
+; ── the sealed hatch (gate8c) ───────────────────────────────────────────────
+; `overlord seal <secret>`: from now on (this boot; a reboot opens it again)
+; the hatch obeys only frames that end in
+;     seq (4 bytes LE, larger than the last one obeyed) || tag (16 bytes)
+;     tag = phimix(key, frame[14 .. L-20] , seq)        L = frame length as
+;                                                       sent (≥ 60, CRC out)
+;     key = phimix(K_64 as 8 bytes LE, secret, Sigma_Omega) → 32 bytes
+; so only a host that knows the secret AND this OS's identity string drives it.
+; Replies carry the same 20 bytes after their usual layout (seq = the OS's
+; own counter), so the host can tell the answer came from this OS.
+; `overlord seal off` opens it again (typed at the H81 or over the hatch).
+ov_sealcmd:
+    add  rsi, 4
+.sp:cmp  byte [rsi], ' '
+    jne  .w
+    inc  rsi
+    jmp  .sp
+.w: cmp  byte [rsi], 0
+    je   .st
+    cmp  word [rsi], 'of'
+    jne  .on
+    cmp  byte [rsi + 2], 'f'
+    jne  .on
+    cmp  byte [rsi + 3], ' '
+    ja   .on
+    mov  byte [rel ov_seal], 0
+    lea  rsi, [rel ov_m_seal0]
+    jmp  sub_puts
+.on:mov  rdx, rsi                        ; secret: to the end of the word
+    xor  ecx, ecx
+.n: cmp  byte [rdx + rcx], ' '
+    jbe  .k
+    inc  ecx
+    cmp  ecx, 63
+    jb   .n
+.k: lea  rdi, [rel ph_k64]
+    mov  esi, 8
+    lea  r8,  [rel ph_sigma]
+    mov  r9d, 16
+    lea  rax, [rel ov_key]
+    mov  [rel zh_out], rax
+    mov  qword [rel zh_olen], 32
+    call zh_phimix2
+    mov  dword [rel ov_rxseq], 0
+    mov  dword [rel ov_refused], 0
+    mov  byte [rel ov_seal], 1
+    lea  rsi, [rel ov_m_seal1]
+    jmp  sub_puts
+.st:lea  rsi, [rel ov_m_seal0]
+    cmp  byte [rel ov_seal], 0
+    je   .p
+    lea  rsi, [rel ov_m_sealst]
+    call sub_puts
+    mov  eax, [rel ov_refused]
+    call sub_putdec
+    lea  rsi, [rel ov_m_nl]
+.p: jmp  sub_puts
+
+; ov_tag: rdx = data, rcx = length, r8 = 4-byte seq → ov_tagbuf (16 bytes)
+ov_tag:
+    push rdi
+    push rsi
+    push r9
+    lea  rdi, [rel ov_key]
+    mov  esi, 32
+    mov  r9d, 4
+    lea  rax, [rel ov_tagbuf]
+    mov  [rel zh_out], rax
+    mov  qword [rel zh_olen], 16
+    call zh_phimix2
+    pop  r9
+    pop  rsi
+    pop  rdi
+    ret
+
+; ov_unseal: the frame in OV_RXB → eax = 1 if its tag and sequence are good
+ov_unseal:
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    mov  ebx, [rel ov_rxlen]
+    sub  ebx, 4                          ; CRC
+    cmp  ebx, 14 + 1 + 20
+    jb   .no
+    cmp  ebx, 1536
+    ja   .no
+    mov  eax, [OV_RXB + rbx - 20]
+    cmp  eax, [rel ov_rxseq]
+    jbe  .no
+    mov  edx, OV_RXB + 14
+    lea  ecx, [rbx - 34]
+    lea  r8d, [OV_RXB + rbx - 20]
+    call ov_tag
+    lea  rsi, [rel ov_tagbuf]
+    lea  edi, [OV_RXB + rbx - 16]
+    mov  ecx, 16
+    repe cmpsb
+    jne  .no
+    mov  eax, [OV_RXB + rbx - 20]
+    mov  [rel ov_rxseq], eax
+    mov  eax, 1
+    jmp  .x
+.no:xor  eax, eax
+.x: pop  r8
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
+; ov_sealtx: OV_TXB of ecx bytes → seq + tag appended, ecx += 20
+ov_sealtx:
+    push rdx
+    push r8
+    push rsi
+    push rdi
+    push rcx
+    inc  dword [rel ov_txseq]
+    mov  eax, [rel ov_txseq]
+    mov  [OV_TXB + rcx], eax
+    mov  edx, OV_TXB + 14
+    sub  ecx, 14
+    lea  r8d, [OV_TXB + rcx + 14]
+    call ov_tag
+    pop  rcx
+    lea  rsi, [rel ov_tagbuf]
+    lea  edi, [OV_TXB + rcx + 4]
+    push rcx
+    mov  ecx, 16
+    rep  movsb
+    pop  rcx
+    add  ecx, 20
+    pop  rdi
+    pop  rsi
+    pop  r8
+    pop  rdx
+    ret
+
 ; ── the hatch loop ──────────────────────────────────────────────────────────
 ov_cmd:                                  ; rsi = line ("overlord [disk]")
     add  rsi, 8
@@ -372,7 +519,9 @@ ov_cmd:                                  ; rsi = line ("overlord [disk]")
     jne  .w
     inc  rsi
     jmp  .sp
-.w: cmp  dword [rsi], 'disk'
+.w: cmp  dword [rsi], 'seal'
+    je   ov_sealcmd
+    cmp  dword [rsi], 'disk'
     je   ov_disktest
     call ov_init
     test eax, eax
@@ -687,6 +836,14 @@ ov_status:
 ov_frame:
     cmp  word [OV_RXB + 12], 0xB588      ; ours only
     jne  .x
+    cmp  byte [rel ov_seal], 0           ; sealed: a frame without the right
+    je   .open                           ;   tag and a newer sequence is dropped
+    call ov_unseal
+    test eax, eax
+    jnz  .open
+    inc  dword [rel ov_refused]
+    ret
+.open:
     movzx eax, byte [OV_RXB + 14]
     cmp  eax, 0x0A
     ja   .ping
@@ -1161,6 +1318,10 @@ ov_ops:
     dq ov_frame.ping, ov_read32, ov_write32, ov_readblk, ov_pciread
     dq ov_params, ov_stage, ov_dwrite, ov_dread, ov_bootdrv, ov_reboot
 
+ov_m_seal1:  db "[overlord] sealed: only frames tagged with the secret and this OS's identity are obeyed (a reboot opens it)",10,0
+ov_m_seal0:  db "[overlord] not sealed: 'overlord seal <secret>' seals it",10,0
+ov_m_sealst: db "[overlord] sealed; frames refused so far: ",0
+ov_m_nl:     db 10,0
 ov_m_up:     db "[overlord] RTL8168 up, MAC ",0
 ov_m_up2:    db ", EtherType 0x88B5 (Josef's Overlord protocol, round 19 + remote shell)",10,0
 ov_m_none:   db "[overlord] no RTL8168 (10EC:8168) on this machine",10,0
@@ -1198,6 +1359,13 @@ ov_rxi:        resd 1
 ov_idle:       resd 1
 ov_told:       resd 1
 ov_txbad:      resd 1
+ov_rxlen:      resd 1
+ov_rxseq:      resd 1
+ov_txseq:      resd 1
+ov_refused:    resd 1
+ov_seal:       resb 1
+ov_key:        resb 32
+ov_tagbuf:     resb 16
 ov_si:         resd 1
 ov_ax:         resw 1
 ov_ah:         resb 1
