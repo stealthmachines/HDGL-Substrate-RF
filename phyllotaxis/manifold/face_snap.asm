@@ -14,8 +14,11 @@
 ; good one; every byte is folded with phimix(K_64) and checked on restore. Its
 ; C: is not in the snapshot: C: is the HDGL-SQL table temple_<name>, flushed
 ; before the save and read back after the restore (so `sql open` first).
-;   LBA 115808          header: 'ZRSNAP01', Sigma_Omega, sizes, tag, page count
-;   LBA 115809 ...      state, pages 0x0CB0000, page map, the pages
+;   LBA 115808          header: 'ZRSNAP02', Sigma_Omega, sizes, tag, page count
+;   LBA 115809 ...      state, pages 0x0CB0000, page map, then one 16-byte
+;                       NAME per kept page: the pages themselves live once
+;                       in the block store (strands/blocks.asm), so saving
+;                       the same session twice costs only the list
 SN_LBA      equ 115808
 SN_PAGES    equ TF_GSIZE >> 12            ; 151,552 pages of 4 KB
 SN_MAPB     equ SN_PAGES >> 3             ; 18,944 bytes
@@ -35,7 +38,7 @@ sn_w:
     push rcx
     push rsi
     push rcx
-    lea  rdi, [rel zh_st]
+    lea  rdi, [rel sn_st]
     mov  edx, ecx
     call zs_absorb
     pop  rcx
@@ -135,7 +138,7 @@ sn_r:
     jmp  .l
 .f: mov  rcx, [rsp]                      ; fold what arrived
     mov  rsi, [rsp + 8]
-    lea  rdi, [rel zh_st]
+    lea  rdi, [rel sn_st]
     mov  edx, ecx
     call zs_absorb
     pop  rcx
@@ -147,7 +150,7 @@ sn_r:
 
 ; sn_begin: the fold starts (key K_64, as Sigma_Omega's)
 sn_begin:
-    lea  rdi, [rel zh_st]
+    lea  rdi, [rel sn_st]
     call zs_reset
     mov  eax, 8
     call zs_len_in
@@ -184,6 +187,10 @@ sn_save:
     call disk_write
     test eax, eax
     jnz  .bad
+    call bk_open                         ; the block store (names in RAM)
+    test eax, eax
+    jz   .bad
+    mov  dword [rel bk_new], 0
     mov  dword [rel sn_bad], 0
     mov  dword [rel sn_fill], 0
     mov  dword [rel sn_lba], SN_LBA + 1
@@ -231,19 +238,26 @@ sn_save:
     jae  .pd
     bt   [rel sn_map], ebx
     jnc  .pn
-    mov  esi, ebx
-    shl  rsi, 12
-    add  rsi, TF_GRAM
-    mov  ecx, 4096
+    mov  esi, ebx                        ; the page into the block store (kept
+    shl  rsi, 12                         ;   once, whoever else has it), its
+    add  rsi, TF_GRAM                    ;   name into the save
+    call bk_put
+    test eax, eax
+    jz   .full
+    lea  rsi, [rel bk_id]
+    mov  ecx, 16
     call sn_w
     OVTICK
 .pn:inc  ebx
     jmp  .p
 .pd:call sn_flush
+    call bk_sync
+    test eax, eax
+    jz   .bad
     cmp  dword [rel sn_bad], 0
     jne  .bad
     ; the header, last
-    lea  rdi, [rel zh_st]
+    lea  rdi, [rel sn_st]
     mov  eax, [rel sn_lba]
     sub  eax, SN_LBA + 1
     mov  [rel sn_secs], eax
@@ -254,8 +268,10 @@ sn_save:
     xor  eax, eax
     mov  ecx, 128
     rep  stosd
-    mov  rax, 'ZRSNAP01'
+    mov  rax, 'ZRSNAP02'
     mov  [SN_BUF], rax
+    mov  eax, [rel bk_new]
+    mov  [SN_BUF + 52], eax
     lea  rsi, [rel ph_sigma]
     mov  edi, SN_BUF + 8
     mov  ecx, 16
@@ -285,10 +301,22 @@ sn_save:
     call sub_putdec
     lea  rsi, [rel sn_m_ok2]
     call sub_puts
+    mov  eax, [rel bk_new]
+    call sub_putdec
+    lea  rsi, [rel sn_m_ok4]
+    call sub_puts
+    mov  eax, [rel bk_nblk]
+    call sub_putdec
+    lea  rsi, [rel sn_m_ok5]
+    call sub_puts
     mov  eax, [rel sn_secs]
     shr  eax, 1
     call sub_putdec
     lea  rsi, [rel sn_m_ok3]
+    call sub_puts
+    jmp  .x
+.full:
+    lea  rsi, [rel sn_m_full]
     call sub_puts
     jmp  .x
 .bad:
@@ -308,9 +336,12 @@ sn_restore:
     call disk_read
     test eax, eax
     jnz  .bad
-    mov  rax, 'ZRSNAP01'
+    mov  rax, 'ZRSNAP02'
     cmp  [SN_BUF], rax
     jne  .none
+    call bk_open
+    test eax, eax
+    jz   .bad
     cmp  byte [rel ph_have], 0
     jne  .id
     call ph_identity
@@ -364,11 +395,19 @@ sn_restore:
     xor  eax, eax
     rep  stosq
     jmp  .pn
-.rd:mov  ecx, 4096
+.rd:push rdi                             ; its name from the save, the block
+    lea  rdi, [rel sn_name]              ;   from the store, checked by name
+    mov  ecx, 16
     call sn_r
+    pop  rdi
+    lea  rsi, [rel sn_name]
+    call bk_get
+    test eax, eax
+    jnz  .pn
+    or   dword [rel sn_bad], 1
 .pn:inc  ebx
     jmp  .p
-.pd:lea  rdi, [rel zh_st]
+.pd:lea  rdi, [rel sn_st]
     lea  rsi, [rel sn_tag2]
     mov  edx, 16
     call zs_squeeze
@@ -448,6 +487,9 @@ sn_m_none:   db "[temple] no session to save: start one (moire templeos) first",
 sn_m_go:     db "[temple] saving the whole session to the stick (LBA 115808 on) ...",10,0
 sn_m_ok:     db "[temple] saved: ",0
 sn_m_ok2:    db " pages of its RAM, ",0
+sn_m_ok4:    db " of them new to the block store (the rest were stored already); the store holds ",0
+sn_m_ok5:    db " blocks; the save itself ",0
+sn_m_full:   db "[temple] the block store is full or the stick refused a block: not saved",10,0
 sn_m_ok3:    db " KB on the stick; after a reboot: sql open <secret>, moire templeos restore",10,0
 sn_m_bad:    db "[temple] the stick did not take it (disk error); nothing changed in the session",10,0
 sn_m_rgo:    db "[temple] restoring the saved session ...",10,0
@@ -462,8 +504,11 @@ sn_m_noiso:  db "[temple] restored, but the TempleOS volume could not be read: n
 section .bss
 alignb 8
 sn_map:     resb SN_MAPB
+alignb 8
+sn_st:      resq 4                  ; the snapshot keeps its own sponge (bk_name uses zh_st)
 sn_tag:     resb 16
 sn_tag2:    resb 16
+sn_name:    resb 16
 sn_fill:    resd 1
 sn_left:    resd 1
 sn_lba:     resd 1

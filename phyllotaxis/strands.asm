@@ -19,5 +19,6 @@ section .text
 %include "overlord.asm"
 %include "bios_store.asm"
 %include "storage.asm"
+%include "blocks.asm"
 %endif
 %endif
