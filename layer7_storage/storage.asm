@@ -17,10 +17,9 @@
 ; on Ω through the gate (ov_disk → hw_disk), every controller register a
 ; gate load or store.
 ;
-; Which disk is which is not configured: at boot each firmware disk's
-; sector 0 is read the last time through the firmware, and the AHCI disk
-; whose sector 0 and size match takes that number. A disk that matches
-; nothing is handed back to the firmware exactly as found.
+; Which disk is which is not configured: the AHCI disk whose sector 0 is
+; the boot disk's is the boot disk (0x80); the others take 0x81 on in port
+; order, as the firmware numbers them. No firmware call to any other disk.
 ;
 ; Formatted parts (MBR / GPT partitions) are the user's claims; the rest of
 ; every disk is unformatted lattice space. `disk` lists them; `disk check
@@ -32,6 +31,7 @@ AH_BASE     equ 0x0CE0000                ; low RAM (any machine): 4 KB per port
 AH_ID       equ AH_BASE + 0x8000         ;   command list, FIS, table;
 AH_CMP      equ AH_BASE + 0x8400         ;   IDENTIFY / sector-0 buffers
 AH_SAVE     equ AH_BASE + 0x9000         ;   ends below 0x0D00000 (RF_CAP)
+AH_BOOT     equ AH_BASE + 0xA000         ; the boot disk's sector 0
 AH_PORTS    equ 8
 ST_DISKS    equ 8                        ; firmware numbers 0x80..0x87
 
@@ -420,39 +420,26 @@ st_boot:
     jb   .q
     jmp  .x
 .ah:
-    ; the firmware's view first, before any port is touched: sector 0 of
-    ; every firmware disk not already served (0x80.. while they answer)
-    xor  r12d, r12d                      ; disk index (0x80 + r12)
-.fw:cmp  r12d, ST_DISKS
-    jae  .ctl
-    lea  rdx, [rel st_kind]
-    cmp  byte [rdx + r12], 0
-    jne  .fn
-    mov  eax, r12d
-    add  eax, 0x80
-    mov  byte [OV_RXB + 15], al
-    mov  [rel ov_drive], al
-    mov  qword [OV_RXB + 16], 0
-    mov  word [OV_RXB + 24], 1
-    mov  byte [rel ov_ah], 0x42
-    call ov_disk_local
-    cmp  byte [rel ov_cf], 0
-    jne  .ctl                            ; the firmware has no more disks
-    mov  esi, OV_STAGE                   ; keep its sector 0 (8 at most)
-    lea  rdi, [rel st_s0]
-    mov  eax, r12d
-    shl  eax, 9
-    add  rdi, rax
-    mov  ecx, 128
-    rep  movsd
-    lea  rdx, [rel st_fwok]
-    mov  byte [rdx + r12], 1
-.fn:inc  r12d
-    jmp  .fw
+    ; No firmware call to any disk but the boot disk (on the H81 the BIOS's
+    ; own AHCI INT13 hung once our OS had the machine). The boot disk's
+    ; sector 0 is read through the boot path that is known to work; an AHCI
+    ; disk with that sector 0 is the boot disk (0x80). Every other AHCI disk
+    ; takes the next number, in port order, as the firmware numbers them.
+    mov  byte [rel st_bok], 0
+    cmp  byte [rel xh_sdisk], 0
+    jne  .ctl                            ; the boot disk is the USB stick
+    xor  eax, eax
+    mov  ecx, 1
+    mov  edi, AH_BOOT
+    call disk_read
+    test eax, eax
+    jnz  .x                              ; boot sector unknown: leave AHCI
+    mov  byte [rel st_bok], 1            ;   to the firmware entirely
 .ctl:
     call ah_init
     test eax, eax
     jz   .x
+    mov  r12d, 1                         ; the next number for a non-boot disk
     xor  r13d, r13d                      ; each implemented port
 .p: cmp  r13d, AH_PORTS
     jae  .x
@@ -463,37 +450,36 @@ st_boot:
     call ah_take
     test eax, eax
     jz   .pn
+    cmp  byte [rel st_bok], 0
+    je   .other
     xor  ebx, ebx                        ; its sector 0 through AHCI
     mov  al, 0x25
     mov  r8d, 1
     mov  edi, AH_CMP
+    mov  ecx, r13d
     call ah_cmd
     test eax, eax
     jnz  .give
-    xor  r12d, r12d                      ; the firmware disk it matches
-.m: cmp  r12d, ST_DISKS
-    jae  .give
-    lea  rdx, [rel st_fwok]
-    cmp  byte [rdx + r12], 1
-    jne  .mn
-    lea  rsi, [rel st_s0]
-    mov  eax, r12d
-    shl  eax, 9
-    add  rsi, rax
+    mov  esi, AH_BOOT
     mov  edi, AH_CMP
     mov  ecx, 128
     repe cmpsd
-    jne  .mn
-    lea  rdx, [rel st_kind]              ; this disk is served by us now
-    mov  byte [rdx + r12], 2
+    jne  .other
+    xor  eax, eax                        ; the boot disk
+    mov  byte [rel st_bok], 0
+    jmp  .set
+.other:
+    cmp  r12d, ST_DISKS
+    jae  .give
+    mov  eax, r12d
+    inc  r12d
+.set:
+    lea  rdx, [rel st_kind]
+    mov  byte [rdx + rax], 2
     lea  rdx, [rel st_port]
-    mov  [rdx + r12], r13b
-    lea  rdx, [rel st_fwok]
-    mov  byte [rdx + r12], 2
+    mov  [rdx + rax], r13b
     inc  dword [rel st_nsata]
     jmp  .pn
-.mn:inc  r12d
-    jmp  .m
 .give:
     mov  ecx, r13d
     call ah_giveback
@@ -810,8 +796,6 @@ st_nsata:    resd 1
 ah_up:       resb 1
 st_kind:     resb ST_DISKS               ; 0 firmware, 1 USB stick, 2 SATA
 st_port:     resb ST_DISKS
-st_fwok:     resb ST_DISKS
-alignb 16
-st_s0:       resb 512 * ST_DISKS
+st_bok:      resb 1
 
 section .text
