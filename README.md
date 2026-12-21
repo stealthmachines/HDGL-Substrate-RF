@@ -7,6 +7,12 @@ layers as one flat payload. Built with `nasm` and `ld` only.
 ### Check the Build Folder for Images (7l) and (7m, mouse support sans cursor)
 Then use Rufus to burn the image.
 
+After that, 
+|Command|Action|
+| --- | --- |
+|****`moire templeos new`****|Boots a fresh TempleOS V5.03 desktop from LBA 81920 and initializes a clean `inner.bin` sandbox at `0x21100000`.|
+|****`moire templeos live`****|Hands your local keyboard (and PS/2 or legacy USB mouse) directly to TempleOS until you press **Scroll Lock** to return to the substrate console.|
+
 ## Status (2026-12-21, gate7l)
 
 What runs today, on the H81 Pro BTC and in QEMU:
