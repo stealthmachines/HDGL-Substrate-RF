@@ -5,6 +5,7 @@ chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
 layers as one flat payload. Built with `nasm` and `ld` only.
 
 ### Check the Build Folder for Images (7l) and (7m, mouse support sans cursor)
+Then use Rufus to burn the image.
 
 ## Status (2026-12-21, gate7l)
 
