@@ -105,7 +105,7 @@ IDE/legacy mode.
 | `tunnel serve [n]` / `tunnel name <name> <value>` / `tunnel mic` / `tunnel loop <url>` | answer n requests; publish a name; listen on the mic jack; the whole round trip in software |
 | `rf get [n]` | Layer 8: reads row n back out of HDGL-SQL, decodes its ΔΩ packet and compares with block n |
 | `rf regs` | the `/dev/rf_audio`-style register view: MAGIC, F0, RATE, BAUD, BPS, SNR, LOCK, OK, BAD, UNDER, LEN, ATOM, TXSYM, RXSYM, OFFSET |
-| `sql …` | the HDGL-SQL store (v0.6 asm, metal build, loaded from LBA 2048 on first use); needs a legacy IDE/ATA channel (not Q35's AHCI) |
+| `sql …` | the HDGL-SQL store (v0.6 asm, metal build, loaded from LBA 2048 on first use). With a legacy IDE channel it writes by ATA PIO; without one (USB stick, AHCI) through the firmware's disk service (INT 13h), so it works on the H81's stick. `sql open <secret>` first |
 | `substrate` | all boot checks (L0, L1, L2, L3, L4, L6) |
 | `moire templeos …` | the TempleOS face and our OS inside it: see "TempleOS face" below |
 
@@ -307,6 +307,13 @@ uses it. TempleOS runs it in its own ring 0 with `Call(0x21100000)`.
 | `moire templeos live` | this machine's own keyboard and PS/2 mouse (or the firmware's USB legacy emulation of them) go to TempleOS until Scroll Lock. During every face run, keys and mouse moves go to the face too |
 | `moire templeos screen` / `off` | show its screen / give the screen back to the console |
 | `moire templeos inner <command>` | our OS inside TempleOS runs the command. The first time, TempleOS is taught `Hdgl("<command>");`, so it can be typed at TempleOS's own prompt afterwards (`Hdgl;` = the boot checks again) |
+
+**The store from inside TempleOS.** `Hdgl("sql open <secret>");`, then
+`Hdgl("sql CREATE TABLE …");`, `Hdgl("sql SELECT …");`: the OS inside
+hands the line to the face's lattice port 0xED (0xEE = done). This OS
+pauses the face, runs it on the HDGL-SQL store on the boot disk (signed,
+append-only, survives power cycles), puts the answer back into the face and
+types `Hdgl("sql");`, which prints it on TempleOS's screen.
 
 **Comms from inside TempleOS.** `say <words>` inside TempleOS (`moire
 templeos inner say hello` or `Hdgl("say hello");`) seals the words with the

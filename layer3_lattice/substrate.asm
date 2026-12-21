@@ -64,6 +64,7 @@ INNER_CMD   equ 0x21000000
 INNER_OUT   equ 0x21001000
 INNER_OUTMX equ 0xE000
 INNER_STACK equ 0x210FF000
+INNER_ANS   equ 0x21010000               ; the store's answer, put here from outside
     org 0x21100000
 section .text
 inner_hdr:
@@ -166,6 +167,7 @@ section .text
 %include "audio_shell.asm"
 %ifndef NO_OVERLORD
 %include "overlord.asm"
+%include "bios_store.asm"
 %endif
 %include "vmx_probe.asm"
 %include "vmx_face.asm"
@@ -702,6 +704,7 @@ sub_boot:
     call sub_puts
 %ifdef HDGL_METAL
 %ifndef NO_OVERLORD
+    call bs_init                         ; sql on any boot disk (firmware path)
     call ov_init                         ; Overlord hatch: open at boot when
     test eax, eax                        ;   an RTL8168 is there; a local key
     jz   .noov                           ;   closes it and the shell carries on
@@ -732,7 +735,25 @@ sub_dispatch:
     call ov_cmd
     jmp  .done
 .fo:
+    lea  rdi, [rel c_sql]
+    call sub_word
+    test eax, eax
+    jz   .fq
+    call bs_sql
+    jmp  .done
+.fq:
 %endif
+%endif
+%ifdef HDGL_INNER
+    lea  rdi, [rel c_sql]
+    call sub_word
+    test eax, eax
+    jz   .fq2
+    call inner_sql
+    jmp  .done
+.fq2:
+%endif
+%ifdef HDGL_METAL
     lea  rdi, [rel c_vmx]
     call sub_word
     test eax, eax
@@ -884,6 +905,35 @@ sub_dispatch:
 ; Keeps every register and the flags of its caller, runs on its own stack,
 ; returns 0. No command: the boot checks of every layer. Otherwise the
 ; command line goes to the same dispatcher as the shell's.
+; inner_sql: inside TempleOS. "sql <statement>" is handed to the lattice
+; outside (ports 0xED, 0xEE = done); the store on the boot disk answers it
+; and TempleOS is typed Hdgl("sql"); which prints the answer ("sql" alone).
+inner_sql:
+    cmp  byte [rsi + 3], 0
+    je   .show
+    mov  rdx, rsi
+.o: mov  al, [rdx]
+    test al, al
+    jz   .e
+    out  0xED, al
+    inc  rdx
+    jmp  .o
+.e: mov  byte [INNER_ANS], 0
+    mov  al, 1
+    out  0xEE, al
+    lea  rsi, [rel m_inner_sq]
+    call sub_puts
+    mov  eax, 1
+    ret
+.show:
+    mov  rsi, INNER_ANS
+    cmp  byte [rsi], 0
+    jne  .p
+    lea  rsi, [rel m_inner_sn]
+.p: call sub_puts
+    mov  eax, 1
+    ret
+
 inner_entry:
     pushfq
     cli                                  ; its scheduler and interrupts wait while
@@ -1064,6 +1114,7 @@ c_flash:     db "flash",0
 c_substrate: db "substrate",0
 c_c64:       db "c64",0
 c_moire:     db "moire",0
+c_sql:       db "sql",0
 c_alpine:    db "alpine",0
 c_overlord:  db "overlord",0
 c_vmx:       db "vmx",0
@@ -1082,6 +1133,8 @@ inner_init:  db 0
 inner_rsp:   dq 0                    ; in .data: the first-call bss clear must not wipe it
 section .rodata
 m_inner:     db "[inner] HDGL-Substrate-RF running inside TempleOS, in its ring 0, a moire of the lattice outside",10,0
+m_inner_sq:  db "[sql] handed to the HDGL-SQL store outside the face; its answer follows",10,0
+m_inner_sn:  db "[sql] no answer yet",10,0
 m_inner_q:   db "? (inner: ring lattice flash substrate genome field face c64 alpine rf say tunnel)",10,0
 %endif
 %ifdef HDGL_LINKED

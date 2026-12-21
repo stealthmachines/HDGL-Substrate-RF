@@ -190,6 +190,43 @@ tf_inner:
     xor  eax, eax
     ret
 
+; tf_sql_out: an sql line the OS inside TempleOS handed out goes to the
+; HDGL-SQL store on the boot disk (the same store as this OS's `sql`); the
+; answer goes back into the face at 0x21010000 for its `sql` to print.
+tf_sql_out:
+    mov  ecx, [rel tf_sqlgo]
+    jrcxz .x
+    mov  dword [rel tf_sqlgo], 0
+    push rbx
+    push r12
+    lea  rsi, [rel tf_m_sqlq]
+    call sub_puts
+    lea  rsi, [rel tf_sqlq]
+    call sub_puts
+    mov  al, 10
+    call sub_putc
+    lea  rsi, [rel tf_sqlq]
+    call rf_sql                          ; answer captured in rf_sqlout
+    test eax, eax
+    jnz  .a
+    lea  rsi, [rel tf_m_sqlno]
+    lea  rdi, [rel rf_sqlout]
+.cp:lodsb
+    stosb
+    test al, al
+    jnz  .cp
+.a: lea  rsi, [rel rf_sqlout]
+    mov  edi, TF_GRAM + TF_INNER + 0x10000
+.c2:lodsb
+    stosb
+    test al, al
+    jnz  .c2
+    lea  rsi, [rel rf_sqlout]
+    call sub_puts
+    pop  r12
+    pop  rbx
+.x: ret
+
 ; tf_say_out: after a share, a say frame the OS inside sealed goes on the
 ; cable, twice, as it is (the words stay sealed with the inner OS's secret)
 tf_say_out:
@@ -501,6 +538,22 @@ tf_cmd:
     lea  rdi, [rel fs_body]
     mov  ecx, 1
     call face_step
+    cmp  dword [rel tf_sqlgo], 0         ; the OS inside asked the store
+    je   .nq
+    cmp  byte [rel vx_alive], 0          ; (a kept face: pause it, answer, resume)
+    je   .nq
+    call vx_close
+    call tf_sql_out
+    mov  byte [rel tf_mode], 1
+    mov  byte [rel vx_keep], 1
+    lea  rdi, [rel fs_body]
+    call vx_open
+    mov  byte [rel vx_keep], 0
+    test eax, eax
+    jz   .done
+    lea  rsi, [rel tf_m_sqlans]          ; TempleOS shows the answer
+    call tf_type
+.nq:
     inc  r12d
     test r12d, 15                        ; its screen, in place, as it changes
     jnz  .nv
@@ -524,6 +577,7 @@ tf_cmd:
     call vx_close
     mov  byte [rel tf_mode], 0
     call tf_say_out
+    call tf_sql_out
     xor  eax, eax
     cmp  dword [rel fs_body + FB_STATE], 2
     setne al
@@ -989,6 +1043,10 @@ tf_io:
     je   .sb
     cmp  edx, 0xEC
     je   .sc
+    cmp  edx, 0xED
+    je   .qb
+    cmp  edx, 0xEE
+    je   .qc
     cmp  edx, 0x70
     je   .c70
     cmp  edx, 0x40
@@ -1154,6 +1212,22 @@ tf_io:
     lea  rdx, [rel tf_sayq]
     mov  [rdx + rcx], al
     inc  dword [rel tf_sayn]
+    jmp  .ok
+.qb:                                     ; an sql line from the OS inside, byte by byte
+    mov  ecx, [rel tf_sqln]
+    cmp  ecx, 255
+    jae  .ok
+    mov  al, [rel vx_g]
+    lea  rdx, [rel tf_sqlq]
+    mov  [rdx + rcx], al
+    inc  dword [rel tf_sqln]
+    jmp  .ok
+.qc:                                     ; line complete: the store outside answers it
+    mov  eax, [rel tf_sqln]
+    lea  rdx, [rel tf_sqlq]
+    mov  byte [rdx + rax], 0
+    mov  [rel tf_sqlgo], eax
+    mov  dword [rel tf_sqln], 0
     jmp  .ok
 .sc:                                     ; frame complete: played on the cable after this share
     mov  eax, [rel tf_sayn]
@@ -1365,6 +1439,9 @@ tf_m_fpok:  db ": the pinned TempleOS V5.03 release, immutable",10,0
 tf_m_fpno:  db ": NOT the pinned V5.03 release (the face still runs it; release ISO: see README)",10,0
 tf_m_def:   db 'U0 Hdgl(U8 *c=""){if (*c) StrCpy(0x21000000,c);Call(0x21100000);"%s",0x21001000;}',0
 tf_m_live:  db "[templeos] live: this machine's keyboard and mouse are TempleOS's now. Scroll Lock gives them back",10,0
+tf_m_sqlans: db 'Hdgl("sql");',0
+tf_m_sqlq:  db "[templeos] the OS inside TempleOS asks the store: ",0
+tf_m_sqlno: db "sql: no HDGL-SQL store in this runtime",10,0
 tf_m_call:  db 'Call(0x21100000);"%s",0x21001000;',0
 tf_m_innf:  db "[templeos] start the face first ('moire templeos'), then 'moire templeos inner <command>'",10,0
 tf_m_inni:  db "[templeos] no inner OS on this stick (LBA 1024): install a gate6y image or later",10,0
@@ -1406,6 +1483,9 @@ tf_fp:      resq 2
 tf_sayn:    resd 1
 tf_saylen:  resd 1
 tf_sayq:    resb 256
+tf_sqln:    resd 1
+tf_sqlgo:   resd 1
+tf_sqlq:    resb 256
 tf_inn_ok:  resb 1
 tf_inn_def: resb 1
 tf_vec:     resd 1

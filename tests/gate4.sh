@@ -61,7 +61,7 @@ send "ICH6 HDA + hda-duplex 48k"         48000 "rf send 0"         -m 128 -devic
 send "ICH6 HDA + hda-micro 44.1k, 3 GB"  44100 "rf send 1 44"      -m 3072 -cpu Haswell -device intel-hda -device hda-micro,audiodev=snd0
 send "AC'97 48k"                         48000 "rf send 2 ac97"    -m 128 -device AC97,audiodev=snd0
 send "AC'97 44.1k (VRA)"                 44100 "rf send 3 ac97 44" -m 128 -device AC97,audiodev=snd0
-NOSTORE=1 send "ICH9 HDA (Q35, AHCI disk) + hda-output 44.1k" 44100 "rf send 5 44" -M q35 -m 128 -device ich9-intel-hda -device hda-output,audiodev=snd0
+send "ICH9 HDA (Q35, AHCI disk: store through the firmware) + hda-output 44.1k" 44100 "rf send 5 44" -M q35 -m 128 -device ich9-intel-hda -device hda-output,audiodev=snd0
 
 # after those reboots: every row is still there and decodes
 QD_PERSIST=1 python3 tests/qemu_drive.py $B/gate4.img $B/gate4.raw "rf get 0" "rf get 1" "rf get 2" "rf get 3" \
