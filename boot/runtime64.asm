@@ -31,7 +31,7 @@
 %define LK_VAULT    0x108300    ; PhiVault (16×64B)
 %define LK_WBUF     0x109000    ; seal work buffer (4KB)
 %define PHI_F       0x9E3779B9  ; Weyl phi constant (32-bit)
-%define SUB_BASE    0x60000     ; HDGL-Substrate-RF payload (layer3_lattice/substrate.asm)
+%define SUB_BASE    0x60000     ; HDGL-Substrate-RF payload (phyllotaxis/omega.asm)
 %define SUB_SEG     0x6000
 %define STAGE2_DRIVE 0x7FD7     ; boot/stage2.asm .drive (0x7E00+0x1D7), checked by make
 %ifndef SUB_LBA

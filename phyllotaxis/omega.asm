@@ -164,7 +164,7 @@ section .text
 
 ; ── phyllotaxis: constants grown from (1,0), the volume's one identity ─────
 section .text
-%include "core.asm"
+%include "emerge.asm"
 
 ; ── layer 7: soundcard DMA (bare metal only: port I/O and MMIO) ─────────────
 %ifdef HDGL_METAL

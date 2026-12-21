@@ -4,7 +4,7 @@
  * build: gcc -O2 -o phi_pool_ref tests/phi_pool_ref.c -lm   (single thread)
  * run:   phi_pool_ref GENOME_HEX TICK_HEX SETTLE UPDATE                    */
 #define main phi_pool_original_main
-#include "../layer5_genome/phi_pool_kuramoto.c"
+#include "../phyllotaxis/basin/phi_pool_kuramoto.c"
 #undef main
 int main(int argc,char**argv){
     uint32_t g=argc>1?(uint32_t)strtoul(argv[1],0,16):0x5625BA88u;

@@ -22,7 +22,7 @@ echo "== Gate 4: ΔΩ packets over the octave-ladder modem"
 Z=${ZCHG_HOLE:-}
 [ -z "$Z" ] && for d in ../ZCHG-hole /tmp/src/ZCHG-hole; do [ -f "$d/include/hdgl_delta.h" ] && Z=$d && break; done
 if [ -n "$Z" ]; then
-  nasm -f elf64 -I layer8_rf_modem/ tests/delta_wrap.asm -o $B/delta_wrap.o &&
+  nasm -f elf64 -I phyllotaxis/strands/ tests/delta_wrap.asm -o $B/delta_wrap.o &&
   gcc -O2 -I "$Z/include" tests/delta_ref.c "$Z/src/hdgl_delta.c" "$Z/src/hdgl_atoms.c" \
       "$Z/src/hdgl_phimix.c" "$Z/src/hdgl_substrate.c" $B/delta_wrap.o -lm -o $B/delta_ref 2>$B/delta_ref.err &&
   r=$($B/delta_ref) && { echo "        $r"; ok "hdgl_delta.asm byte-identical to ZCHG-hole's C"; } ||

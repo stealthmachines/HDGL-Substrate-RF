@@ -6,7 +6,7 @@
 ;                          phimix_128(K_64 as 8 bytes LE, IMG LBA 0..2047 ||
 ;                          ISO zero-padded to 33888 sectors = LBA 81920..115807)
 ;                          K_64 grown here by phyllotaxis/core.asm, not typed.
-;   nasm -f elf64 -I layer8_rf_modem/ -I phyllotaxis/ tests/isofp.asm -o build/isofp.o
+;   nasm -f elf64 -I phyllotaxis/strands/ -I phyllotaxis/core/ tests/isofp.asm -o build/isofp.o
 ;   ld build/isofp.o -o build/isofp
 BITS 64
 ISOMAX  equ 0x04000000
@@ -16,7 +16,7 @@ ISOB    equ 33888*512
 section .text
 global _start
 %include "hdgl_delta.asm"
-%include "core.asm"
+%include "emerge.asm"
 section .text
 ; rd: rdi = path, rsi = buffer, rdx = max → eax = bytes read, -1 on error
 rd: push r12

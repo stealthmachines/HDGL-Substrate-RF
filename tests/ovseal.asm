@@ -4,14 +4,14 @@
 ;   tag = phimix(key, frame[14 .. L-20], seq as 4 bytes LE) → 16 bytes
 ; Vector: secret "zchg", Sigma_Omega = 00 01 02 .. 0F, a 60-byte READ32
 ; request (op 0x01, address 0x0C68004) sealed with seq 1 → 80 bytes on the wire.
-;   nasm -f elf64 -I layer8_rf_modem/ -I phyllotaxis/ tests/ovseal.asm -o build/ovseal.o
+;   nasm -f elf64 -I phyllotaxis/strands/ -I phyllotaxis/core/ tests/ovseal.asm -o build/ovseal.o
 ;   ld build/ovseal.o -o build/ovseal && build/ovseal
 BITS 64
 %define PH_HOSTED
 section .text
 global _start
 %include "hdgl_delta.asm"
-%include "core.asm"
+%include "emerge.asm"
 section .text
 _start:
     call ph_emerge

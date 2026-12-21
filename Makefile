@@ -1,9 +1,10 @@
 # HDGL-Substrate-RF — built with nasm + ld only (gcc only for the hosted
 # conscious_os_port self-test). `make` → build/hdgl_substrate_rf.img
 NASM ?= nasm
-INC  := -I layer0_ring/ -I layer1_precision/ -I layer2_field/ -I layer3_lattice/ -I layer4_flash/ \
-        -I layer5_genome/ -I layer6_face/ -I layer6_face/dialects/ -I layer7_audio_dma/ -I layer7_usb/ -I layer7_storage/ -I layer8_rf_modem/ -I layer9_overlord/ -I phyllotaxis/
-SRC  := $(wildcard layer*/*.asm layer6_face/dialects/*.asm phyllotaxis/*.asm)
+# one manifold: phyllotaxis/omega.asm (the glyph Ω) over four modules
+PH   := phyllotaxis
+INC  := -I $(PH)/ -I $(PH)/core/ -I $(PH)/basin/ -I $(PH)/strands/ -I $(PH)/manifold/ -I $(PH)/manifold/dialects/
+SRC  := $(wildcard $(PH)/*.asm $(PH)/*/*.asm $(PH)/manifold/dialects/*.asm)
 B    := build
 SUB_LBA     := 256
 SUB_SECTORS := 224
@@ -18,30 +19,30 @@ $(B):
 	mkdir -p $(B)
 
 # ── layers 0-6 payload (flat 64-bit, ORG 0x60000) ─────────────────────
-$(B)/substrate.bin: layer3_lattice/substrate.asm $(SRC) | $(B)
+$(B)/substrate.bin: $(PH)/omega.asm $(SRC) | $(B)
 	$(NASM) -f bin -w-other -DHDGL_METAL $(if $(NO_OVERLORD),-DNO_OVERLORD) $(INC) $< -o $@
 	@sz=$$(stat -c %s $@); max=$$(( $(SUB_SECTORS) * 512 )); \
 	  echo "  payload $$sz bytes (room $$max)"; test $$sz -le $$max
 
 # ── our OS inside the TempleOS face (flat 64-bit, ORG 0x21100000, LBA 1024):
 #    TempleOS runs it with Call(0x21100000); output at 0x21001000
-$(B)/inner.bin: layer3_lattice/substrate.asm $(SRC) | $(B)
+$(B)/inner.bin: $(PH)/omega.asm $(SRC) | $(B)
 	$(NASM) -f bin -w-other -DHDGL_INNER $(INC) $< -o $@
 	@sz=$$(stat -c %s $@); max=$$(( $(INNER_SECTORS) * 512 )); \
 	  echo "  inner OS $$sz bytes (room $$max)"; test $$sz -le $$max
 
 # ── hosted proofs (no libc: ld only) ─────────────────────────────────────
-$(B)/substrate_standalone: layer3_lattice/substrate.asm layer0_ring/hdgl.asm | $(B)
+$(B)/substrate_standalone: $(PH)/omega.asm $(PH)/core/hdgl.asm | $(B)
 	$(NASM) -f elf64 $(INC) $< -o $(B)/standalone.o
 	ld $(B)/standalone.o -o $@
 
 $(B)/substrate_linked: $(B)/substrate.bin | $(B)
-	$(NASM) -f elf64 -DHDGL_LINKED $(INC) layer3_lattice/substrate.asm -o $(B)/linked.o
+	$(NASM) -f elf64 -DHDGL_LINKED $(INC) $(PH)/omega.asm -o $(B)/linked.o
 	ld $(B)/linked.o -o $@
 
 # ── HDGL-SQL store module (HDGL-SQL v0.6 asm, metal build, LBA 2048) ─────
-$(B)/hdgl_store.bin: store/hdgl_store.asm store/hdgl_sql.asm | $(B)
-	$(NASM) -f bin -D HZ_METAL -I store/ $< -o $@
+$(B)/hdgl_store.bin: $(PH)/strands/store/hdgl_store.asm $(PH)/strands/store/hdgl_sql.asm | $(B)
+	$(NASM) -f bin -D HZ_METAL -I $(PH)/strands/store/ $< -o $@
 
 # ── boot chain ────────────────────────────────────────────────────────────
 $(B)/mbr.bin: boot/mbr.asm | $(B)
@@ -92,8 +93,8 @@ qemu: $(B)/hdgl_substrate_rf.img
 
 # ── Sigma_Omega: the volume's one string, from the build (ISO=path adds the
 #    TempleOS volume as it sits at LBA 81920..115807; the OS prints the same)
-$(B)/isofp: tests/isofp.asm layer8_rf_modem/hdgl_delta.asm phyllotaxis/core.asm | $(B)
-	$(NASM) -f elf64 -I layer8_rf_modem/ -I phyllotaxis/ tests/isofp.asm -o $(B)/isofp.o
+$(B)/isofp: tests/isofp.asm $(PH)/strands/hdgl_delta.asm $(PH)/core/emerge.asm | $(B)
+	$(NASM) -f elf64 -I $(PH)/strands/ -I $(PH)/core/ tests/isofp.asm -o $(B)/isofp.o
 	ld $(B)/isofp.o -o $@
 
 identity: $(B)/hdgl_substrate_rf.img $(B)/isofp

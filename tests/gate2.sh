@@ -13,10 +13,10 @@ ok()  { pass=$((pass+1)); echo "  ok    $1"; }
 bad() { fail=$((fail+1)); echo "  FAIL  $1"; }
 
 echo "== Gate 2: face operator, asm vs C spec"
-sed 's#../substrate/phi_lattice.h#phi_lattice.h#' layer6_face/face_operator.c > $B/face_operator_ref.c
+sed 's#../substrate/phi_lattice.h#phi_lattice.h#' phyllotaxis/manifold/face_operator.c > $B/face_operator_ref.c
 printf 'BITS 64\ndefault rel\nglobal face_phi_hash, face_realize, face_tick, face_key\nextern phi_lattice_tick, phi_lattice_consensus\n%%include "face_operator.asm"\n' > $B/fo.asm
-nasm -f elf64 -I layer6_face/ $B/fo.asm -o $B/fo.o && nasm -f elf64 layer3_lattice/phi_lattice.asm -o $B/pl.o &&
-gcc -O2 -DNT=20000 -I $B -I layer6_face -I layer3_lattice tests/face_ref.c $B/fo.o $B/pl.o -o $B/face_ref 2>/dev/null
+nasm -f elf64 -I phyllotaxis/manifold/ $B/fo.asm -o $B/fo.o && nasm -f elf64 phyllotaxis/basin/phi_lattice.asm -o $B/pl.o &&
+gcc -O2 -DNT=20000 -I $B -I phyllotaxis/manifold -I phyllotaxis/basin tests/face_ref.c $B/fo.o $B/pl.o -o $B/face_ref 2>/dev/null
 r=$($B/face_ref); rc=$?
 [ $rc -eq 0 ] && ok "$r" || bad "face_ref: $r"
 
