@@ -514,6 +514,8 @@ ov_serve:
     jae  .wait                           ; prefixes / ack / errors
     test al, 0x80                        ; release
     jnz  .wait
+    cmp  al, 0x46                        ; Scroll Lock (leaving a live face,
+    je   .wait                           ; and its key repeat) never closes it
     jmp  .close
 .nk:
     mov  dx, [0x7FEC]
