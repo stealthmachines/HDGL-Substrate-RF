@@ -959,8 +959,14 @@ tf_tick:                                 ; one lattice tick of face time
     test byte [TF_HPET + 0x10], 1        ; its HPET runs on lattice ticks
     jz   .k
     add  qword [TF_HPET + 0xF0], TF_HPET_STEP
-.k: cmp  byte [rel kb_n], 0              ; next key once the last one was read
-    jne  .x
+.k: cmp  byte [rel ms_n], 0              ; mouse bytes waiting: its line again
+    je   .k0
+    or   word [rel tf_irq_pend], 0x1000
+.k0:cmp  byte [rel kb_n], 0              ; next key once the last one was read;
+    je   .k1                             ; bytes left waiting (answers it never
+    or   word [rel tf_irq_pend], 2       ; read) get its line again, so they drain
+    ret
+.k1:
     mov  ecx, [rel tf_keyi]
     cmp  ecx, [rel tf_keyn]
     jae  .x
