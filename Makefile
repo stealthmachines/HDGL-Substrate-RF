@@ -8,6 +8,8 @@ B    := build
 SUB_LBA     := 256
 SUB_SECTORS := 192
 SQL_LBA     := 2048
+INNER_LBA   := 1024
+INNER_SECTORS := 128
 IMG_SECTORS := 81920
 
 all: $(B)/hdgl_substrate_rf.img $(B)/substrate_standalone $(B)/substrate_linked
@@ -20,6 +22,13 @@ $(B)/substrate.bin: layer3_lattice/substrate.asm $(SRC) | $(B)
 	$(NASM) -f bin -w-other -DHDGL_METAL $(if $(NO_OVERLORD),-DNO_OVERLORD) $(INC) $< -o $@
 	@sz=$$(stat -c %s $@); max=$$(( $(SUB_SECTORS) * 512 )); \
 	  echo "  payload $$sz bytes (room $$max)"; test $$sz -le $$max
+
+# ── our OS inside the TempleOS face (flat 64-bit, ORG 0x1C100000, LBA 1024):
+#    TempleOS runs it with Call(0x1C100000); output at 0x1C001000
+$(B)/inner.bin: layer3_lattice/substrate.asm $(SRC) | $(B)
+	$(NASM) -f bin -w-other -DHDGL_INNER $(INC) $< -o $@
+	@sz=$$(stat -c %s $@); max=$$(( $(INNER_SECTORS) * 512 )); \
+	  echo "  inner OS $$sz bytes (room $$max)"; test $$sz -le $$max
 
 # ── hosted proofs (no libc: ld only) ─────────────────────────────────────
 $(B)/substrate_standalone: layer3_lattice/substrate.asm layer0_ring/hdgl.asm | $(B)
@@ -46,15 +55,17 @@ $(B)/BOOTX64.EFI: boot/hdgl_uefi_stub.asm | $(B)
 	$(NASM) -f bin $< -o $@
 
 # disk: LBA0 MBR | LBA1 stage2 | LBA2-65 runtime | LBA66.. firmware glyphs
-#       | LBA256.. substrate payload | LBA2048.. HDGL-SQL module
+#       | LBA256.. substrate payload | LBA1024.. inner OS (runs inside TempleOS)
+#       | LBA2048.. HDGL-SQL module
 #       | LBA4096..77831 HDGL-SQL strands + signs.hdgl | 40 MB total
-$(B)/hdgl_substrate_rf.img: $(B)/mbr.bin $(B)/stage2.bin $(B)/runtime64.bin $(B)/substrate.bin $(B)/hdgl_store.bin $(B)/BOOTX64.EFI glyphs/hdgl_firmware.hdgl
+$(B)/hdgl_substrate_rf.img: $(B)/mbr.bin $(B)/stage2.bin $(B)/runtime64.bin $(B)/substrate.bin $(B)/hdgl_store.bin $(B)/BOOTX64.EFI $(B)/inner.bin glyphs/hdgl_firmware.hdgl
 	dd if=/dev/zero bs=512 count=$(IMG_SECTORS) of=$@ 2>/dev/null
 	dd if=$(B)/mbr.bin       bs=512 seek=0  conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/stage2.bin    bs=512 seek=1  conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/runtime64.bin bs=512 seek=2  conv=notrunc of=$@ 2>/dev/null
 	dd if=glyphs/hdgl_firmware.hdgl bs=512 seek=66 conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/substrate.bin bs=512 seek=$(SUB_LBA) conv=notrunc of=$@ 2>/dev/null
+	dd if=$(B)/inner.bin     bs=512 seek=$(INNER_LBA) conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/hdgl_store.bin bs=512 seek=$(SQL_LBA) conv=notrunc of=$@ 2>/dev/null
 	@echo "  image: $@"
 

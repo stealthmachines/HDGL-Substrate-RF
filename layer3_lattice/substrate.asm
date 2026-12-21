@@ -35,7 +35,9 @@ BITS 64
 
 %ifndef HDGL_LINKED
 %ifndef HDGL_METAL
+%ifndef HDGL_INNER
 %define HDGL_STANDALONE
+%endif
 %endif
 %endif
 
@@ -51,6 +53,23 @@ BITS 64
 ; ════════════════════════════════════════════════════════════════════════════
 %ifdef HDGL_METAL
     org 0x60000
+%endif
+%ifdef HDGL_INNER
+; -DHDGL_INNER — the same code as one flat binary that runs INSIDE the
+; TempleOS face (its ring 0, its stack switched for ours), at guest RAM the
+; face firmware keeps out of TempleOS's memory map. TempleOS calls it with
+; Call(0x1C100000); the command line is at 0x1C000000, what it printed at
+; 0x1C001000 (zero-terminated), and every byte also goes out port 0xE9.
+INNER_CMD   equ 0x1C000000
+INNER_OUT   equ 0x1C001000
+INNER_OUTMX equ 0xE000
+INNER_STACK equ 0x1C0FF000
+    org 0x1C100000
+section .text
+inner_hdr:
+    jmp  inner_entry
+    align 8
+    db 'HDGLINN1'
 %endif
 
 section .text
@@ -223,6 +242,14 @@ sub_putc:
     mov  al, 10
 .one:
     call [rel io_putc]
+%elifdef HDGL_INNER
+    out  0xE9, al                        ; the face's console node
+    mov  ecx, [rel inner_outn]
+    cmp  ecx, INNER_OUTMX - 1
+    jae  .q2
+    mov  [INNER_OUT + rcx], al
+    inc  dword [rel inner_outn]
+.q2:
 %else
     mov  [rel io_byte], al
     mov  eax, 1
@@ -842,6 +869,93 @@ sub_dispatch:
     pop  rdi
     ret
 
+%ifdef HDGL_INNER
+; ── entry inside TempleOS: Call(0x1C100000) ─────────────────────────────────
+; Keeps every register and the flags of its caller, runs on its own stack,
+; returns 0. No command: the boot checks of every layer. Otherwise the
+; command line goes to the same dispatcher as the shell's.
+inner_entry:
+    pushfq
+    cli                                  ; its scheduler and interrupts wait while
+                                         ; we run on our own stack (popfq gives them back)
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push rbp
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  [rel inner_rsp], rsp
+    mov  rsp, INNER_STACK
+    cld
+    cmp  byte [rel inner_init], 0        ; first call since the image was put
+    jne  .ready                          ; in: its zero-filled memory is ours
+    mov  rdi, section..bss.start         ; to clear (later calls keep it: the
+    mov  rcx, inner_end                  ; mutable sandbox lives here)
+    sub  rcx, rdi
+    xor  eax, eax
+    rep  stosb
+    mov  byte [rel inner_init], 1
+    mov  dword [rel inner_outn], 0
+    lea  rsi, [rel m_inner]              ; first call: the OS boots (its layers
+    call sub_puts                        ; checked, its state set up), then the
+    call sub_boot                        ; command, if one came with it
+    mov  ebx, 1
+    jmp  .cmd0
+.ready:
+    mov  dword [rel inner_outn], 0
+    xor  ebx, ebx
+.cmd0:
+    mov  rsi, INNER_CMD
+.sk:cmp  byte [rsi], ' '
+    jne  .go
+    inc  rsi
+    jmp  .sk
+.go:cmp  byte [rsi], 0
+    jne  .cmd
+    test ebx, ebx                        ; just booted: nothing more to do
+    jnz  .done
+    lea  rsi, [rel m_inner]
+    call sub_puts
+    call sub_boot
+    jmp  .done
+.cmd:
+    call sub_dispatch
+    test eax, eax
+    jnz  .done
+    lea  rsi, [rel m_inner_q]
+    call sub_puts
+.done:
+    mov  ecx, [rel inner_outn]
+    mov  byte [INNER_OUT + rcx], 0
+    mov  byte [INNER_CMD], 0             ; asked once
+    mov  rsp, [rel inner_rsp]
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  r11
+    pop  r10
+    pop  r9
+    pop  r8
+    pop  rbp
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    popfq
+    xor  eax, eax
+    ret
+%endif
+
 ; ── hosted entry (LINKED) ─────────────────────────────────────────────────────
 %ifdef HDGL_LINKED
 global _start
@@ -951,6 +1065,15 @@ c_rf:        db "rf",0
 c_say:       db "say",0
 c_tunnel:    db "tunnel",0
 c_hear:      db "hear",0
+%ifdef HDGL_INNER
+section .data
+inner_init:  db 0
+    align 8
+inner_rsp:   dq 0                    ; in .data: the first-call bss clear must not wipe it
+section .rodata
+m_inner:     db "[inner] HDGL-Substrate-RF running inside TempleOS, in its ring 0, a moire of the lattice outside",10,0
+m_inner_q:   db "? (inner: ring lattice flash substrate genome field face c64 alpine rf say tunnel)",10,0
+%endif
 %ifdef HDGL_LINKED
 m_prompt:    db "Router64-RF> ",0
 m_unknown:   db "?",10,0
@@ -977,6 +1100,9 @@ fl_a0:            resq 1
 fl_b0:            resq 1
 sub_lattice_tick: resq 1
 sub_lattice:      resd 128
+%ifdef HDGL_INNER
+inner_outn:       resd 1
+%endif
 %ifdef HDGL_LINKED
 ln_code:          resd 1
 ln_buf:           resb 72
@@ -987,4 +1113,7 @@ cell_b:           resq CELL_WORDS
 cell_s:           resq CELL_WORDS
 cell_t:           resq CELL_WORDS
 cell_one:         resq CELL_WORDS
+%ifdef HDGL_INNER
+inner_end:
+%endif
 %endif

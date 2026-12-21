@@ -107,6 +107,7 @@ IDE/legacy mode.
 | `rf regs` | the `/dev/rf_audio`-style register view: MAGIC, F0, RATE, BAUD, BPS, SNR, LOCK, OK, BAD, UNDER, LEN, ATOM, TXSYM, RXSYM, OFFSET |
 | `sql …` | the HDGL-SQL store (v0.6 asm, metal build, loaded from LBA 2048 on first use); needs a legacy IDE/ATA channel (not Q35's AHCI) |
 | `substrate` | all boot checks (L0, L1, L2, L3, L4, L6) |
+| `moire templeos …` | the TempleOS face and our OS inside it: see "TempleOS face" below |
 
 ### What the faces are
 
@@ -252,6 +253,82 @@ H81 3:0.0 ↔ Windows "Ethernet 8"), as a sealed hatch removable for the final
 immutable build; faces private per key, handed off ZCHG-hole style. Windows
 bench: QEMU 11.1 (not on PATH, use the full path), Npcap running, scapy only
 in Python 3.13, Roxio video driver failed to install (audio works).
+
+## TempleOS face, and our OS inside TempleOS (gate6q..gate6y)
+
+TempleOS V5.03 runs as a face of the lattice: a moiré of this OS, stepped
+in lattice ticks on the one core, never handed the machine. It sees only
+Omega nodes that this OS answers:
+
+* face firmware (BIOS calls)
+* CMOS, PIT, PIC, keyboard controller
+* APIC / IO-APIC / HPET pages
+* the ATAPI CD node, which is the ISO
+
+There's no hand-off and no shared mailbox. On the H81 it boots to its own
+desktop inside the VT-x face, and you can type to it.
+
+**Immutable release.** The face reads TempleOS's own ISO from the stick
+(LBA 81920) once per boot. It checks the ISO's fingerprint with the lattice's
+own keyed mix, phimix("TempleOS face release", the volume). It says so if
+the ISO is not the pinned release:
+
+    [templeos] ISO fingerprint 5B8B8D2E9C62E4BB134D3EBF9E7E18B4: the pinned TempleOS V5.03 release, immutable
+
+The ISO ships as the asset of the GitHub release `release-gate6y`
+(TempleOS.ISO, 17,350,656 bytes; TempleOS is public domain). To check a copy
+without booting: `nasm -f elf64 -I layer8_rf_modem/ tests/isofp.asm -o
+build/isofp.o && ld build/isofp.o -o build/isofp && build/isofp TempleOS.ISO`.
+Put it on the stick after the image: `install_image_to_disk(0x80, iso,
+start_lba=81920)` over the hatch, or any raw writer at byte offset
+81920 × 512. Rufus and image installs stop before it.
+
+**Our OS inside TempleOS (mutable sandbox, rebootable).** The image carries a
+second build of this OS (`build/inner.bin`, `make` builds it, `-DHDGL_INNER`,
+flat 64-bit at 0x1C100000) at LBA 1024. The face puts it into the top 64 MB
+of TempleOS's memory, which the face firmware reports to TempleOS as
+reserved (E820 type 2, E801 and AH=88 stop below it), so TempleOS never
+uses it. TempleOS runs it in its own ring 0 with `Call(0x1C100000)`.
+
+* Every byte it prints goes to TempleOS's screen (the text at 0x1C001000)
+  and to the face's console port 0xE9, so this OS shows it too.
+* Its first call boots it: its own layer checks, its own lattice, genome and
+  say state.
+* Its state stays there between calls while the face is kept. That region is
+  the sandbox.
+* `moire templeos new` restarts TempleOS from the immutable ISO, with a fresh
+  copy of the inner OS: the sandbox is rebooted.
+
+| Command | What it does |
+|---|---|
+| `moire templeos [ticks]` | start the TempleOS face (or resume the kept one) for that many lattice ticks |
+| `moire templeos new` | a fresh TempleOS from the release ISO and a fresh sandbox |
+| `moire templeos type <text>` | type a line to TempleOS |
+| `moire templeos screen` / `off` | show its screen / give the screen back to the console |
+| `moire templeos inner <command>` | our OS inside TempleOS runs the command. The first time, TempleOS is taught `Hdgl("<command>");`, so it can be typed at TempleOS's own prompt afterwards (`Hdgl;` = the boot checks again) |
+
+**Comms from inside TempleOS.** `say <words>` inside TempleOS (`moire
+templeos inner say hello` or `Hdgl("say hello");`) seals the words with the
+inner OS's own secret (`say key <secret>` inside sets it). It hands the
+sealed frame, byte by byte, to the face's lattice port 0xEB (0xEC = done).
+When the share ends, this OS plays that frame on the cable twice, on
+whichever carrier is set (`rf carrier`). This OS never sees the words. The
+far end opens them with `hear` and the same secret. `say loop <words>`
+inside TempleOS does the whole round trip in software.
+
+Tested: in QEMU (no VT-x there), TempleOS calls the inner OS from its own
+prompt. The 6/6 layer checks, `genome`, `say loop` and `Hdgl(...)` print on
+TempleOS's screen, and TempleOS carries on. The metal image finds the pinned
+ISO and the inner OS on the stick. The VT-x face with the inner OS needs the
+H81.
+
+Still to come:
+
+* `hear` into the inner OS (frames passed inward)
+* the tunnel from inside
+* the sandbox saved to the stick so it survives a power cycle
+* all nodes giving their resources to one shared lattice (fabric Omega node
+  table, the shared 512 MB gear)
 
 ## Overlord hatch (Layer 9, 2026-12-20)
 

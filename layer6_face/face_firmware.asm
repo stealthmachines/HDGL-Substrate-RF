@@ -26,6 +26,11 @@ TF_ISO      equ 0x08000000               ; ISO node in substrate RAM (≤ 64 MB)
 TF_ISOMAX   equ 0x04000000
 TF_GRAM     equ 0x10000000               ; the face's 512 MB (host physical)
 TF_GSIZE    equ 0x20000000
+TF_INNER    equ 0x1C000000               ; guest: our own OS inside TempleOS (top 64 MB, kept from it)
+TF_INNSZ    equ 0x04000000
+TF_INNLBA   equ 1024                     ; the inner OS on the stick (64 KB at most)
+TF_INNSEC   equ 128
+TF_INNK     equ 0x0E000000               ; substrate RAM: the inner OS kept from this boot's read
 TF_SLICE    equ 0x40000                  ; preemption timer per share
 TF_FW       equ 0xF0000                  ; firmware stubs (guest physical)
 TF_PD3      equ 0x0CC9000                ; EPT: guest 3..4 GB
@@ -93,6 +98,132 @@ tf_load_iso:
     pop  rbx
     ret
 
+; tf_isofp: the ISO node's fingerprint, the same mix as tests/isofp.asm:
+; phimix("TempleOS face release", the volume) → 16 bytes, checked against the
+; release pinned here (TempleOS V5.03, 17,350,656 bytes). Prints the verdict.
+TF_FP_LO    equ 0xBBE4629C2E8D8B5B       ; 5B8B8D2E9C62E4BB 134D3EBF9E7E18B4
+TF_FP_HI    equ 0xB4187E9EBF3E4D13
+tf_isofp:
+    push rbx
+    mov  ecx, [TF_ISO + 16*2048 + 80]
+    shl  rcx, 11
+    cmp  rcx, TF_ISOMAX
+    jbe  .n
+    mov  ecx, TF_ISOMAX
+.n: mov  edx, TF_ISO
+    lea  rdi, [rel tf_fpkey]
+    mov  esi, tf_fpkeyn
+    lea  rax, [rel tf_fp]
+    mov  [rel zh_out], rax
+    mov  qword [rel zh_olen], 16
+    call zh_phimix
+    lea  rsi, [rel tf_m_fp]
+    call sub_puts
+    xor  ecx, ecx
+.h: push rcx
+    lea  rdx, [rel tf_fp]
+    movzx ebx, byte [rdx + rcx]
+    mov  eax, ebx
+    shr  eax, 4
+    call .dig
+    mov  eax, ebx
+    and  eax, 15
+    call .dig
+    pop  rcx
+    inc  ecx
+    cmp  ecx, 16
+    jb   .h
+    mov  rax, TF_FP_LO
+    cmp  [rel tf_fp], rax
+    jne  .no
+    mov  rax, TF_FP_HI
+    cmp  [rel tf_fp + 8], rax
+    jne  .no
+    lea  rsi, [rel tf_m_fpok]
+    jmp  .m
+.no:lea  rsi, [rel tf_m_fpno]
+.m: call sub_puts
+    pop  rbx
+    ret
+.dig:
+    add  al, '0'
+    cmp  al, '9'
+    jbe  .d
+    add  al, 7
+.d: jmp  sub_putc
+
+; tf_inner: rsi = command for our OS inside TempleOS. It goes into the face's
+; reserved region; TempleOS is typed the one line that calls it and prints
+; what it said. eax = 0 if there is no kept face or no inner OS.
+tf_inner:
+    cmp  byte [rel vx_alive], 0
+    je   .nf
+    cmp  byte [rel tf_inn_ok], 0
+    je   .ni
+.sp:cmp  byte [rsi], ' '
+    jne  .c
+    inc  rsi
+    jmp  .sp
+.c: mov  edi, TF_GRAM + TF_INNER
+    mov  ecx, 4095
+.l: lodsb
+    stosb
+    test al, al
+    jz   .t
+    loop .l
+    mov  byte [rdi], 0
+.t: cmp  byte [rel tf_inn_def], 0      ; first time in this face: teach TempleOS
+    jne  .t2                             ; Hdgl("<command>"); for its own prompt
+    mov  byte [rel tf_inn_def], 1
+    lea  rsi, [rel tf_m_def]
+    call tf_type
+.t2:lea  rsi, [rel tf_m_call]
+    call tf_type
+    mov  eax, 1
+    ret
+.nf:lea  rsi, [rel tf_m_innf]
+    jmp  .m
+.ni:lea  rsi, [rel tf_m_inni]
+.m: call sub_puts
+    xor  eax, eax
+    ret
+
+; tf_say_out: after a share, a say frame the OS inside sealed goes on the
+; cable, twice, as it is (the words stay sealed with the inner OS's secret)
+tf_say_out:
+    mov  ecx, [rel tf_saylen]
+    jrcxz .x
+    mov  dword [rel tf_saylen], 0
+    mov  [rel say_pktlen], ecx
+    lea  rsi, [rel tf_sayq]
+    lea  rdi, [rel rf_plain]
+    rep  movsb
+    lea  rsi, [rel tf_m_said]
+    call sub_puts
+    call say_tx
+.x: ret
+
+; tf_load_inner: read our own OS (the build that runs inside TempleOS) from
+; the boot drive into TF_INNK, once per boot. eax = 1 if its mark is there.
+tf_load_inner:
+    mov  qword [OV_RXB + 16], TF_INNLBA
+    mov  word [OV_RXB + 24], TF_INNSEC
+    mov  byte [rel ov_ah], 0x42
+    call ov_disk_local
+    xor  eax, eax
+    cmp  byte [rel ov_cf], 0
+    jne  .x
+    mov  esi, OV_STAGE
+    mov  edi, TF_INNK
+    mov  ecx, TF_INNSEC * 128
+    rep  movsd
+    mov  rax, 'HDGLINN1'
+    cmp  [TF_INNK + 8], rax
+    sete al
+    movzx eax, al
+.x: mov  [rel tf_inn_ok], al
+    ret
+
 ; tf_prepare: the face body for TempleOS: memory, firmware, boot image.
 ; eax = 1 if ready.
 tf_prepare:
@@ -120,6 +251,16 @@ tf_prepare:
     cmp  ecx, 256
     jb   .iv
     mov  word [TF_GRAM + 0x413], 639     ; BDA: base memory in KB
+    mov  byte [rel tf_inn_def], 0
+    ; our OS inside it: a fresh copy in its reserved top 64 MB (a fresh face =
+    ; a fresh sandbox; a kept face keeps the sandbox's state)
+    cmp  byte [rel tf_inn_ok], 0
+    je   .ni
+    mov  esi, TF_INNK
+    mov  edi, TF_GRAM + TF_INNER + 0x100000
+    mov  ecx, TF_INNSEC * 128
+    rep  movsd
+.ni:
     ; El Torito boot catalog → boot image at 0000:7C00
     mov  eax, [TF_ISO + 17*2048 + 0x47]  ; catalog LBA
     shl  eax, 11
@@ -209,7 +350,18 @@ tf_cmd:
 .t0:call tf_type
     mov  ebx, 600
     jmp  .go
-.w4:cmp  dword [rsi], 'off' | (0 << 24)  ; "off": the whole screen back to the console
+.w4:cmp  dword [rsi], 'inne'             ; "inner [cmd]": our OS inside TempleOS runs cmd
+    jne  .w4b
+    cmp  byte [rsi + 4], 'r'
+    jne  .w4b
+    add  rsi, 5
+    call tf_inner
+    test eax, eax
+    jz   .x
+    mov  ebx, 3000
+    jmp  .go
+.w4b:
+    cmp  dword [rsi], 'off' | (0 << 24)  ; "off": the whole screen back to the console
     jne  .w3x
     call tf_view_off
     jmp  .x
@@ -263,7 +415,13 @@ tf_cmd:
     call tf_load_iso
     test eax, eax
     setnz byte [rel tf_iso_ok]
-    jnz  .iso
+    jz   .ld0
+    push rax
+    call tf_isofp
+    call tf_load_inner
+    pop  rax
+    jmp  .iso
+.ld0:
     lea  rsi, [rel tf_m_noiso]
     call sub_puts
     jmp  .x
@@ -277,7 +435,13 @@ tf_cmd:
     call sub_puts
     call tf_prepare
     test eax, eax
-    jnz  .prep
+    jz   .pp0
+    cmp  byte [rel tf_inn_ok], 0
+    je   .prep
+    lea  rsi, [rel tf_m_inn]
+    call sub_puts
+    jmp  .prep
+.pp0:
     lea  rsi, [rel tf_m_noboot]
     call sub_puts
     jmp  .x
@@ -343,6 +507,7 @@ tf_cmd:
 .rp:
     call vx_close
     mov  byte [rel tf_mode], 0
+    call tf_say_out
     xor  eax, eax
     cmp  dword [rel fs_body + FB_STATE], 2
     setne al
@@ -804,6 +969,10 @@ tf_io:
     je   .con
     cmp  edx, 0xEA
     je   .lat
+    cmp  edx, 0xEB
+    je   .sb
+    cmp  edx, 0xEC
+    je   .sc
     cmp  edx, 0x70
     je   .c70
     cmp  edx, 0x40
@@ -960,6 +1129,20 @@ tf_io:
 .lat:
     mov  eax, [rel sub_lattice]
     mov  [rel vx_g], al
+    jmp  .ok
+.sb:                                     ; a sealed say frame from the OS inside, byte by byte
+    mov  ecx, [rel tf_sayn]
+    cmp  ecx, 256
+    jae  .ok
+    mov  al, [rel vx_g]
+    lea  rdx, [rel tf_sayq]
+    mov  [rdx + rcx], al
+    inc  dword [rel tf_sayn]
+    jmp  .ok
+.sc:                                     ; frame complete: played on the cable after this share
+    mov  eax, [rel tf_sayn]
+    mov  [rel tf_saylen], eax
+    mov  dword [rel tf_sayn], 0
 .ok:mov  eax, 1
     ret
 
@@ -1048,7 +1231,7 @@ tf_fw:
     jne  .cf
     mov  word [r13], 15 * 1024           ; 1..16 MB in KB
     mov  word [rel vx_g + 8], 15 * 1024
-    mov  eax, (TF_GSIZE - 0x1000000) >> 16
+    mov  eax, (TF_INNER - 0x1000000) >> 16
     mov  [rel vx_g + 24], ax             ; BX: 64 KB blocks above 16 MB
     mov  [rel vx_g + 16], ax
     jmp  .x
@@ -1060,7 +1243,7 @@ tf_fw:
     add  rdi, rax
     add  rdi, TF_GRAM
     mov  ebx, [rel vx_g + 24]
-    cmp  ebx, 2
+    cmp  ebx, 3
     jae  .cf
     lea  rsi, [rel tf_e820]
     imul eax, ebx, 20
@@ -1068,7 +1251,7 @@ tf_fw:
     mov  ecx, 20
     rep  movsb
     inc  ebx
-    cmp  ebx, 2
+    cmp  ebx, 3
     jb   .e2
     xor  ebx, ebx
 .e2:mov  [rel vx_g + 24], rbx
@@ -1154,9 +1337,22 @@ tf_fw:
 tf_e820:
     dq 0, 0x9FC00
     dd 1
-    dq 0x100000, TF_GSIZE - 0x100000
+    dq 0x100000, TF_INNER - 0x100000
     dd 1
+    dq TF_INNER, TF_INNSZ                ; reserved: our OS lives here inside it
+    dd 2
 
+tf_fpkey:   db "TempleOS face release"
+tf_fpkeyn   equ $ - tf_fpkey
+tf_m_fp:    db "[templeos] ISO fingerprint ",0
+tf_m_fpok:  db ": the pinned TempleOS V5.03 release, immutable",10,0
+tf_m_fpno:  db ": NOT the pinned V5.03 release (the face still runs it; release ISO: see README)",10,0
+tf_m_def:   db 'U0 Hdgl(U8 *c=""){if (*c) StrCpy(0x1C000000,c);Call(0x1C100000);"%s",0x1C001000;}',0
+tf_m_call:  db 'Call(0x1C100000);"%s",0x1C001000;',0
+tf_m_innf:  db "[templeos] start the face first ('moire templeos'), then 'moire templeos inner <command>'",10,0
+tf_m_inni:  db "[templeos] no inner OS on this stick (LBA 1024): install a gate6y image or later",10,0
+tf_m_inn:   db "[templeos] our OS is in the face's reserved top 64 MB: 'moire templeos inner <command>' (after that TempleOS knows Hdgl(",34,"<command>",34,"); at its own prompt)",10,0
+tf_m_said:  db "[templeos] the OS inside TempleOS sealed a say frame: playing it on the cable twice",10,0
 tf_m0:      db "[templeos] TempleOS's own ISO as a face: substrate RAM, face firmware, every port an Omega node",10,0
 tf_m1:      db "[templeos] ISO node: ",0
 tf_m2:      db " sectors of 2048 bytes read from the boot drive (LBA 81920)",10,0
@@ -1189,6 +1385,12 @@ section .bss
 alignb 8
 tf_rsp_tmp: resq 1
 tf_iso_sec: resd 1
+tf_fp:      resq 2
+tf_sayn:    resd 1
+tf_saylen:  resd 1
+tf_sayq:    resb 256
+tf_inn_ok:  resb 1
+tf_inn_def: resb 1
 tf_vec:     resd 1
 tf_nports:  resd 1
 tf_ports:   resw 32

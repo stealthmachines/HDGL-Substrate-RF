@@ -264,6 +264,10 @@ say_cmd:
     mov  rsi, r12
     call say_send
     jmp  .x
+%elifdef HDGL_INNER
+    mov  rsi, r12
+    call say_hand
+    jmp  .x
 %else
     jmp  .help
 %endif
@@ -315,10 +319,16 @@ say_send:
     call sub_putdec
     mov  al, 10
     call sub_putc
+    pop  rbx
+; say_tx: the sealed frame in rf_plain (say_pktlen) played twice
+say_tx:
+    push rbx
+    mov  eax, [rel rf_plain + 4]         ; the frame's own number (ours, or the inner OS's)
+    mov  [rel say_txseq], eax
     mov  ebx, 2
 .tx:
     mov  byte [rel rf_custom], 1
-    mov  eax, [rel say_seq]
+    mov  eax, [rel say_txseq]
     lea  rdi, [rel say_arg]
     call rf_utoa
     mov  byte [rdi], 0
@@ -336,6 +346,35 @@ hear_cmd:                                ; rsi = line ("hear …")
     jmp  rf_recv_cmd
 %endif
 
+%ifdef HDGL_INNER
+; say_hand: inside the TempleOS face. The frame is sealed here, with this
+; OS's own secret, then handed byte by byte to the face's lattice port 0xEB
+; (0xEC = done); the OS outside the face plays it on the cable twice. The
+; outside never sees the words, only the sealed frame.
+say_hand:
+    push rbx
+    call say_init
+    call say_build
+    mov  ecx, [rel say_pktlen]
+    lea  rsi, [rel rf_plain]
+.o: lodsb
+    out  0xEB, al
+    loop .o
+    mov  al, 1
+    out  0xEC, al
+    mov  byte [rel rf_custom], 0
+    lea  rsi, [rel say_m_hand]
+    call sub_puts
+    mov  eax, [rel say_seq]
+    call sub_putdec
+    lea  rsi, [rel say_m_hand2]
+    call sub_puts
+    pop  rbx
+    ret
+%endif
+
+say_m_hand:  db "[say] sealed inside TempleOS as message #",0
+say_m_hand2: db ", handed to the lattice outside to play on the cable",10,0
 say_m_help:  db "say <words> | say key <secret> | say loop <words> | hear [secs] [mic]",10,0
 say_m_pub:   db "[say] no secret set yet: the key comes from the link's public secret, so anyone running this OS can read it. 'say key <secret>' on both ends",10,0
 say_m_key:   db "[say] secret set (the other end needs the same one)",10,0
@@ -356,6 +395,7 @@ say_ks:        resb SAY_SEALED
 say_plain:     resb SAY_SEALED + 4
 say_arg:       resb 16
 say_pktlen:    resd 1
+say_txseq:     resd 1
 say_from:      resd 1
 say_seq:       resd 1
 say_last_from: resd 1
