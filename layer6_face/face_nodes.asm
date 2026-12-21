@@ -91,8 +91,10 @@ kb_push:                                 ; al → the keyboard's queue
 .x: ret
 
 ms_push:                                 ; al → the mouse's queue: only while its
-    test byte [rel kb_cfg], 0x20         ; controller has the mouse port on
-    jnz  .x
+    test byte [rel kb_cfg], 0x20         ; controller has the mouse port on and
+    jnz  .x                              ; its own OS runs its controllers
+    cmp  byte [rel pic_base], 0x20
+    jb   .x
     movzx ecx, byte [rel ms_n]
     cmp  ecx, 16
     jae  .x
@@ -804,6 +806,7 @@ at_left:  resd 1
 at_chunk: resd 1
 at_src:   resq 1
 at_buf:   resb 512
+kb_kick:  resd 1
 kb_q:     resb 16
 ms_q:     resb 16
 ms_n:     resb 1
@@ -959,13 +962,19 @@ tf_tick:                                 ; one lattice tick of face time
     test byte [TF_HPET + 0x10], 1        ; its HPET runs on lattice ticks
     jz   .k
     add  qword [TF_HPET + 0xF0], TF_HPET_STEP
-.k: cmp  byte [rel ms_n], 0              ; mouse bytes waiting: its line again
-    je   .k0
+.k: cmp  byte [rel pic_base], 0x20        ; its own OS has set its controllers up:
+    jb   .k0                             ; bytes left waiting get their line again,
+    inc  dword [rel kb_kick]             ; every 32 ticks, so they drain (never
+    test dword [rel kb_kick], 31         ; while its firmware stubs, which read
+    jnz  .k0                             ; nothing, would take them)
+    cmp  byte [rel ms_n], 0
+    je   .kk
     or   word [rel tf_irq_pend], 0x1000
-.k0:cmp  byte [rel kb_n], 0              ; next key once the last one was read;
-    je   .k1                             ; bytes left waiting (answers it never
-    or   word [rel tf_irq_pend], 2       ; read) get its line again, so they drain
-    ret
+.kk:cmp  byte [rel kb_n], 0
+    je   .k0
+    or   word [rel tf_irq_pend], 2
+.k0:cmp  byte [rel kb_n], 0              ; next key once the last one was read
+    jne  .x
 .k1:
     mov  ecx, [rel tf_keyi]
     cmp  ecx, [rel tf_keyn]
