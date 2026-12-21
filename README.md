@@ -4,6 +4,30 @@ One bare-metal x86-64 image built from the HDGL repos: the Router64 boot
 chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
 layers as one flat payload. Built with `nasm` and `ld` only.
 
+## Status (2026-12-21, gate7l)
+
+What runs today, on the H81 Pro BTC and in QEMU:
+- **TempleOS is a face.** Its own released ISO (V5.03, pinned by phimix fingerprint 5B8B8D2E9C62E4BB134D3EBF9E7E18B4, shipped zipped in `release/`) boots to its desktop inside a VT-x face of this OS (`moire templeos new`). It stays a moire of the OS between commands.
+- **Our OS runs inside TempleOS** (`moire templeos inner <cmd>`, or `Hdgl("cmd");` at Temple's prompt). It has the same lattice, `say` comms out over the sound link, and `sql` to the store.
+- **Keyboard in TempleOS works** on the H81, both typed at the machine (live: Josef's USB keyboard typed `Dir;` and it ran) and sent from Windows (`moire templeos type`). Scroll Lock hands the keyboard back.
+- **Mouse in TempleOS: not yet.** The H81's BIOS carries the USB keyboard into the face but not the USB mouse. Next: the USB host controller through the hardware gate, with the mouse claimed by the user while Temple runs.
+- **Comms:** `say` (sealed frames, Hamming FEC) and the `zchg://` / `hdgl://` tunnel over tones, the 84-tone waterfall and static carriers. Decoded across real cables H81 <-> Windows.
+- **Overlord hatch** over Ethernet: installs, reboots, remote shell. No more USB re-flashing between versions.
+
+**All hardware is of the global lattice (gate7k).** Josef: "hence why all hardware, bequeathed unformatted disk space inexorably of the global lattice, unless claimed by user (you may utilize the full of my usb stick!)". Following the graph-free fabric (hdgl_fabric_6.26, hdgl_fabric_compute), Symbolic-Machine, and forum 1039/17 and 876/9:
+- one census at boot folds CPUID, BIOS memory and every PCI function into genome_fp, with phi_fold;
+- every hardware touch is one transform on Omega = (a,b), add only, and lands at a strand and octave taken from the pair. That covers every port, memory-mapped register, firmware disk call, CPUID and RDTSC, from this OS and from every TempleOS port exit;
+- a user's claim (Temple holds the keyboard/mouse while it runs) is the only exception.
+
+`hw` shows it all. The per-device Omega node approach (gate7f-7i, NODE 48) is retired.
+
+Not yet:
+- the runtime loader/shell and the store module still touch hardware directly;
+- gate7k is not yet benched on the H81. If its hatch is silent, flash gate7j;
+- the bequeathed stick space after the ISO (lattice store, Temple sandbox that survives power-off);
+- synesthesia routing (any route carries any other);
+- all cores, then global.
+
 ## What it is, at the macro level
 
 A whole computer, from power-on to radio, written as one stack of the HDGL
