@@ -506,6 +506,8 @@ td_cmd:
     je   .rs
     cmp  dword [rsi], 'chec'
     je   td_check
+    cmp  dword [rsi], 'trac'
+    je   ad_trshow
     ; a name: this private face's address (a-z, 0-9, up to 24)
     lea  rdi, [rel td_name]
     xor  ecx, ecx
@@ -893,6 +895,98 @@ ad_put:                                  ; al = next byte written
     mov  byte [rel ad_stat], 0x50
 .x: ret
 
+; ── ATA trace: what TempleOS says to its C: (the last 256 register writes and
+; status changes), `moire templeos disk trace` [clear]
+AD_TRN equ 256
+; ad_tr: ch = 'W'/'R', dx = port, al = value
+ad_tr:
+    push rbx
+    push rdi
+    mov  ebx, [rel ad_trn]
+    and  ebx, AD_TRN - 1
+    lea  rdi, [rel ad_trbuf]
+    lea  rdi, [rdi + rbx*4]
+    mov  [rdi], ch
+    mov  [rdi + 1], al
+    mov  [rdi + 2], dx
+    inc  dword [rel ad_trn]
+    pop  rdi
+    pop  rbx
+    ret
+
+ad_trshow:
+    push rbx
+    push r12
+    cmp  dword [rsi + 5], 'clea'
+    jne  .s
+    mov  dword [rel ad_trn], 0
+    mov  byte [rel ad_trlast], 0
+    lea  rsi, [rel ad_m_trc]
+    call sub_puts
+    jmp  .x
+.s: lea  rsi, [rel ad_m_tr]
+    call sub_puts
+    mov  eax, [rel ad_trn]
+    call sub_putdec
+    lea  rsi, [rel ad_m_tr2]
+    call sub_puts
+    mov  ebx, [rel ad_trn]               ; oldest kept
+    xor  r12d, r12d
+    cmp  ebx, AD_TRN
+    jbe  .z
+    lea  r12d, [rbx - AD_TRN]
+.z: cmp  r12d, ebx
+    jae  .x
+    mov  eax, r12d
+    and  eax, AD_TRN - 1
+    lea  rdx, [rel ad_trbuf]
+    lea  rdx, [rdx + rax*4]
+    lea  rdi, [rel ad_trline]
+    mov  al, [rdx]
+    stosb
+    mov  al, ' '
+    stosb
+    movzx eax, word [rdx + 2]
+    mov  ecx, 3
+    call .hx
+    mov  al, '='
+    stosb
+    movzx eax, byte [rdx + 1]
+    mov  ecx, 2
+    call .hx
+    mov  al, ' '
+    stosb
+    mov  byte [rdi], 0
+    lea  rsi, [rel ad_trline]
+    call sub_puts
+    inc  r12d
+    mov  eax, r12d
+    and  eax, 3
+    jnz  .z
+    lea  rsi, [rel ad_m_nl]
+    call sub_puts
+    jmp  .z
+.x: lea  rsi, [rel ad_m_nl]
+    call sub_puts
+    pop  r12
+    pop  rbx
+    ret
+.hx:                                     ; eax, ecx digits → rdi
+    push rbx
+    lea  ebx, [rcx*4 - 4]
+.hl:push rax
+    mov  cl, bl
+    shr  eax, cl
+    and  eax, 15
+    lea  rsi, [rel ad_hexd]
+    mov  al, [rsi + rax]
+    stosb
+    pop  rax
+    sub  ebx, 4
+    jns  .hl
+    pop  rbx
+    ret
+
 ; ad_io: port access to 0x1F0-0x1F7 / 0x3F6 (ebx = qualification, edx = port)
 ad_io:
     test ebx, 8
@@ -926,6 +1020,16 @@ ad_io:
     call ad_present
     jnz  .none
     movzx eax, byte [rel ad_stat]
+    cmp  al, [rel ad_trlast]             ; status as Temple sees it, when it changes
+    je   .ret
+    mov  [rel ad_trlast], al
+    push rcx
+    push rdx
+    mov  edx, 0x1F7
+    mov  ecx, 'R' << 8
+    call ad_tr
+    pop  rdx
+    pop  rcx
     jmp  .ret
 .none:
     mov  eax, 0xFFFFFFFF
@@ -954,6 +1058,14 @@ ad_io:
     ret
 .wr:
     TFN_OUTVAL
+    cmp  edx, 0x1F0                      ; data bytes: counted per sector, not traced
+    je   .wt
+    push rcx
+    mov  ecx, edx
+    mov  ch, 'W'
+    call ad_tr
+    pop  rcx
+.wt:
     cmp  edx, 0x3F6
     jne  .w1
     mov  [rel ad_ctl], al
@@ -1063,6 +1175,19 @@ ad_str:
     mov  eax, 1
     ret
 
+section .rodata
+ad_m_tr:   db "[temple C:] what TempleOS said to its disk (W port=value written, R 1F7=status it read when it changed); events: ",0
+ad_m_tr2:  db 10,0
+ad_m_trc:  db "[temple C:] trace cleared",0
+ad_m_nl:   db 10,0
+ad_hexd:   db "0123456789ABCDEF"
+section .bss
+alignb 4
+ad_trn:    resd 1
+ad_trbuf:  resd AD_TRN
+ad_trline: resb 32
+ad_trlast: resb 1
+section .text
 section .rodata
 td_l_probe:  db "sql stat",0
 td_l_open:   db "sql open josef-sandbox",0
