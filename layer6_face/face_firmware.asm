@@ -554,6 +554,15 @@ tf_cmd:
     lea  rsi, [rel tf_m_sqlans]          ; TempleOS shows the answer
     call tf_type
 .nq:
+    cmp  dword [rel td_nwait], 0         ; TempleOS never sends FLUSH CACHE: once
+    je   .nw                             ;   its writes stop for TD_IDLE rounds,
+    cmp  byte [rel td_loaded], 0
+    je   .nw
+    inc  dword [rel td_age]              ;   C: goes to the table by itself
+    cmp  dword [rel td_age], TD_IDLE
+    jb   .nw
+    mov  byte [rel td_flushgo], 1
+.nw:
     cmp  byte [rel td_flushgo], 0        ; C: asked to be written out (its flush,
     je   .nf                             ;   or enough waiting): pause, write, go on
     cmp  byte [rel vx_alive], 0

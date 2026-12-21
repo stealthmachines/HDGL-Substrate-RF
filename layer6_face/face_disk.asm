@@ -35,6 +35,7 @@ TD_SLOTS    equ 0x40000                  ; 262,144 sectors
 TD_SECTORS  equ 0x100000                 ; C: = 512 MB as TempleOS sees it
 TD_BATCH    equ 32                       ; rows per INSERT
 TD_WAITMAX  equ 4096
+TD_IDLE     equ 128                      ; face rounds with no new write → write C: out
 
 section .text
 
@@ -152,6 +153,7 @@ td_write:
     cmp  byte [TD_DFLAG + rax], 0
     jne  .x
     mov  byte [TD_DFLAG + rax], 1
+    mov  dword [rel td_age], 0
     mov  ecx, [rel td_nwait]
     mov  [TD_DLIST + rcx*4], eax
     inc  dword [rel td_nwait]
@@ -388,6 +390,7 @@ td_flush:
     push r12
     push r13
     mov  byte [rel td_flushgo], 0
+    mov  dword [rel td_age], 0
     cmp  dword [rel td_nwait], 0
     je   .x
     cmp  byte [rel td_loaded], 0
@@ -718,6 +721,10 @@ ad_command:                              ; al = command
     cmp  al, 0xC6                        ; set multiple, set features, init
     je   .ok                             ; parameters, recalibrate, idle,
     cmp  al, 0xEF                        ; standby, verify: nothing to do
+    je   .ok
+    cmp  al, 0x37                        ; set max address (ext): C: stays 512 MB,
+    je   .ok                             ;   TempleOS's ATAInit sends it each probe
+    cmp  al, 0xF9
     je   .ok
     cmp  al, 0x91
     je   .ok
@@ -1097,6 +1104,8 @@ td_plba:     resd 1
 td_pn:       resd 1
 td_loaded:   resb 1
 td_flushgo:  resb 1
+alignb 4
+td_age:      resd 1
 td_pdig:     resb 1
 alignb 8
 td_pbuf:     resb 512
