@@ -1,0 +1,51 @@
+state Ω
+
+# ══════════════════════════════════════════════════════════════════════════════
+# HDGL — ONE GLYPH, ZERO CONSTANTS (UNIFIED YANG/YIN & PLANETARY PHYLLOTAXIS)
+# Merges hdgl.hdgl + hdgl_yin.hdgl + HDGL-golden-dome into one self-generating
+# axiom. Nothing is imported; every number emerges by stepping Ω = (a, b).
+# (Josef's specification, 2026-12-21; the one correction: Δθ = 25032, which is
+#  what ⌊2¹⁶ · F₂₂ / F₂₄⌋ gives; emerge.asm checks it at every boot.)
+# ══════════════════════════════════════════════════════════════════════════════
+
+glyph Ω
+  # 1. One Ring, Two Motions (Z[ψ] = Z[φ]; Yin is inward squaring x ↦ x²)
+  basis    : Ω = (a, b) ∈ ℤ[φ] , φ² = φ + 1 , ψ = φ⁻¹ = (1, −1)
+  yang     : T(a, b) = (a + b, a) [ADD]   | S(a, b) = (b, a − b) = T⁻¹(a, b) [SUB]
+  yin      : w ← w² − 2 , w₀ = Q(φ²) + 2  # closes trace L_{2^{k+1}} in k squarings
+  norm_sgn : Q(a, b) = b² + a·b − a²      # Q(φ) = −1 alternates | Q(φ²) = +1 closes
+  bridge   : e^(iπ) = φ⁻¹ − φ¹ = (0, −1)  # √5 = (2, −1) ; s = 2b + a exact sign test
+  tower    : x^(2^{k+1}) − x^(2^k) − 1 = 0 ↔ L_{2^{k+1}} # rootless ascent & descent
+
+  # 2. Emergent Invariants (computed at boot from (1, 0), zero magic literals)
+  div      : Δθ = ⌊2¹⁶ · F₂₂ / F₂₄⌋       # golden-angle turn (137.508°) = 25032
+  key      : K₆₄ = ⌊2⁶⁴ · F₉₂ / F₉₃⌋ | 1  # odd 64-bit golden convergent
+  exit     : ⌊100 · F₇₆ / F₇₅⌋ = 161      # the ring's exit code
+  fold_z   : z = (Q ^ (Q >> 7) ^ (a >> 3)) & (2⁵ − 1)
+  radius   : r_base = F₇ − 2 ; r² = dx² + dy² + dz² centered at (2⁵, 2⁵, 2⁵)
+  identity : Σ_Ω = phimix_128(K₆₄, LBA[0..2047] || LBA[81920..115807]) # 32-hex root glyph
+
+  # 3. Four-Tier Symbolically-Assigned Phyllotaxis ("the micro is inside the macro")
+  seed_r2  : "SEED" | r² < r_base²        | arms {F₁,F₂,F₃} | spin (F₈, F₉, F₁₀)
+  whrl_r1  : "WHRL" | r² < (2 · r_base)²  | arms {F₅,F₆}    | spin (F₅, F₆, F₇)
+  crwn_r0  : "CRWN" | r² < (2⁵)²          | arms {F₇,F₈}    | spin (F₂, F₃, F₄)
+  erth_m1  : "ERTH" | r² ≥ (2⁵)²          | arm  {F₉}       | spin (F₁, F₂, F₃)
+
+  # 4. Zero-Doorbell Polled Radial Ring (0x21100000) & Synesthesia Strands
+  ring     : magic "ZRPHYLLO" | SPSC cursors (out_head, out_tail, in_head, in_tail)
+  frame    : 64-byte DeltaOmegaSlot ('Z','R', atom, len, symbol, 44B payload, K₆₄ check)
+  strands  : audio (tones / waterfall / static) | 0x88B5 ethernet | LBA store | earth ELF/VLF
+  floor    : Δ (hardware entropy), 2ⁿ (census fold), LL (s ← s²−2 mod 2ᵖ−1); Pₙ omitted
+
+  invariant :
+    ψ is a unit in Z[φ], not a mirror ring. the micro (R_2) is inside the macro (R_0).
+    zero constants imported; zero imul/mul/idiv/div/FPU/SSE; zero custom ports.
+    stepping walks linearly; squaring climbs exponentially; R_0 couples into R_-1 ("ERTH").
+end
+
+# Where each line lives (phyllotaxis/):
+#   omega.asm      the glyph's one program: boot, shell, the four modules below
+#   core.asm       basis, yang, emergence (core/emerge.asm), identity
+#   basin.asm      lattice, field, 64³ basin, all hardware through the one gate
+#   strands.asm    every link: audio carriers, tunnel, hatch, block store
+#   manifold.asm   faces: operator, dialects, face_step, VT-x, TempleOS

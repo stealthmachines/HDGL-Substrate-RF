@@ -20,14 +20,14 @@ $(B):
 
 # ── layers 0-6 payload (flat 64-bit, ORG 0x60000) ─────────────────────
 $(B)/substrate.bin: $(PH)/omega.asm $(SRC) | $(B)
-	$(NASM) -f bin -w-other -DHDGL_METAL $(if $(NO_OVERLORD),-DNO_OVERLORD) $(INC) $< -o $@
+	$(NASM) -f bin -w-other -DHDGL_METAL $(if $(NO_OVERLORD),-DNO_OVERLORD -DSTRAND_MASK=0x37,-DSTRAND_MASK=0x3F) $(INC) $< -o $@
 	@sz=$$(stat -c %s $@); max=$$(( $(SUB_SECTORS) * 512 )); \
 	  echo "  payload $$sz bytes (room $$max)"; test $$sz -le $$max
 
 # ── our OS inside the TempleOS face (flat 64-bit, ORG 0x21100000, LBA 1024):
 #    TempleOS runs it with Call(0x21100000); output at 0x21001000
 $(B)/inner.bin: $(PH)/omega.asm $(SRC) | $(B)
-	$(NASM) -f bin -w-other -DHDGL_INNER $(INC) $< -o $@
+	$(NASM) -f bin -w-other -DHDGL_INNER -DSTRAND_MASK=0x40 $(INC) $< -o $@
 	@sz=$$(stat -c %s $@); max=$$(( $(INNER_SECTORS) * 512 )); \
 	  echo "  inner OS $$sz bytes (room $$max)"; test $$sz -le $$max
 
@@ -100,3 +100,8 @@ $(B)/isofp: tests/isofp.asm $(PH)/strands/hdgl_delta.asm $(PH)/core/emerge.asm |
 identity: $(B)/hdgl_substrate_rf.img $(B)/isofp
 	@$(B)/isofp $(B)/hdgl_substrate_rf.img $(if $(ISO),$(ISO),/dev/null)
 .PHONY: identity
+
+# ── the whole manifold checked in one run
+gates: all $(B)/isofp
+	@sh tests/gate_suite.sh
+.PHONY: gates

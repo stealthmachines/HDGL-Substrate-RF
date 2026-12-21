@@ -41,6 +41,20 @@ BITS 64
 %endif
 %endif
 
+; STRAND_MASK: which strands this target carries (bit n = strand n; 0x40 =
+; only the ring, for the OS inside TempleOS). 0x3F crown payload, 0x37 the
+; sealed release without the hatch (strand 3), 0x40 the inner OS.
+%ifndef STRAND_MASK
+%define STRAND_MASK 0
+%endif
+%ifdef HDGL_METAL
+%ifdef NO_OVERLORD
+%if STRAND_MASK & 0x08
+%error "STRAND_MASK carries strand 3 (the hatch) but NO_OVERLORD leaves it out"
+%endif
+%endif
+%endif
+
 %ifdef HDGL_STANDALONE
 ; ── layer 0: the ring ────────────────────────────────────────────────────────
 ; Include the complete, verified Z[φ] substrate as-is.
@@ -105,86 +119,11 @@ section .text
 %endif
 %endmacro
 
-; ── layer 0 ──────────────────────────────────────────────────────────────────
-%define _start sub_ring_init
-%define syscall call sub_sys
-%include "hdgl.asm"
-%undef _start
-%undef syscall
-
-; ── layer 3 ──────────────────────────────────────────────────────────────────
-section .text
-%include "phi_lattice.asm"
-
-; ── layer 4 ──────────────────────────────────────────────────────────────────
-%define _start sub_flash_ladder
-%define syscall call sub_sys
-%define puts  flash_puts
-%define putn  flash_putn
-%define buf   flash_buf
-%include "ladder_min.asm"
-%undef _start
-%undef syscall
-%undef puts
-%undef putn
-%undef buf
-
-; ── layer 1 ──────────────────────────────────────────────────────────────────
-; The arith file's routines are local labels (.f4096_add …) written to be
-; %included under a host label; `f4096` is that host label.
-section .text
-%define F4096_INTEGER_ONLY
-f4096:
-%include "hdgl_float4096_arith.asm"
-
-; ── layer 2: field operator (fixed point) ───────────────────────────────────
-section .text
-%include "field.asm"
-
-; ── layer 5: phi_pool basin ─────────────────────────────────────────────────
-section .text
-%include "phi_pool_kuramoto.asm"
-
-; ── layer 6: face operator + C64 / Alpine dialects + shell glue ─────────────
-section .text
-%include "face_operator.asm"
-%include "faces.asm"
-%include "face_shell.asm"
-
-; ── layer 8: ΔΩ packets + octave-ladder modem ────────────────────────────────
-section .text
-%include "hdgl_delta.asm"
-%include "rf_ladder_modem.asm"
-%include "rf_static.asm"
-%include "rf_wf.asm"
-%include "rf_shell.asm"
-%include "say.asm"
-%include "tunnel.asm"
-%include "face_step.asm"
-
-; ── phyllotaxis: constants grown from (1,0), the volume's one identity ─────
-section .text
-%include "emerge.asm"
-
-; ── layer 7: soundcard DMA (bare metal only: port I/O and MMIO) ─────────────
-%ifdef HDGL_METAL
-section .text
-%include "hw_gate.asm"
-%include "cores.asm"
-%include "hdgl_audio_dma.asm"
-%include "audio_shell.asm"
-%include "usb_xhci.asm"
-%ifndef NO_OVERLORD
-%include "overlord.asm"
-%include "bios_store.asm"
-%include "storage.asm"
-%endif
-%include "vmx_probe.asm"
-%include "vmx_face.asm"
-%ifndef NO_OVERLORD
-%include "face_firmware.asm"
-%endif
-%endif
+; ── the manifold: four modules around the one glyph Ω ──────────────────────
+%include "core.asm"                     ; Z[φ] ring, precision, ladder, emergence
+%include "basin.asm"                    ; lattice, field, basin, all hardware
+%include "strands.asm"                  ; every link: audio, tunnel, hatch, store
+%include "manifold.asm"                 ; faces: operator, dialects, VT-x, TempleOS
 
 ; ════════════════════════════════════════════════════════════════════════════
 ; the seam: sub_run_layer / sub_sys / output
