@@ -36,6 +36,7 @@ TD_SECTORS  equ 0x100000                 ; C: = 512 MB as TempleOS sees it
 TD_BATCH    equ 32                       ; rows per INSERT
 TD_WAITMAX  equ 4096
 TD_IDLE     equ 128                      ; face rounds with no new write → write C: out
+TD_SLICE    equ 512                      ; rows per write-out piece (one face round at most)
 
 section .text
 
@@ -384,22 +385,53 @@ td_parse:
     pop  rax
     ret
 
-; td_flush: every waiting sector to the table (call with no face session open)
+; td_flush: every waiting sector to the table, piece by piece (call with no
+; face session open). The hatch is answered between statements.
 td_flush:
-    push rbx
-    push r12
-    push r13
-    mov  byte [rel td_flushgo], 0
-    mov  dword [rel td_age], 0
-    cmp  dword [rel td_nwait], 0
+    push rcx
+.l: cmp  dword [rel td_nwait], 0
     je   .x
     cmp  byte [rel td_loaded], 0
     je   .x
+    mov  ecx, TD_SLICE
+    call td_flush_n
+    jmp  .l
+.x: mov  byte [rel td_flushgo], 0
+    pop  rcx
+    ret
+
+; td_flush_n: ecx = rows at most, taken from the end of the waiting list.
+; What is left stays waiting with td_flushgo set, so the face loop writes the
+; next piece one round later: a round never holds the core for the whole
+; backlog (gate8h: the H81 went silent for 30 s inside one `type` line).
+td_flush_n:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  byte [rel td_flushgo], 0
+    mov  dword [rel td_age], 0
+    mov  r14d, [rel td_nwait]            ; end of this piece
+    test r14d, r14d
+    jz   .x
+    cmp  byte [rel td_loaded], 0
+    je   .x
+    mov  r12d, r14d
+    sub  r12d, ecx
+    jae  .s0
+    xor  r12d, r12d
+.s0:mov  r15d, r12d                      ; start: what stays waiting
+    mov  eax, r14d
+    sub  eax, r12d
+    mov  edx, r14d
+    mov  cx, BB_FLUSH0
+    call bb_ev
+    call bb_out
     lea  rsi, [rel td_l_begin]
     lea  rax, [rel td_null]
     call td_sql
-    xor  r12d, r12d                      ; index in the waiting list
-.st:cmp  r12d, [rel td_nwait]
+.st:cmp  r12d, r14d
     jae  .end
     mov  rdi, TD_SQL                     ; one INSERT of up to TD_BATCH rows
     lea  rsi, [rel td_l_ins]
@@ -410,7 +442,7 @@ td_flush:
     call td_cpy
     xor  r13d, r13d
 .row:
-    cmp  r12d, [rel td_nwait]
+    cmp  r12d, r14d
     jae  .run
     cmp  r13d, TD_BATCH
     jae  .run
@@ -447,15 +479,36 @@ td_flush:
     mov  rsi, TD_SQL
     lea  rax, [rel td_null]
     call td_sql
+    OVTICK                               ; the hatch stays answered
+    mov  eax, r12d                       ; black box: rows of this piece done,
+    sub  eax, r15d                       ;   the store's sector writes so far
+    mov  edx, [BB_RAM + BB_WR]
+    mov  cx, BB_STMT
+    call bb_ev
+    inc  dword [rel td_nst]
+    test dword [rel td_nst], 7
+    jnz  .st
+    call bb_out
     jmp  .st
 .end:
     lea  rsi, [rel td_l_commit]
     lea  rax, [rel td_null]
     call td_sql
-    mov  eax, [rel td_nwait]
+    mov  eax, r14d
+    sub  eax, r15d
     add  [rel td_saved], eax
-    mov  dword [rel td_nwait], 0
-.x: pop  r13
+    mov  [rel td_nwait], r15d
+    test r15d, r15d
+    jz   .ok
+    mov  byte [rel td_flushgo], 1        ; more: the next round
+.ok:mov  eax, r15d
+    mov  edx, [BB_RAM + BB_WR]
+    mov  cx, BB_FLUSH1
+    call bb_ev
+    call bb_out
+.x: pop  r15
+    pop  r14
+    pop  r13
     pop  r12
     pop  rbx
     ret
@@ -508,6 +561,10 @@ td_cmd:
     je   td_check
     cmp  dword [rsi], 'trac'
     je   ad_trshow
+    cmp  dword [rsi], 'last'             ; the black box: previous boot
+    je   bb_cmd
+    cmp  word [rsi], 'bo'                ; this boot
+    je   bb_cmd
     ; a name: this private face's address (a-z, 0-9, up to 24)
     lea  rdi, [rel td_name]
     xor  ecx, ecx
@@ -686,6 +743,7 @@ ad_range:
     ret
 
 ad_command:                              ; al = command
+    mov  [rel ad_cmdb], al
     mov  byte [rel ad_err], 0
     mov  byte [rel ad_ext], 0
     cmp  al, 0xEC
@@ -750,6 +808,15 @@ ad_command:                              ; al = command
     mov  byte [rel ad_cnt], 0xFF
     jmp  .ok
 .fl:mov  byte [rel td_flushgo], 1
+    push rcx
+    push rdx
+    mov  cl, BB_ATA
+    mov  ch, [rel ad_cmdb]
+    mov  eax, [rel td_nwait]
+    xor  edx, edx
+    call bb_ev
+    pop  rdx
+    pop  rcx
     jmp  .ok
 .max:
     mov  eax, TD_SECTORS - 1
@@ -777,6 +844,8 @@ ad_command:                              ; al = command
     mov  byte [rel ad_ext], 1
 .rd:call ad_range
     jc   .idnf
+    mov  al, [rel ad_cmdb]
+    call bb_ata
     mov  eax, [rel ad_lba]
     lea  rdi, [rel ad_buf]
     call td_read
@@ -786,6 +855,8 @@ ad_command:                              ; al = command
     mov  byte [rel ad_ext], 1
 .wr:call ad_range
     jc   .idnf
+    mov  al, [rel ad_cmdb]
+    call bb_ata
     mov  byte [rel ad_mode], 2
 .drq:
     mov  dword [rel ad_pos], 0
@@ -917,7 +988,7 @@ ad_tr:
 ad_trshow:
     push rbx
     push r12
-    cmp  dword [rsi + 5], 'clea'
+    cmp  dword [rsi + 6], 'clea'           ; "trace clear" (was +5: never matched)
     jne  .s
     mov  dword [rel ad_trn], 0
     mov  byte [rel ad_trlast], 0
@@ -985,6 +1056,363 @@ ad_trshow:
     sub  ebx, 4
     jns  .hl
     pop  rbx
+    ret
+
+; ── black box: what the face and its C: did last, kept through a reset ──────
+; The ATA trace above lives in this OS's RAM and goes when the machine is
+; reset, and a freeze inside one `moire templeos` line takes it with it. The
+; black box keeps the last BB_N events twice:
+;   RAM   BB_RAM (free RAM, not cleared at boot): every event as it happens;
+;         if the reset leaves RAM as it was, the next boot finds it whole
+;   stick 9 sectors at BB_LBA (bequeathed space between the Temple save and
+;         the block store), two slots used in turn by boot number, written
+;         whenever no face session is open: each line's start, each piece of
+;         C: write-out (start, every 8 statements, end), each line's end
+;   moire templeos disk last   the previous boot's box (RAM if it was kept,
+;                              else the stick's last copy)
+;   moire templeos disk box    this boot's box so far
+; Event (16 bytes): what, x, n (commands folded into the line), a, b, t
+; (TSC >> 20, ~0.3 ms on the H81). ATA reads/writes that continue the last
+; one fold into it, so a long copy is one line.
+BB_RAM      equ 0x36F00000               ; header 64 B + ring BB_N × 16 B
+BB_PREV     equ 0x36F02000               ; the previous boot's RAM box, copied at init
+BB_N        equ 256
+BB_SEC      equ 9                        ; 64 + 4096 bytes in sectors
+BB_LBA      equ 121760                   ; slots 121760 and 121776 (16 sectors each)
+BB_SEQ      equ 8                        ; header: u32 boot number
+BB_CNT      equ 12                       ;   u32 events ever
+BB_RD       equ 16                       ;   u32 store sectors read
+BB_WR       equ 20                       ;   u32 store sectors written
+BB_LLBA     equ 24                       ;   u32 last store LBA
+BB_LAST     equ 32                       ;   u32 last event
+BB_ROUND    equ 36                       ;   u32 face round of the line
+BB_T0       equ 40                       ;   u32 t at this boot's first line
+BB_BOOT     equ 1                        ; what: a = boot number
+BB_LINE     equ 2                        ;   a = first 4 characters of the line
+BB_RND      equ 3                        ;   a = round, b = C: sectors waiting
+BB_FLUSH0   equ 4                        ;   a = rows in this piece, b = waiting
+BB_STMT     equ 5                        ;   a = rows done, b = store sectors written
+BB_FLUSH1   equ 6                        ;   a = rows still waiting, b = sectors written
+BB_ATA      equ 7                        ;   x = command, a = LBA, b = sectors
+BB_END      equ 8                        ;   a = rounds run, b = exits (low 32)
+
+; bb_init: once per boot, before the first face line (no face session open)
+bb_init:
+    cmp  byte [rel bb_on], 0
+    jne  .r
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    mov  byte [rel bb_ramok], 0
+    mov  rax, [rel bb_magic]
+    cmp  [BB_RAM], rax                   ; the last boot's box, if RAM kept it
+    jne  .sk
+    mov  esi, BB_RAM
+    mov  edi, BB_PREV
+    mov  ecx, BB_SEC * 64
+    rep  movsq
+    mov  byte [rel bb_ramok], 1
+.sk:xor  ebx, ebx                        ; the stick's newest boot number
+    xor  edx, edx
+.sl:lea  eax, [rdx*8]
+    lea  eax, [BB_LBA + rax*2]
+    mov  ecx, 1
+    lea  rdi, [rel bb_hbuf]
+    push rdx
+    call disk_read
+    pop  rdx
+    test eax, eax
+    jnz  .sn
+    mov  rax, [rel bb_magic]
+    cmp  [rel bb_hbuf], rax
+    jne  .sn
+    mov  eax, [rel bb_hbuf + BB_SEQ]
+    cmp  eax, ebx
+    jbe  .sn
+    mov  ebx, eax
+.sn:inc  edx
+    cmp  edx, 2
+    jb   .sl
+    mov  [rel bb_lastseq], ebx
+    cmp  byte [rel bb_ramok], 0          ; RAM's copy counts only if it is
+    je   .fr                             ;   at least as new as the stick's
+    cmp  [BB_PREV + BB_SEQ], ebx
+    jae  .fr
+    mov  byte [rel bb_ramok], 0
+.fr:mov  edi, BB_RAM                     ; this boot's box
+    mov  ecx, BB_SEC * 64
+    xor  eax, eax
+    rep  stosq
+    mov  rax, [rel bb_magic]
+    mov  [BB_RAM], rax
+    lea  eax, [rbx + 1]
+    cmp  byte [rel bb_ramok], 0
+    je   .sq
+    mov  eax, [BB_PREV + BB_SEQ]
+    inc  eax
+.sq:mov  [BB_RAM + BB_SEQ], eax
+    call hw_rdtsc
+    shrd eax, edx, 20
+    mov  [BB_RAM + BB_T0], eax
+    mov  byte [rel bb_on], 1
+    mov  eax, [BB_RAM + BB_SEQ]
+    xor  edx, edx
+    mov  cx, BB_BOOT
+    call bb_ev
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+.r: ret
+
+; bb_ev: cl = what, ch = x, eax = a, edx = b (all registers kept)
+bb_ev:
+    cmp  byte [rel bb_on], 0
+    je   .r
+    push rax
+    push rbx
+    push rdx
+    push rdi
+    mov  ebx, [BB_RAM + BB_CNT]
+    and  ebx, BB_N - 1
+    shl  ebx, 4
+    lea  rdi, [BB_RAM + 64 + rbx]
+    mov  [rdi], cx
+    mov  word [rdi + 2], 1
+    mov  [rdi + 4], eax
+    mov  [rdi + 8], edx
+    movzx eax, cl
+    mov  [BB_RAM + BB_LAST], eax
+    call hw_rdtsc
+    shrd eax, edx, 20
+    mov  [rdi + 12], eax
+    inc  dword [BB_RAM + BB_CNT]
+    pop  rdi
+    pop  rdx
+    pop  rbx
+    pop  rax
+.r: ret
+
+; bb_ata: al = ATA command, ad_lba / ad_left = its range
+bb_ata:
+    cmp  byte [rel bb_on], 0
+    je   .r
+    push rax
+    push rcx
+    push rdx
+    push rdi
+    mov  ch, al
+    mov  edi, [BB_RAM + BB_CNT]
+    test edi, edi
+    jz   .nw
+    dec  edi
+    and  edi, BB_N - 1
+    shl  edi, 4
+    add  edi, BB_RAM + 64
+    cmp  byte [rdi], BB_ATA
+    jne  .nw
+    cmp  [rdi + 1], ch
+    jne  .nw
+    mov  eax, [rdi + 4]
+    add  eax, [rdi + 8]
+    cmp  eax, [rel ad_lba]
+    jne  .nw
+    mov  eax, [rel ad_left]              ; it continues the last one: fold
+    add  [rdi + 8], eax
+    inc  word [rdi + 2]
+    jmp  .x
+.nw:mov  eax, [rel ad_lba]
+    mov  edx, [rel ad_left]
+    mov  cl, BB_ATA
+    call bb_ev
+.x: pop  rdi
+    pop  rdx
+    pop  rcx
+    pop  rax
+.r: ret
+
+; bb_out: the box to the stick (only with no face session open)
+bb_out:
+    cmp  byte [rel bb_on], 0
+    je   .r
+    cmp  byte [rel vx_on], 0
+    jne  .r
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    mov  eax, [BB_RAM + BB_SEQ]
+    and  eax, 1
+    shl  eax, 4
+    add  eax, BB_LBA
+    mov  ecx, BB_SEC
+    mov  esi, BB_RAM
+    call disk_write
+    pop  r11
+    pop  r10
+    pop  r9
+    pop  r8
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+.r: ret
+
+; bb_cmd: rsi → "last" or "box"
+bb_cmd:
+    push rbx
+    push r12
+    push r13
+    call bb_init
+    cmp  dword [rsi], 'box' | (0 << 24)
+    je   .now
+    cmp  word [rsi], 'bo'
+    je   .now
+    cmp  byte [rel bb_ramok], 0
+    je   .stk
+    lea  rsi, [rel bb_m_ram]
+    call sub_puts
+    mov  ebx, BB_PREV
+    jmp  .show
+.stk:
+    mov  eax, [rel bb_lastseq]
+    test eax, eax
+    jz   .none
+    and  eax, 1
+    shl  eax, 4
+    add  eax, BB_LBA
+    mov  ecx, BB_SEC
+    mov  edi, BB_PREV + 0x2000           ; the stick's copy beside it
+    call disk_read
+    test eax, eax
+    jnz  .none
+    mov  rax, [rel bb_magic]
+    cmp  [BB_PREV + 0x2000], rax
+    jne  .none
+    lea  rsi, [rel bb_m_stk]
+    call sub_puts
+    mov  ebx, BB_PREV + 0x2000
+    jmp  .show
+.now:
+    lea  rsi, [rel bb_m_now]
+    call sub_puts
+    mov  ebx, BB_RAM
+.show:
+    lea  rsi, [rel bb_m_h1]              ; header
+    call sub_puts
+    mov  eax, [rbx + BB_SEQ]
+    call sub_putdec
+    lea  rsi, [rel bb_m_h2]
+    call sub_puts
+    mov  eax, [rbx + BB_CNT]
+    call sub_putdec
+    lea  rsi, [rel bb_m_h3]
+    call sub_puts
+    mov  eax, [rbx + BB_RD]
+    call sub_putdec
+    lea  rsi, [rel bb_m_h4]
+    call sub_puts
+    mov  eax, [rbx + BB_WR]
+    call sub_putdec
+    lea  rsi, [rel bb_m_h5]
+    call sub_puts
+    mov  eax, [rbx + BB_LLBA]
+    call sub_putdec
+    lea  rsi, [rel bb_m_h6]
+    call sub_puts
+    mov  eax, [rbx + BB_ROUND]
+    call sub_putdec
+    lea  rsi, [rel bb_m_h7]
+    call sub_puts
+    mov  eax, [rbx + BB_LAST]
+    call bb_name
+    lea  rsi, [rel ad_m_nl]
+    call sub_puts
+    mov  r12d, [rbx + BB_CNT]            ; oldest kept .. newest
+    xor  r13d, r13d
+    cmp  r12d, BB_N
+    jbe  .z
+    lea  r13d, [r12 - BB_N]
+.z: cmp  r13d, r12d
+    jae  .x
+    mov  eax, r13d
+    and  eax, BB_N - 1
+    shl  eax, 4
+    lea  rdi, [rbx + 64 + rax]
+    mov  al, ' '
+    call sub_putc
+    mov  al, ' '
+    call sub_putc
+    mov  eax, [rdi + 12]                 ; t since this boot's first line
+    sub  eax, [rbx + BB_T0]
+    call sub_putdec
+    mov  al, ' '
+    call sub_putc
+    movzx eax, byte [rdi]
+    call bb_name
+    cmp  byte [rdi], BB_LINE
+    jne  .ev
+    mov  al, ' '
+    call sub_putc
+    lea  rsi, [rel bb_tmp]               ; the line's first word
+    mov  eax, [rdi + 4]
+    mov  [rsi], eax
+    mov  byte [rsi + 4], 0
+    call sub_puts
+    jmp  .nl
+.ev:cmp  byte [rdi], BB_ATA
+    jne  .ab
+    lea  rsi, [rel bb_m_cmd]
+    call sub_puts
+    movzx eax, byte [rdi + 1]
+    call sub_puthex32
+    lea  rsi, [rel bb_m_n]
+    call sub_puts
+    movzx eax, word [rdi + 2]
+    call sub_putdec
+.ab:lea  rsi, [rel bb_m_a]
+    call sub_puts
+    mov  eax, [rdi + 4]
+    call sub_putdec
+    lea  rsi, [rel bb_m_b]
+    call sub_puts
+    mov  eax, [rdi + 8]
+    call sub_putdec
+.nl:lea  rsi, [rel ad_m_nl]
+    call sub_puts
+    inc  r13d
+    jmp  .z
+.none:
+    lea  rsi, [rel bb_m_none]
+    call sub_puts
+.x: pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+bb_name:                                 ; eax = what → its name printed
+    push rsi
+    cmp  eax, BB_END
+    jbe  .k
+    xor  eax, eax
+.k: lea  rsi, [rel bb_names]
+    shl  eax, 3
+    add  rsi, rax
+    call sub_puts
+    pop  rsi
     ret
 
 ; ad_io: port access to 0x1F0-0x1F7 / 0x3F6 (ebx = qualification, edx = port)
@@ -1203,6 +1631,35 @@ ad_trn:    resd 1
 ad_trbuf:  resd AD_TRN
 ad_trline: resb 32
 ad_trlast: resb 1
+ad_cmdb:   resb 1
+section .rodata
+align 8
+bb_magic:  db "ZRBLKBOX"
+bb_names:  db "?",0,0,0,0,0,0,0, "boot",0,0,0,0, "line",0,0,0,0, "round",0,0,0
+           db "flush",0,0,0, "stmt",0,0,0,0, "flushed",0, "ata",0,0,0,0,0, "end",0,0,0,0,0
+bb_m_ram:  db "[black box] the previous boot, from RAM (the reset kept it)",10,0
+bb_m_stk:  db "[black box] the previous boot, from the stick (its last copy there)",10,0
+bb_m_now:  db "[black box] this boot so far",10,0
+bb_m_none: db "[black box] nothing kept from the previous boot",10,0
+bb_m_h1:   db "  boot #",0
+bb_m_h2:   db ", events ",0
+bb_m_h3:   db ", store sectors read ",0
+bb_m_h4:   db " written ",0
+bb_m_h5:   db ", last store LBA ",0
+bb_m_h6:   db ", face round ",0
+bb_m_h7:   db ", last event ",0
+bb_m_cmd:  db " cmd ",0
+bb_m_n:    db " folded ",0
+bb_m_a:    db " a=",0
+bb_m_b:    db " b=",0
+section .bss
+alignb 4
+bb_lastseq: resd 1
+bb_tmp:     resb 8
+bb_on:      resb 1
+bb_ramok:   resb 1
+alignb 8
+bb_hbuf:    resb 512
 section .text
 section .rodata
 td_l_probe:  db "sql stat",0
@@ -1245,6 +1702,8 @@ td_plba:     resd 1
 td_pn:       resd 1
 td_loaded:   resb 1
 td_flushgo:  resb 1
+alignb 4
+td_nst:      resd 1
 alignb 4
 td_age:      resd 1
 td_pdig:     resb 1

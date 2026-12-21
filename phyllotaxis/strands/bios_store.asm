@@ -115,6 +115,7 @@ sv_read:
     push rax
     push rcx
     movzx ecx, cl
+    call bb_sr
     call disk_read
     pop  rcx
     pop  rax
@@ -123,10 +124,26 @@ sv_write:
     push rax
     push rcx
     movzx ecx, cl
+    call bb_sw
     call disk_write
     pop  rcx
     pop  rax
     ret
+
+; the black box counts the store's own sector reads and writes (eax = LBA,
+; ecx = sectors), so a freeze inside a write-out shows how far it got
+bb_sr:
+    cmp  byte [rel bb_on], 0
+    je   .r
+    add  [BB_RAM + BB_RD], ecx
+    mov  [BB_RAM + BB_LLBA], eax
+.r: ret
+bb_sw:
+    cmp  byte [rel bb_on], 0
+    je   .r
+    add  [BB_RAM + BB_WR], ecx
+    mov  [BB_RAM + BB_LLBA], eax
+.r: ret
 
 ; bs_read: eax = LBA, ecx = sectors (≤ 512), rdi = buffer → eax = 0 ok
 bs_read:

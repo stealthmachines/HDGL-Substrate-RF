@@ -31,7 +31,8 @@ TF_INNSZ    equ 0x04000000
 TF_INNLBA   equ 1024                     ; the inner OS on the stick (64 KB at most)
 TF_INNSEC   equ 128
 TF_INNK     equ 0x0E000000               ; substrate RAM: the inner OS kept from this boot's read
-TF_SLICE    equ 0x40000                  ; preemption timer per share
+TF_TYPE_ROUNDS equ 600                   ; `moire templeos type`: face rounds, then it returns
+TF_SLICE    equ 0x40000                 ; preemption timer per share
 TF_FW       equ 0xF0000                  ; firmware stubs (guest physical)
 TF_PD3      equ 0x0CC9000                ; EPT: guest 3..4 GB
 TF_PTFEC    equ 0x0CCA000
@@ -354,6 +355,17 @@ tf_cmd:
     push r12
     push r13
     mov  byte [rel tf_full], 0
+    call bb_init                         ; the black box (once per boot)
+    mov  rax, rsi                        ;   this line's first word, on the stick
+.bw:cmp  byte [rax], ' '                 ;   before anything runs
+    jne  .bv
+    inc  rax
+    jmp  .bw
+.bv:mov  eax, [rax]
+    xor  edx, edx
+    mov  cx, BB_LINE
+    call bb_ev
+    call bb_out
     xor  r13d, r13d                      ; 1: start a fresh face
     mov  ebx, -1
 .sp:cmp  byte [rsi], ' '
@@ -374,7 +386,7 @@ tf_cmd:
     jne  .t0
     inc  rsi
 .t0:call tf_type
-    mov  ebx, 600
+    mov  ebx, TF_TYPE_ROUNDS             ; it returns after these rounds
     jmp  .go
 .w4:cmp  dword [rsi], 'inne'             ; "inner [cmd]": our OS inside TempleOS runs cmd
     jne  .w4b
@@ -578,7 +590,8 @@ tf_cmd:
     cmp  byte [rel vx_alive], 0
     je   .nf
     call vx_close
-    call td_flush
+    mov  ecx, TD_SLICE                   ; one piece per round (the rest next round)
+    call td_flush_n
     mov  byte [rel tf_mode], 1
     mov  byte [rel vx_keep], 1
     lea  rdi, [rel fs_body]
@@ -588,6 +601,14 @@ tf_cmd:
     jz   .done
 .nf:
     inc  r12d
+    mov  [BB_RAM + BB_ROUND], r12d       ; black box: where the line is
+    test r12d, 63
+    jnz  .nb
+    mov  eax, r12d
+    mov  edx, [rel td_nwait]
+    mov  cx, BB_RND
+    call bb_ev
+.nb:
     test r12d, 15                        ; its screen, in place, as it changes
     jnz  .nv
     call tf_view
@@ -615,6 +636,11 @@ tf_cmd:
     call vx_close
     mov  byte [rel tf_mode], 0
     call td_flush                        ; C: into the table whenever the face stops
+    mov  eax, r12d                       ; black box: the line ran to its end
+    mov  edx, [rel fs_body + FB_STEPS]
+    mov  cx, BB_END
+    call bb_ev
+    call bb_out
     call tf_say_out
     call tf_sql_out
     xor  eax, eax
