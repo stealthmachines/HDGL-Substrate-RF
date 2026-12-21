@@ -47,26 +47,17 @@ tf_load_iso:
     push rbx
     push r12
     push r13
-    mov  al, [0x7FD7]
-    mov  [OV_RXB + 15], al
-    mov  [rel ov_drive], al
     xor  r12d, r12d                      ; 512-byte sectors loaded
     mov  r13d, 128                       ; first: 64 KB: PVD, boot record, catalog, boot image
-.l:
-    lea  rax, [r12 + TF_ISO_LBA]
-    mov  [OV_RXB + 16], rax
-    mov  [OV_RXB + 24], r13w
-    mov  byte [rel ov_ah], 0x42
-    call ov_disk_local
-    cmp  byte [rel ov_cf], 0
-    jne  .end
-    mov  esi, OV_STAGE
+.l:                                      ; through the boot disk's STORAGE node
+    lea  eax, [r12 + TF_ISO_LBA]
+    mov  ecx, r13d
     mov  edi, r12d
     shl  edi, 9
     add  edi, TF_ISO
-    mov  ecx, r13d
-    shl  ecx, 7                          ; dwords
-    rep  movsd
+    call om_read
+    test eax, eax
+    jnz  .end
     add  r12d, r13d
     cmp  r12d, 128
     jne  .sz
@@ -244,18 +235,14 @@ tf_say_out:
 
 ; tf_load_inner: read our own OS (the build that runs inside TempleOS) from
 ; the boot drive into TF_INNK, once per boot. eax = 1 if its mark is there.
-tf_load_inner:
-    mov  qword [OV_RXB + 16], TF_INNLBA
-    mov  word [OV_RXB + 24], TF_INNSEC
-    mov  byte [rel ov_ah], 0x42
-    call ov_disk_local
-    xor  eax, eax
-    cmp  byte [rel ov_cf], 0
-    jne  .x
-    mov  esi, OV_STAGE
+tf_load_inner:                           ; through the STORAGE node
+    mov  eax, TF_INNLBA
+    mov  ecx, TF_INNSEC
     mov  edi, TF_INNK
-    mov  ecx, TF_INNSEC * 128
-    rep  movsd
+    call om_read
+    test eax, eax
+    mov  eax, 0
+    jnz  .x
     mov  rax, 'HDGLINN1'
     cmp  [TF_INNK + 8], rax
     sete al

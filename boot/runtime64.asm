@@ -1881,6 +1881,11 @@ runtime_entry:
     call .sh_strcmp_word
     test eax, eax
     jz   .cmd_sql_no
+    call .sub_present                   ; with the payload, sql goes to its
+    jne  .sql_own                       ;   STORAGE Omega node (any boot disk)
+    xor  eax, eax
+    ret
+.sql_own:
     push rsi
     mov  rax, 0xF00000
     cmp  dword [rax], 'HSQL'
@@ -1925,11 +1930,6 @@ runtime_entry:
     jmp  rax                            ; returns EAX to the dispatcher
 .sql_noata:
     pop  rsi
-    call .sub_present                   ; the payload reaches the disk through
-    jne  .sql_na                        ;   the firmware instead (bios_store)
-    xor  eax, eax
-    ret
-.sql_na:
     mov  rsi, .sh_sql_noata
     call .com1_str
     mov  eax, 1

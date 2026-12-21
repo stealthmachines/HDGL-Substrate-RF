@@ -1,85 +1,98 @@
 ; ============================================================================
-; bios_store.asm — the HDGL-SQL store on any boot disk (USB stick included).
+; bios_store.asm — the boot disk as an Omega node (HDGL-fabric class STORAGE)
 ;
-; The store module (store/hdgl_store.asm, LBA 2048, run at 0xF00000) reaches
-; the disk only through its vector at 0xEFF000: send, disk_read, disk_write,
-; disk_flush. The runtime fills it with legacy IDE/ATA PIO routines, so on a
-; machine with no IDE channel (the H81 booting from USB) `sql` used to stop
-; at "no IDE/ATA disk channel". Here the payload fills the same vector with
-; routines that go through the firmware's own disk service (INT 13h AH=42h /
-; 43h on the boot drive, through the Overlord hatch's long→real→long thunk),
-; which reaches whatever the machine booted from.
+; Nothing in this OS reads or writes the disk by itself any more: the
+; HDGL-SQL store, the TempleOS ISO node and the inner OS's image all go
+; through one node of the runtime's Omega graph (0x200000, router64 /
+; HDGL-fabric layout, 128 bytes a node):
 ;
-; Contract (as the runtime's): disk_read  eax = LBA, cl = count, rdi = buffer
-;                              disk_write eax = LBA, cl = count, rsi = buffer
-;                              disk_flush (nothing to do: INT 13h writes through)
-; All registers kept.
+;   NODE(48) = 0x201800   identity 48   type 10 STORAGE   subtype = backend
+;   state 3 READY   parent = IO node (3)   data0 = the machine's drive number
+;   transform = 0x000A0000 (T_BLOCK)
+;   +80 read  (eax = LBA, ecx = sectors ≤ 512, rdi = buffer) → eax = 0 ok
+;   +88 write (eax = LBA, ecx = sectors ≤ 512, rsi = buffer) → eax = 0 ok
+;   +96 flush
+;
+; Backend today: subtype 2 = the firmware's disk service (INT 13h AH=42h /
+; 43h, through the hatch's long→real→long thunk), which reaches whatever the
+; machine booted from: USB stick, SATA, IDE. A later backend (our own xHCI
+; mass-storage, AHCI) only fills the same three slots; no user changes.
+;
+; The store module's vector (0xEFF000: send, read, write, flush; cl = count)
+; is pointed at small adapters onto the node.
 ; ============================================================================
 
 BS_MOD      equ 0xF00000                 ; where the store module runs
 BS_VEC      equ 0xEFF000
+OM_STORE    equ 0x200000 + 48 * 128      ; NODE(48): the boot disk
+OM_T_STORAGE equ 10
 
 section .text
 
-; bs_init: at boot (after the runtime set +64): `sql` goes through bs_sql
+; bs_init: at boot. The node goes into the graph; `sql` goes through it.
 bs_init:
+    mov  rdi, OM_STORE
+    xor  eax, eax
+    mov  ecx, 16
+    rep  stosq
+    mov  rdi, OM_STORE
+    mov  qword [rdi + 0], 48
+    mov  word  [rdi + 8], OM_T_STORAGE
+    mov  word  [rdi + 10], 2             ; backend: firmware disk service
+    mov  qword [rdi + 16], 3             ; READY
+    mov  qword [rdi + 32], 0x200180      ; parent: IO
+    mov  qword [rdi + 56], 0x000A0000    ; T_BLOCK
+    movzx eax, byte [0x7FD7]
+    mov  [rdi + 72], rax                 ; data0: drive
+    lea  rax, [rel bs_read]
+    mov  [rdi + 80], rax
+    lea  rax, [rel bs_write]
+    mov  [rdi + 88], rax
+    lea  rax, [rel bs_flush]
+    mov  [rdi + 96], rax
     mov  rax, [rel sub_sqlcall]
     mov  [rel bs_rt], rax
     lea  rax, [rel bs_sql]
     mov  [rel sub_sqlcall], rax
     ret
 
-; bs_sql: rsi = "sql …" line. With an IDE channel, the runtime's own path;
-; without one, the module is read and driven through the firmware's disk.
+; om_read / om_write: the node's own ops, for every user in this OS
+om_read:
+    jmp  [OM_STORE + 80]
+om_write:
+    jmp  [OM_STORE + 88]
+
+; bs_sql: rsi = "sql …" line. The module is read through the node once,
+; its vector pointed at the node, then it runs the line.
 bs_sql:
     cmp  byte [rel bs_on], 0
     jne  .go
-    mov  dx, 0x1F7                       ; a legacy IDE channel there?
-    in   al, dx
-    cmp  al, 0xFF
-    je   .bios
-    mov  rax, [rel bs_rt]
-    test rax, rax
-    jz   .bios
-    jmp  rax
-.bios:
     cmp  qword [BS_VEC], 0               ; the console: the payload's sink
     jne  .vs
     lea  rax, [rel rf_sink]
     mov  [BS_VEC], rax
-.vs:lea  rax, [rel bs_read]
+.vs:lea  rax, [rel sv_read]
     mov  [BS_VEC + 8], rax
-    lea  rax, [rel bs_write]
+    lea  rax, [rel sv_write]
     mov  [BS_VEC + 16], rax
     lea  rax, [rel bs_flush]
     mov  [BS_VEC + 24], rax
     push rsi
     mov  eax, 2048                       ; the module: first sector holds its length
+    mov  ecx, 1
     mov  rdi, BS_MOD
-    mov  cl, 1
-    call bs_read
+    call om_read
     cmp  dword [BS_MOD], 'HSQL'
     jne  .miss
     mov  ecx, [BS_MOD + 4]
     dec  ecx
     jz   .ld
-    mov  eax, 2049
-    add  rdi, 512
-.rl:push rcx                             ; the rest, up to 64 sectors a call
-    cmp  ecx, 64
-    jbe  .rc
-    mov  ecx, 64
-.rc:push rcx
-    call bs_read
-    pop  rcx
-    add  eax, ecx
-    shl  ecx, 9
-    add  rdi, rcx
-    shr  ecx, 9
-    mov  edx, ecx
-    pop  rcx
-    sub  ecx, edx
-    jnz  .rl
+    cmp  ecx, 512
+    jbe  .n
+    mov  ecx, 512
+.n: mov  eax, 2049
+    mov  rdi, BS_MOD + 512
+    call om_read
 .ld:pop  rsi
     mov  byte [rel bs_on], 1
     push rsi
@@ -95,9 +108,26 @@ bs_sql:
     mov  eax, 1
     ret
 
-; bs_read: eax = LBA, cl = count (≤ 64), rdi = buffer
-bs_read:
+; sv_read / sv_write: the store module's contract (cl = count, all kept)
+sv_read:
     push rax
+    push rcx
+    movzx ecx, cl
+    call om_read
+    pop  rcx
+    pop  rax
+    ret
+sv_write:
+    push rax
+    push rcx
+    movzx ecx, cl
+    call om_write
+    pop  rcx
+    pop  rax
+    ret
+
+; bs_read: eax = LBA, ecx = sectors (≤ 512), rdi = buffer → eax = 0 ok
+bs_read:
     push rcx
     push rdx
     push rsi
@@ -107,7 +137,7 @@ bs_read:
     push r10
     push r11
     mov  r9, rdi
-    movzx r10d, cl
+    mov  r10d, ecx
     call bs_setup
     mov  byte [rel ov_ah], 0x42
     call ov_disk_local
@@ -118,9 +148,8 @@ bs_read:
     rep  movsd
     jmp  bs_pop
 
-; bs_write: eax = LBA, cl = count (≤ 64), rsi = buffer
+; bs_write: eax = LBA, ecx = sectors (≤ 512), rsi = buffer → eax = 0 ok
 bs_write:
-    push rax
     push rcx
     push rdx
     push rsi
@@ -129,10 +158,9 @@ bs_write:
     push r9
     push r10
     push r11
-    movzx r10d, cl
+    mov  r10d, ecx
     push rax
     mov  edi, OV_STAGE
-    mov  ecx, r10d
     shl  ecx, 7
     rep  movsd
     pop  rax
@@ -140,6 +168,7 @@ bs_write:
     mov  byte [rel ov_ah], 0x43
     call ov_disk_local
 bs_pop:
+    movzx eax, byte [rel ov_cf]
     pop  r11
     pop  r10
     pop  r9
@@ -148,21 +177,22 @@ bs_pop:
     pop  rsi
     pop  rdx
     pop  rcx
-    pop  rax
+    ret
 bs_flush:
+    xor  eax, eax
     ret
 
 bs_setup:                                ; eax = LBA, r10d = count → the request
     mov  [OV_RXB + 16], rax
     mov  dword [OV_RXB + 20], 0
     mov  [OV_RXB + 24], r10w
-    mov  dl, [0x7FD7]                    ; the boot drive
+    mov  rdx, [OM_STORE + 72]            ; the node's drive
     mov  [rel ov_drive], dl
     mov  [OV_RXB + 15], dl
     ret
 
 section .rodata
-bs_m_on:   db "[store] no IDE channel here: HDGL-SQL reads and writes the boot disk through the firmware (INT 13h)",10,0
+bs_m_on:   db "[store] HDGL-SQL on the boot disk through its Omega node (NODE 48, STORAGE)",10,0
 bs_m_miss: db "sql: no store module on this disk (sectors 2048+)",10,0
 
 section .bss

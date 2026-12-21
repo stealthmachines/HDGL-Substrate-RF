@@ -105,7 +105,7 @@ IDE/legacy mode.
 | `tunnel serve [n]` / `tunnel name <name> <value>` / `tunnel mic` / `tunnel loop <url>` | answer n requests; publish a name; listen on the mic jack; the whole round trip in software |
 | `rf get [n]` | Layer 8: reads row n back out of HDGL-SQL, decodes its ΔΩ packet and compares with block n |
 | `rf regs` | the `/dev/rf_audio`-style register view: MAGIC, F0, RATE, BAUD, BPS, SNR, LOCK, OK, BAD, UNDER, LEN, ATOM, TXSYM, RXSYM, OFFSET |
-| `sql …` | the HDGL-SQL store (v0.6 asm, metal build, loaded from LBA 2048 on first use). With a legacy IDE channel it writes by ATA PIO; without one (USB stick, AHCI) through the firmware's disk service (INT 13h), so it works on the H81's stick. `sql open <secret>` first |
+| `sql …` | the HDGL-SQL store (v0.6 asm, metal build, loaded from LBA 2048 on first use), on the boot disk through its Omega node (NODE 48, STORAGE: the only way anything in this OS reaches the disk; backend today = the firmware disk service, so any boot disk works, the H81 USB stick included). `sql open <secret>` first |
 | `substrate` | all boot checks (L0, L1, L2, L3, L4, L6) |
 | `moire templeos …` | the TempleOS face and our OS inside it: see "TempleOS face" below |
 
