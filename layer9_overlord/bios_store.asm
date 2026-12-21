@@ -1,125 +1,42 @@
 ; ============================================================================
-; bios_store.asm — the boot disk as an Omega node (HDGL-fabric class STORAGE)
+; bios_store.asm — the boot disk, of the global lattice
 ;
-; Nothing in this OS reads or writes the disk by itself any more: the
-; HDGL-SQL store, the TempleOS ISO node and the inner OS's image all go
-; through one node of the runtime's Omega graph (0x200000, router64 /
-; HDGL-fabric layout, 128 bytes a node):
+; Josef: "all hardware, unformatted disk space inexorably of the global
+; lattice, unless claimed by user". The disk is no node and no driver: every
+; sector call is one touch through the hardware gate (hw_gate.asm: hw_disk =
+; the single transform on Omega, strand S− read / S+ write, rung = LBA), then
+; the firmware's disk service carries it out (INT 13h AH=42h/43h through the
+; hatch's long→real→long thunk), so whatever the machine booted from works:
+; USB stick, SATA, IDE. A user's claim on a sector range refuses the
+; lattice's own calls there.
 ;
-;   NODE(48) = 0x201800   identity 48   type 10 STORAGE   subtype = backend
-;   state 3 READY   parent = IO node (3)   data0 = the machine's drive number
-;
-; As HDGL-fabric does it (SUITE.hdgl, hdgl_complete.hdgl's store glyph):
-; a request is a TRANSFORM applied to the node, Omega_n+1 = T(Omega_n).
-; The user writes the request into the node (+80 LBA, +88 sectors ≤ 512,
-; +96 buffer), sets +56 transform = T_STORE_READ_FRAME or
-; T_STORE_WRITE_FRAME and state 1 (REQUEST), and steps the node (om_step).
-; The node's backend (subtype) carries it out: state 4 EXECUTED, +104 the
-; result (0 ok), then the node rests at 3 READY. Nobody calls a driver.
-;
-; Backend today: subtype 2 = the firmware's disk service (INT 13h AH=42h /
-; 43h, through the hatch's long→real→long thunk), which reaches whatever the
-; machine booted from: USB stick, SATA, IDE. A later backend (our own xHCI
-; mass-storage, AHCI) only fills the same three slots; no user changes.
-;
-; The store module's vector (0xEFF000: send, read, write, flush; cl = count)
-; is pointed at small adapters onto the node.
+; Users: the HDGL-SQL store (its vector 0xEFF000: send, read, write, flush;
+; cl = count), the TempleOS ISO and the inner OS image (face_firmware).
 ; ============================================================================
 
 BS_MOD      equ 0xF00000                 ; where the store module runs
 BS_VEC      equ 0xEFF000
-OM_STORE    equ 0x200000 + 48 * 128      ; NODE(48): the boot disk
-OM_T_STORAGE equ 10
-T_STORE_READ_FRAME  equ 0x000A0001
-T_STORE_WRITE_FRAME equ 0x000A0002
 
 section .text
 
-; bs_init: at boot. The node goes into the graph; `sql` goes through it.
+; bs_init: at boot. `sql` comes here.
 bs_init:
-    mov  rdi, OM_STORE
-    xor  eax, eax
-    mov  ecx, 16
-    rep  stosq
-    mov  rdi, OM_STORE
-    mov  qword [rdi + 0], 48
-    mov  word  [rdi + 8], OM_T_STORAGE
-    mov  word  [rdi + 10], 2             ; backend: firmware disk service
-    mov  qword [rdi + 16], 3             ; READY
-    mov  qword [rdi + 32], 0x200180      ; parent: IO
-    movzx eax, byte [0x7FD7]
-    mov  [rdi + 72], rax                 ; data0: drive
-    mov  rdx, 0x200180                   ; into IO's child chain, as router64
-    mov  rax, [rdx + 40]                 ;   links its PCI nodes
-    test rax, rax
-    jnz  .sib
-    mov  [rdx + 40], rdi
-    jmp  .linked
-.sib:
-    cmp  rax, rdi                        ; already there (bs_init twice)
-    je   .linked
-    cmp  qword [rax + 48], 0
-    je   .end
-    mov  rax, [rax + 48]
-    jmp  .sib
-.end:
-    mov  [rax + 48], rdi
-.linked:
     mov  rax, [rel sub_sqlcall]
     mov  [rel bs_rt], rax
     lea  rax, [rel bs_sql]
     mov  [rel sub_sqlcall], rax
     ret
 
-; om_read / om_write: a request put into NODE 48 and the node stepped.
-; eax = LBA, ecx = sectors, rdi (read) / rsi (write) = buffer → eax = 0 ok
-om_read:
-    mov  [OM_STORE + 96], rdi
-    mov  qword [OM_STORE + 56], T_STORE_READ_FRAME
-    jmp  om_req
-om_write:
-    mov  [OM_STORE + 96], rsi
-    mov  qword [OM_STORE + 56], T_STORE_WRITE_FRAME
-om_req:
-    mov  [OM_STORE + 80], eax
-    mov  dword [OM_STORE + 84], 0
-    mov  [OM_STORE + 88], ecx
-    mov  dword [OM_STORE + 92], 0
-    mov  qword [OM_STORE + 16], 1        ; REQUEST
-    push rdi
-    mov  rdi, OM_STORE
-    call om_step
-    pop  rdi
-    mov  rax, [OM_STORE + 104]
-    ret
+; disk_read / disk_write: eax = LBA, ecx = sectors (≤ 512), rdi (read) /
+; rsi (write) = buffer → eax = 0 ok. Each firmware call inside is one touch
+; through the gate (ov_disk), the same as the hatch's own disk opcodes.
+disk_read:
+    jmp  bs_read
+disk_write:
+    jmp  bs_write
 
-; om_step: rdi = a STORAGE node in state REQUEST → its transform, by its
-; backend (subtype 2 = firmware disk service); EXECUTED, then READY.
-om_step:
-    cmp  qword [rdi + 16], 1
-    jne  .x
-    push rcx
-    push rsi
-    push rdi
-    mov  eax, [rdi + 80]
-    mov  ecx, [rdi + 88]
-    mov  rsi, [rdi + 96]
-    cmp  qword [rdi + 56], T_STORE_WRITE_FRAME
-    je   .w
-    mov  rdi, rsi
-    call bs_read
-    jmp  .d
-.w: call bs_write
-.d: pop  rdi
-    pop  rsi
-    pop  rcx
-    mov  [rdi + 104], rax
-    mov  qword [rdi + 16], 4             ; EXECUTED
-    mov  qword [rdi + 16], 3             ; at rest: READY
-.x: ret
-
-; bs_sql: rsi = "sql …" line. The module is read through the node once,
-; its vector pointed at the node, then it runs the line.
+; bs_sql: rsi = "sql …" line. The module is read once, its vector pointed
+; at disk_read/disk_write, then it runs the line.
 bs_sql:
     cmp  byte [rel bs_on], 0
     jne  .go
@@ -137,7 +54,7 @@ bs_sql:
     mov  eax, 2048                       ; the module: first sector holds its length
     mov  ecx, 1
     mov  rdi, BS_MOD
-    call om_read
+    call disk_read
     cmp  dword [BS_MOD], 'HSQL'
     jne  .miss
     mov  ecx, [BS_MOD + 4]
@@ -148,7 +65,7 @@ bs_sql:
     mov  ecx, 512
 .n: mov  eax, 2049
     mov  rdi, BS_MOD + 512
-    call om_read
+    call disk_read
 .ld:pop  rsi
     mov  byte [rel bs_on], 1
     push rsi
@@ -169,7 +86,7 @@ sv_read:
     push rax
     push rcx
     movzx ecx, cl
-    call om_read
+    call disk_read
     pop  rcx
     pop  rax
     ret
@@ -177,7 +94,7 @@ sv_write:
     push rax
     push rcx
     movzx ecx, cl
-    call om_write
+    call disk_write
     pop  rcx
     pop  rax
     ret
@@ -242,13 +159,13 @@ bs_setup:                                ; eax = LBA, r10d = count → the reque
     mov  [OV_RXB + 16], rax
     mov  dword [OV_RXB + 20], 0
     mov  [OV_RXB + 24], r10w
-    mov  rdx, [OM_STORE + 72]            ; the node's drive
+    movzx edx, byte [0x7FD7]             ; the drive the machine booted from
     mov  [rel ov_drive], dl
     mov  [OV_RXB + 15], dl
     ret
 
 section .rodata
-bs_m_on:   db "[store] HDGL-SQL on the boot disk through its Omega node (NODE 48, STORAGE)",10,0
+bs_m_on:   db "[store] HDGL-SQL on the boot disk (every sector one touch on the lattice)",10,0
 bs_m_miss: db "sql: no store module on this disk (sectors 2048+)",10,0
 
 section .bss

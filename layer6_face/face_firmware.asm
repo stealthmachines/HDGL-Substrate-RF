@@ -49,13 +49,13 @@ tf_load_iso:
     push r13
     xor  r12d, r12d                      ; 512-byte sectors loaded
     mov  r13d, 128                       ; first: 64 KB: PVD, boot record, catalog, boot image
-.l:                                      ; through the boot disk's STORAGE node
+.l:                                      ; through the hardware gate
     lea  eax, [r12 + TF_ISO_LBA]
     mov  ecx, r13d
     mov  edi, r12d
     shl  edi, 9
     add  edi, TF_ISO
-    call om_read
+    call disk_read
     test eax, eax
     jnz  .end
     add  r12d, r13d
@@ -235,11 +235,11 @@ tf_say_out:
 
 ; tf_load_inner: read our own OS (the build that runs inside TempleOS) from
 ; the boot drive into TF_INNK, once per boot. eax = 1 if its mark is there.
-tf_load_inner:                           ; through the STORAGE node
+tf_load_inner:                           ; through the hardware gate
     mov  eax, TF_INNLBA
     mov  ecx, TF_INNSEC
     mov  edi, TF_INNK
-    call om_read
+    call disk_read
     test eax, eax
     mov  eax, 0
     jnz  .x
@@ -509,6 +509,8 @@ tf_cmd:
     mov  dword [rel fs_body + FB_STATE], 0
     call tf_view_on
     mov  byte [rel tf_stop], 0
+    mov  cl, HW_FACE                     ; the machine's keyboard/mouse: claimed
+    call hw_claim_kbd                    ;   for the face's user while it runs
     call tf_phys_on
     xor  r12d, r12d
 .t:
@@ -549,6 +551,7 @@ tf_cmd:
     cmp  dword [rel fs_body + FB_STATE], 2
     jne  .t
 .done:
+    call hw_release_kbd                  ; Scroll Lock / stop: of the lattice again
     call tf_view
     cmp  byte [rel tf_quiet], 0          ; a fresh face: end its loader's dot line first
     jne  .dq
@@ -801,18 +804,18 @@ tf_exc:
 ; (the machine's RTC, waited past its own update so the face never sees one)
 tf_wallclock:
     push rcx
-    mov  edx, 100000
+    mov  ecx, 100000
 .w: mov  al, 0x0A
-    out  0x70, al
-    in   al, 0x71
+    HWOUT 0x70, al
+    HWIN al, 0x71
     test al, 0x80
     jz   .r
-    dec  edx
+    dec  ecx
     jnz  .w
 .r: pop  rcx
     mov  al, cl
-    out  0x70, al
-    in   al, 0x71
+    HWOUT 0x70, al
+    HWIN al, 0x71
     ret
 
 tf_skip:
@@ -828,7 +831,7 @@ tf_cpuid:
     call tf_skip
     mov  eax, [rel vx_g]
     mov  ecx, [rel vx_g + 8]
-    cpuid
+    call hw_cpuid
     cmp  dword [rel vx_g], 1
     jne  .s
     btr  ecx, 5                          ; no VMX inside the face
@@ -894,7 +897,7 @@ tf_rdmsr:
     mov  ecx, [rel vx_g + 8]
     cmp  ecx, 0x10
     jne  .v
-    rdtsc
+    call hw_rdtsc
     shl  rdx, 32
     or   rax, rdx
     jmp  .r
@@ -1008,6 +1011,26 @@ tf_cr:
 tf_io:
     mov  edx, 0x6400
     vmread rbx, rdx
+    push r9                              ; the face's touch: the same transform
+    push r10                             ;   on Omega (its own port view, key
+    push r11                             ;   bit 47), strand by direction
+    mov  r11d, ebx
+    shr  r11d, 16
+    mov  r10, HWK_PORT | (1 << 47)
+    or   r11, r10
+    mov  r10, [rel vx_g]
+    xor  r9d, r9d
+    test ebx, 8
+    jnz  .fin
+    inc  r9d
+.fin:
+    mov  al, [rel hw_who]
+    mov  byte [rel hw_who], HW_FACE
+    call hw_T
+    mov  [rel hw_who], al
+    pop  r11
+    pop  r10
+    pop  r9
     call tf_skip
     mov  edx, ebx
     shr  edx, 16

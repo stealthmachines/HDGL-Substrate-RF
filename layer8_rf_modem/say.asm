@@ -32,7 +32,11 @@ say_init:
     jne  .x
     mov  byte [rel say_ready], 1
     call rf_sh_init
+%ifdef HDGL_METAL
+    call hw_rdtsc                        ; this boot's sender id
+%else
     rdtsc                                ; this boot's sender id
+%endif
     mov  ecx, eax
     shr  rdx, 3
     add  ecx, edx

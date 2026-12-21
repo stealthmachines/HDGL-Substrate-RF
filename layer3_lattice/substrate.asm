@@ -163,6 +163,7 @@ section .text
 ; ── layer 7: soundcard DMA (bare metal only: port I/O and MMIO) ─────────────
 %ifdef HDGL_METAL
 section .text
+%include "hw_gate.asm"
 %include "hdgl_audio_dma.asm"
 %include "audio_shell.asm"
 %ifndef NO_OVERLORD
@@ -171,7 +172,6 @@ section .text
 %endif
 %include "vmx_probe.asm"
 %include "vmx_face.asm"
-%include "omega_genome.asm"
 %ifndef NO_OVERLORD
 %include "face_firmware.asm"
 %endif
@@ -704,6 +704,7 @@ sub_boot:
     lea  rsi, [rel m_sum2]
     call sub_puts
 %ifdef HDGL_METAL
+    call hw_census                       ; all hardware folded into genome_fp
 %ifndef NO_OVERLORD
     call bs_init                         ; sql on any boot disk (firmware path)
     call ov_init                         ; Overlord hatch: open at boot when
@@ -728,6 +729,13 @@ sub_dispatch:
     jmp  .done
 .free:
 %ifdef HDGL_METAL
+    lea  rdi, [rel c_hw]
+    call sub_word
+    test eax, eax
+    jz   .fhw
+    call hw_cmd
+    jmp  .done
+.fhw:
 %ifndef NO_OVERLORD
     lea  rdi, [rel c_overlord]
     call sub_word
@@ -1116,6 +1124,7 @@ c_substrate: db "substrate",0
 c_c64:       db "c64",0
 c_moire:     db "moire",0
 c_sql:       db "sql",0
+c_hw:        db "hw",0
 c_alpine:    db "alpine",0
 c_overlord:  db "overlord",0
 c_vmx:       db "vmx",0

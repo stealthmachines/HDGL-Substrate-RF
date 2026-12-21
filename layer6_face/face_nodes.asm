@@ -132,11 +132,15 @@ kb_pop:
 ; runs (the 8042, or the firmware's USB legacy emulation of it). Scroll Lock
 ; gives the keyboard back to this OS (tf_stop = 1).
 tf_phys:
-    in   al, 0x64
+    mov  byte [rel hw_who], HW_FACE      ; touching it for the face's user
+    call .t
+    mov  byte [rel hw_who], HW_LATTICE
+    ret
+.t: HWIN al, 0x64
     test al, 1
     jz   .x
     mov  ah, al
-    in   al, 0x60
+    HWIN al, 0x60
     test ah, 0x20
     jnz  .m
     cmp  al, 0x46                        ; Scroll Lock down: leave the face
@@ -154,25 +158,32 @@ tf_phys:
 
 ; tf_phys_on: the machine's mouse streams (aux enabled, default 3-byte packets)
 tf_phys_on:
+    mov  byte [rel hw_who], HW_FACE
+    call .on
+    mov  byte [rel hw_who], HW_LATTICE
+    ret
+.on:
     call .w
     mov  al, 0xA8                        ; enable aux
-    out  0x64, al
+    HWOUT 0x64, al
     call .w
     mov  al, 0xD4
-    out  0x64, al
+    HWOUT 0x64, al
     call .w
     mov  al, 0xF4                        ; mouse: data reporting on
-    out  0x60, al
+    HWOUT 0x60, al
     mov  ecx, 200000                     ; its ack, dropped
-.a: in   al, 0x64
+.a:
+    HWIN al, 0x64
     test al, 1
     jz   .an
-    in   al, 0x60
+    HWIN al, 0x60
     ret
 .an:loop .a
     ret
 .w: mov  ecx, 100000
-.wl:in   al, 0x64
+.wl:
+    HWIN al, 0x64
     test al, 2
     jz   .wx
     loop .wl

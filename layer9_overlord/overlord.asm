@@ -117,15 +117,15 @@ ov_init:
     mov  rax, r12
     call au_map_mmio
     ; reset (CR 0x37 bit 4), poll
-    mov  byte [r12 + 0x37], 0x10
+    HWST 8, [r12 + 0x37], 0x10
     mov  ecx, 1000000
 .r:
-    test byte [r12 + 0x37], 0x10
+    HWTEST 8, [r12 + 0x37], 0x10
     jz   .rd
     dec  ecx
     jnz  .r
 .rd:
-    and  dword [r12 + 0xF0], 0xFFF7FFFF  ; MISC: RXDV_GATED_EN off
+    HWRMW and, 32, [r12 + 0xF0], 0xFFF7FFFF  ; MISC: RXDV_GATED_EN off
     ; PHY: ALDPS off (page 0x0A43, reg 0x10 bit 2), back to page 0
     mov  ecx, 0x1F
     mov  edx, 0x0A43
@@ -139,13 +139,13 @@ ov_init:
     mov  ecx, 0x1F
     xor  edx, edx
     call ov_mdio_w
-    or   dword [r12 + 0x44], 0x0E        ; RCR: my MAC, multicast, broadcast
+    HWRMW or, 32, [r12 + 0x44], 0x0E        ; RCR: my MAC, multicast, broadcast
     ; MAC for the console
     lea  rsi, [rel ov_m_up]
     call sub_puts
     xor  ebx, ebx
 .mac:
-    movzx eax, byte [r12 + rbx]
+    HWLDZX 8, eax, [r12 + rbx]
     call ov_hex2
     inc  ebx
     cmp  ebx, 6
@@ -177,9 +177,10 @@ ov_mdio_w:                               ; ecx = reg, edx = value
     or   ecx, 0x80000000
     movzx edx, dx
     or   ecx, edx
-    mov  [rax + 0x60], ecx
+    HWST 32, [rax + 0x60], ecx
     mov  ecx, 1000000
-.p: test dword [rax + 0x60], 0x80000000
+.p:
+    HWTEST 32, [rax + 0x60], 0x80000000
     jz   .d
     dec  ecx
     jnz  .p
@@ -187,9 +188,10 @@ ov_mdio_w:                               ; ecx = reg, edx = value
 ov_mdio_r:                               ; ecx = reg → eax
     mov  rdx, [rel ov_mmio]
     shl  ecx, 16
-    mov  [rdx + 0x60], ecx
+    HWST 32, [rdx + 0x60], ecx
     mov  ecx, 1000000
-.p: mov  eax, [rdx + 0x60]
+.p:
+    HWLD 32, eax, [rdx + 0x60]
     test eax, 0x80000000
     jnz  .d
     dec  ecx
@@ -213,8 +215,8 @@ ov_hex2:                                 ; al → two hex digits
 ov_arm_rx:                               ; RX off, fresh ring, RX on
     push rcx
     mov  rdx, [rel ov_mmio]
-    and  byte  [rdx + 0x37], 0xF7        ; RX off while the ring is rebuilt
-    mov  word  [rdx + 0x3C], 0           ; no interrupts (polled machine)
+    HWRMW and, 8, [rdx + 0x37], 0xF7        ; RX off while the ring is rebuilt
+    HWST 16, [rdx + 0x3C], 0           ; no interrupts (polled machine)
     xor  ecx, ecx
 .d: mov  eax, ecx
     shl  eax, 4
@@ -239,11 +241,11 @@ ov_arm_rx:                               ; RX off, fresh ring, RX on
     clflush [OV_RXD + 64]
     mfence
     mov  dword [rel ov_rxi], 0
-    mov  dword [rdx + 0xE4], OV_RXD
-    mov  dword [rdx + 0xE8], 0
-    mov  word  [rdx + 0xDA], 0x4000
-    mov  word  [rdx + 0x3E], 0xFFFF      ; clear any stale status
-    or   byte  [rdx + 0x37], 0x08        ; RX on
+    HWST 32, [rdx + 0xE4], OV_RXD
+    HWST 32, [rdx + 0xE8], 0
+    HWST 16, [rdx + 0xDA], 0x4000
+    HWST 16, [rdx + 0x3E], 0xFFFF      ; clear any stale status
+    HWRMW or, 8, [rdx + 0x37], 0x08        ; RX on
     pop  rcx
     ret
 
@@ -299,9 +301,9 @@ ov_hdr:                                  ; broadcast, our MAC, 0x88B5; al = opco
     mov  rdx, [rel ov_mmio]
     mov  dword [OV_TXB], 0xFFFFFFFF
     mov  word  [OV_TXB + 4], 0xFFFF
-    mov  ecx, [rdx]
+    HWLD 32, ecx, [rdx]
     mov  [OV_TXB + 6], ecx
-    mov  cx, [rdx + 4]
+    HWLD 16, cx, [rdx + 4]
     mov  [OV_TXB + 10], cx
     mov  word [OV_TXB + 12], 0xB588
     mov  [OV_TXB + 14], al
@@ -335,10 +337,10 @@ ov_send:
     clflush [OV_TXD]
     mfence
     pop  rcx
-    mov  dword [rdx + 0x20], OV_TXD
-    mov  dword [rdx + 0x24], 0
-    or   byte  [rdx + 0x37], 0x04        ; TX enable
-    mov  byte  [rdx + 0x38], 0x40        ; NPQ doorbell
+    HWST 32, [rdx + 0x20], OV_TXD
+    HWST 32, [rdx + 0x24], 0
+    HWRMW or, 8, [rdx + 0x37], 0x04        ; TX enable
+    HWST 8, [rdx + 0x38], 0x40        ; NPQ doorbell
     push rcx
     mov  ecx, 1000000
 .p: clflush [OV_TXD]
@@ -482,10 +484,10 @@ ov_serve:
     ; once in gate6b, so it never seemed to re-open).
     mov  ecx, 64
 .dr:
-    in   al, 0x64
+    HWIN al, 0x64
     test al, 1
     jz   .drc
-    in   al, 0x60
+    HWIN al, 0x60
     loop .dr
     mov  ecx, 64
 .drc:
@@ -493,13 +495,13 @@ ov_serve:
     test dx, dx
     jz   .dd
     add  dx, 5
-    in   al, dx
+    HWIN al, dx
     cmp  al, 0xFF
     je   .dd
     test al, 1
     jz   .dd
     sub  dx, 5
-    in   al, dx
+    HWIN al, dx
     loop .drc
 .dd:
     xor  eax, eax
@@ -510,11 +512,11 @@ ov_serve:
 .wait:
     ; local console wins: a key press (8042 make code) or a COM byte closes
     ; the hatch. Release codes, prefixes and mouse bytes are dropped.
-    in   al, 0x64
+    HWIN al, 0x64
     test al, 1
     jz   .nk
     mov  ah, al
-    in   al, 0x60
+    HWIN al, 0x60
     test ah, 0x20                        ; mouse byte
     jnz  .wait
     cmp  al, 0xE0
@@ -529,13 +531,13 @@ ov_serve:
     test dx, dx
     jz   .nc
     add  dx, 5
-    in   al, dx
+    HWIN al, dx
     cmp  al, 0xFF
     je   .nc
     test al, 1
     jz   .nc
     sub  dx, 5
-    in   al, dx
+    HWIN al, dx
     jmp  .close
 .nc:
     call ov_rx_take
@@ -547,8 +549,8 @@ ov_serve:
     mov  dword [rel ov_idle], 0
     call ov_status                       ; say what the NIC sees (first times)
     mov  rdx, [rel ov_mmio]              ; ack status; RX back on if it stopped
-    mov  word [rdx + 0x3E], 0xFFFF
-    or   byte [rdx + 0x37], 0x08
+    HWST 16, [rdx + 0x3E], 0xFFFF
+    HWRMW or, 8, [rdx + 0x37], 0x08
     jmp  .wait
 .got:
     mov  dword [rel ov_idle], 0
@@ -645,7 +647,7 @@ ov_status:
     mov  rbx, [rel ov_mmio]
     lea  rsi, [rel ov_m_st1]
     call sub_puts
-    movzx eax, byte [rbx + 0x6C]         ; PHYstatus: bit 1 link
+    HWLDZX 8, eax, [rbx + 0x6C]         ; PHYstatus: bit 1 link
     lea  rsi, [rel ov_m_down]
     test al, 2
     jz   .l
@@ -656,11 +658,11 @@ ov_status:
     call ov_hex2
     lea  rsi, [rel ov_m_st2]
     call sub_puts
-    movzx eax, byte [rbx + 0x37]
+    HWLDZX 8, eax, [rbx + 0x37]
     call ov_hex2
     lea  rsi, [rel ov_m_st3]
     call sub_puts
-    mov  eax, [rbx + 0x44]
+    HWLD 32, eax, [rbx + 0x44]
     call sub_puthex32
     lea  rsi, [rel ov_m_st4]
     call sub_puts
@@ -670,7 +672,7 @@ ov_status:
     call sub_puthex32
     lea  rsi, [rel ov_m_st5]
     call sub_puts
-    movzx eax, word [rbx + 0x3E]
+    HWLDZX 16, eax, [rbx + 0x3E]
     call sub_puthex32
     lea  rsi, [rel ov_m_st6]
     call sub_puts
@@ -709,15 +711,15 @@ ov_frame:
 
 ov_read32:
     mov  ebx, [OV_RXB + 15]
-    mov  eax, [rbx]
+    HWLD 32, eax, [rbx]
     mov  r12d, eax
     mov  al, 0x81
     jmp  ov_reply_av
 ov_write32:
     mov  ebx, [OV_RXB + 15]
     mov  eax, [OV_RXB + 19]
-    mov  [rbx], eax
-    mov  r12d, [rbx]
+    HWST 32, [rbx], eax
+    HWLD 32, r12d, [rbx]
     cmp  ebx, OV_CON                     ; the remote-shell doorbell
     jne  .r
     cmp  byte [rel ov_busy], 0           ; a line is already running: it
@@ -868,6 +870,19 @@ ov_disk:                                 ; byte15 drive, 16..23 LBA, 24..25 coun
     mov  [rdi + 6], ax
     mov  [rdi + 8], rbx
     mov  dword [rel ov_si], OV_THUNK + 0x300
+    push r9                              ; every firmware disk call is one
+    xor  r9d, r9d                        ;   touch on the lattice (S− read,
+    cmp  byte [rel ov_ah], 0x43          ;   S+ write, rung = LBA); a user's
+    jne  .rd                             ;   claim on the range refuses it
+    inc  r9d
+.rd:mov  eax, ebx
+    call hw_disk
+    pop  r9
+    jnc  .ok
+    mov  byte [rel ov_cf], 1
+    mov  word [rel ov_ax], 0x0300        ; as the firmware says "write protected"
+    jmp  .done
+.ok:
     push rcx
     call ov_bios13
     pop  rcx
@@ -917,11 +932,12 @@ ov_reboot:
 .d: dec  ecx
     jnz  .d
     wbinvd                               ; caches out to RAM before the reset
-.k: in   al, 0x64
+.k:
+    HWIN al, 0x64
     test al, 2
     jnz  .k
     mov  al, 0xFE                        ; 8042: pulse the reset line
-    out  0x64, al
+    HWOUT 0x64, al
 .h: hlt
     jmp  .h
 .x: ret

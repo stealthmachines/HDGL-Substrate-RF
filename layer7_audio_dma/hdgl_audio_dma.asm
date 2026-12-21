@@ -72,9 +72,9 @@ pci_rd32:
     and  ecx, 0xFC
     or   eax, ecx
     mov  dx, 0xCF8
-    out  dx, eax
+    HWOUT dx, eax
     mov  dx, 0xCFC
-    in   eax, dx
+    HWIN eax, dx
     pop  rdx
     ret
 pci_wr32:                                ; eax = bdf, ecx = reg, esi = value
@@ -83,10 +83,10 @@ pci_wr32:                                ; eax = bdf, ecx = reg, esi = value
     and  ecx, 0xFC
     or   eax, ecx
     mov  dx, 0xCF8
-    out  dx, eax
+    HWOUT dx, eax
     mov  eax, esi
     mov  dx, 0xCFC
-    out  dx, eax
+    HWOUT dx, eax
     pop  rdx
     ret
 
@@ -275,19 +275,19 @@ hda_init:
     mov  rax, rbx
     call au_map_mmio
     ; controller reset: CRST 0 → 1
-    and  dword [rbx + HDA_GCTL], ~1
+    HWRMW and, 32, [rbx + HDA_GCTL], ~1
     mov  ecx, 1000000
 .r0:
-    test dword [rbx + HDA_GCTL], 1
+    HWTEST 32, [rbx + HDA_GCTL], 1
     jz   .r0d
     dec  ecx
     jnz  .r0
 .r0d:
-    or   dword [rbx + HDA_GCTL], 1
+    HWRMW or, 32, [rbx + HDA_GCTL], 1
     mov  dword [rel au_hda_step], 1      ; 1: controller stays in reset
     mov  ecx, 1000000
 .r1:
-    test dword [rbx + HDA_GCTL], 1
+    HWTEST 32, [rbx + HDA_GCTL], 1
     jnz  .r1d
     dec  ecx
     jnz  .r1
@@ -296,7 +296,7 @@ hda_init:
     mov  dword [rel au_hda_step], 2      ; 2: no codec announced itself
     mov  ecx, 4000000                    ; codecs announce themselves
 .st:
-    movzx eax, word [rbx + HDA_STATESTS]
+    HWLDZX 16, eax, [rbx + HDA_STATESTS]
     test eax, eax
     jnz  .std
     dec  ecx
@@ -305,13 +305,13 @@ hda_init:
 .std:
     mov  ecx, 200000                     ; let every codec finish announcing
 .st2:
-    movzx eax, word [rbx + HDA_STATESTS]
+    HWLDZX 16, eax, [rbx + HDA_STATESTS]
     dec  ecx
     jnz  .st2
     mov  [rel au_statests], eax
     bsf  eax, eax
     mov  [rel au_cad], eax
-    movzx eax, word [rbx + HDA_GCAP]
+    HWLDZX 16, eax, [rbx + HDA_GCAP]
     mov  [rel au_gcap], eax
     shr  eax, 8
     and  eax, 15                         ; ISS
@@ -319,52 +319,52 @@ hda_init:
     add  eax, 0x80
     mov  [rel au_sd], eax                ; output stream 0 descriptor
     ; CORB
-    mov  byte [rbx + HDA_CORBCTL], 0
+    HWST 8, [rbx + HDA_CORBCTL], 0
     mov  ecx, 100000
 .cs:
-    test byte [rbx + HDA_CORBCTL], 2
+    HWTEST 8, [rbx + HDA_CORBCTL], 2
     jz   .csd
     dec  ecx
     jnz  .cs
 .csd:
-    mov  dword [rbx + HDA_CORBLBASE], AU_CORB
-    mov  dword [rbx + HDA_CORBUBASE], 0
-    mov  byte [rbx + HDA_CORBSIZE], 2    ; 256 entries
-    mov  word [rbx + HDA_CORBRP], 0x8000
+    HWST 32, [rbx + HDA_CORBLBASE], AU_CORB
+    HWST 32, [rbx + HDA_CORBUBASE], 0
+    HWST 8, [rbx + HDA_CORBSIZE], 2    ; 256 entries
+    HWST 16, [rbx + HDA_CORBRP], 0x8000
     mov  ecx, 1000
 .cr:
-    test word [rbx + HDA_CORBRP], 0x8000
+    HWTEST 16, [rbx + HDA_CORBRP], 0x8000
     jnz  .crd
     dec  ecx
     jnz  .cr
 .crd:
-    mov  word [rbx + HDA_CORBRP], 0
+    HWST 16, [rbx + HDA_CORBRP], 0
     mov  ecx, 100000
 .cr2:
-    test word [rbx + HDA_CORBRP], 0x8000
+    HWTEST 16, [rbx + HDA_CORBRP], 0x8000
     jz   .cr2d
     dec  ecx
     jnz  .cr2
 .cr2d:
-    mov  word [rbx + HDA_CORBWP], 0
+    HWST 16, [rbx + HDA_CORBWP], 0
     mov  dword [rel au_corbwp], 0
     ; RIRB
-    mov  byte [rbx + HDA_RIRBCTL], 0
+    HWST 8, [rbx + HDA_RIRBCTL], 0
     mov  ecx, 100000
 .rs:
-    test byte [rbx + HDA_RIRBCTL], 2
+    HWTEST 8, [rbx + HDA_RIRBCTL], 2
     jz   .rsd
     dec  ecx
     jnz  .rs
 .rsd:
-    mov  dword [rbx + HDA_RIRBLBASE], AU_RIRB
-    mov  dword [rbx + HDA_RIRBUBASE], 0
-    mov  byte [rbx + HDA_RIRBSIZE], 2
-    mov  word [rbx + HDA_RIRBWP], 0x8000 ; reset write pointer
-    mov  word [rbx + HDA_RINTCNT], 255
+    HWST 32, [rbx + HDA_RIRBLBASE], AU_RIRB
+    HWST 32, [rbx + HDA_RIRBUBASE], 0
+    HWST 8, [rbx + HDA_RIRBSIZE], 2
+    HWST 16, [rbx + HDA_RIRBWP], 0x8000 ; reset write pointer
+    HWST 16, [rbx + HDA_RINTCNT], 255
     mov  dword [rel au_rirbrp], 0
-    mov  byte [rbx + HDA_RIRBCTL], 2     ; DMA run (no interrupt enable)
-    mov  byte [rbx + HDA_CORBCTL], 2     ; DMA run
+    HWST 8, [rbx + HDA_RIRBCTL], 2     ; DMA run (no interrupt enable)
+    HWST 8, [rbx + HDA_CORBCTL], 2     ; DMA run
     ; codec: vendor id, function groups. Try each codec that announced
     ; itself until one answers with an audio function group.
     mov  dword [rel au_hda_step], 3      ; 3: codec does not answer verbs
@@ -423,10 +423,10 @@ hda_verb:
     mov  [r8 + rcx*4], eax
     clflush [r8 + rcx*4]
     mfence
-    mov  [rbx + HDA_CORBWP], cx
+    HWST 16, [rbx + HDA_CORBWP], cx
     mov  ecx, 4000000
 .w:
-    movzx eax, word [rbx + HDA_RIRBWP]
+    HWLDZX 16, eax, [rbx + HDA_RIRBWP]
     and  eax, 255
     cmp  eax, [rel au_rirbrp]
     jne  .got
@@ -443,7 +443,7 @@ hda_verb:
     clflush [r8 + rcx*8]
     mfence
     mov  eax, [r8 + rcx*8]
-    mov  byte [rbx + HDA_RIRBSTS], 5     ; clear, so the response count restarts
+    HWST 8, [rbx + HDA_RIRBSTS], 5     ; clear, so the response count restarts
 .x:
     pop  r8
     pop  rcx
@@ -628,23 +628,23 @@ hda_start:
     call hda_verb
 .nopin:
     ; stream reset
-    mov  eax, [r12 + SD_CTL]
+    HWLD 32, eax, [r12 + SD_CTL]
     and  eax, 0x00FFFFFF
     or   eax, 1
-    mov  [r12 + SD_CTL], eax
+    HWST 32, [r12 + SD_CTL], eax
     mov  ecx, 1000000
 .s1:
-    test byte [r12 + SD_CTL], 1
+    HWTEST 8, [r12 + SD_CTL], 1
     jnz  .s1d
     dec  ecx
     jnz  .s1
 .s1d:
-    mov  eax, [r12 + SD_CTL]
+    HWLD 32, eax, [r12 + SD_CTL]
     and  eax, 0x00FFFFFE
-    mov  [r12 + SD_CTL], eax
+    HWST 32, [r12 + SD_CTL], eax
     mov  ecx, 1000000
 .s0:
-    test byte [r12 + SD_CTL], 1
+    HWTEST 8, [r12 + SD_CTL], 1
     jz   .s0d
     dec  ecx
     jnz  .s0
@@ -663,22 +663,22 @@ hda_start:
     inc  ecx
     cmp  ecx, AU_NPER
     jb   .bd
-    mov  dword [r12 + SD_BDPL], AU_BDL
-    mov  dword [r12 + SD_BDPU], 0
-    mov  dword [r12 + SD_CBL], AU_RINGSZ
-    mov  word [r12 + SD_LVI], AU_NPER - 1
+    HWST 32, [r12 + SD_BDPL], AU_BDL
+    HWST 32, [r12 + SD_BDPU], 0
+    HWST 32, [r12 + SD_CBL], AU_RINGSZ
+    HWST 16, [r12 + SD_LVI], AU_NPER - 1
     call hda_fmt
-    mov  [r12 + SD_FMT], ax
+    HWST 16, [r12 + SD_FMT], ax
     ; CTL is written as one dword (some controllers, QEMU's among them,
     ; decode only whole registers): stream tag 1 in bits 23:20, status
     ; bits 28:26 written 1 to clear them, then RUN.
-    mov  eax, [r12 + SD_CTL]
+    HWLD 32, eax, [r12 + SD_CTL]
     and  eax, 0x000FFFFC
     or   eax, 0x1C100000
-    mov  [r12 + SD_CTL], eax
+    HWST 32, [r12 + SD_CTL], eax
     or   eax, 2
     and  eax, 0x00FFFFFF
-    mov  [r12 + SD_CTL], eax
+    HWST 32, [r12 + SD_CTL], eax
     pop  r12
     pop  rbx
     ret
@@ -687,9 +687,9 @@ hda_stop:
     mov  rax, [rel au_bar]
     mov  ecx, [rel au_sd]
     add  rax, rcx
-    mov  ecx, [rax + SD_CTL]
+    HWLD 32, ecx, [rax + SD_CTL]
     and  ecx, 0x00FFFFFD
-    mov  [rax + SD_CTL], ecx
+    HWST 32, [rax + SD_CTL], ecx
     ret
 
 hda_pos:                                 ; → eax = LPIB (bytes into the ring)
@@ -702,8 +702,8 @@ hda_pos:                                 ; → eax = LPIB (bytes into the ring)
     lea  r8, [rax + rcx + SD_LPIB]
     mov  ecx, 64
 .again:
-    mov  eax, [r8]
-    mov  edx, [r8]
+    HWLD 32, eax, [r8]
+    HWLD 32, edx, [r8]
     cmp  eax, edx
     jne  .n
     cmp  eax, AU_RINGSZ
@@ -1001,23 +1001,23 @@ hda_rec_start:
 .route:
     call hda_route_in
     ; stream reset
-    mov  eax, [r12 + SD_CTL]
+    HWLD 32, eax, [r12 + SD_CTL]
     and  eax, 0x00FFFFFF
     or   eax, 1
-    mov  [r12 + SD_CTL], eax
+    HWST 32, [r12 + SD_CTL], eax
     mov  ecx, 1000000
 .s1:
-    test byte [r12 + SD_CTL], 1
+    HWTEST 8, [r12 + SD_CTL], 1
     jnz  .s1d
     dec  ecx
     jnz  .s1
 .s1d:
-    mov  eax, [r12 + SD_CTL]
+    HWLD 32, eax, [r12 + SD_CTL]
     and  eax, 0x00FFFFFE
-    mov  [r12 + SD_CTL], eax
+    HWST 32, [r12 + SD_CTL], eax
     mov  ecx, 1000000
 .s0:
-    test byte [r12 + SD_CTL], 1
+    HWTEST 8, [r12 + SD_CTL], 1
     jz   .s0d
     dec  ecx
     jnz  .s0
@@ -1035,19 +1035,19 @@ hda_rec_start:
     inc  ecx
     cmp  ecx, AU_NPER
     jb   .bd
-    mov  dword [r12 + SD_BDPL], AU_BDL_IN
-    mov  dword [r12 + SD_BDPU], 0
-    mov  dword [r12 + SD_CBL], AU_RINGSZ
-    mov  word [r12 + SD_LVI], AU_NPER - 1
+    HWST 32, [r12 + SD_BDPL], AU_BDL_IN
+    HWST 32, [r12 + SD_BDPU], 0
+    HWST 32, [r12 + SD_CBL], AU_RINGSZ
+    HWST 16, [r12 + SD_LVI], AU_NPER - 1
     call hda_fmt
-    mov  [r12 + SD_FMT], ax
-    mov  eax, [r12 + SD_CTL]
+    HWST 16, [r12 + SD_FMT], ax
+    HWLD 32, eax, [r12 + SD_CTL]
     and  eax, 0x000FFFFC
     or   eax, 0x1C200000                 ; stream tag 2, clear status
-    mov  [r12 + SD_CTL], eax
+    HWST 32, [r12 + SD_CTL], eax
     or   eax, 2
     and  eax, 0x00FFFFFF
-    mov  [r12 + SD_CTL], eax
+    HWST 32, [r12 + SD_CTL], eax
     mov  eax, 1
     pop  r12
     pop  rbx
@@ -1062,9 +1062,9 @@ hda_rec_stop:
     mov  rax, [rel au_bar]
     mov  ecx, [rel au_isd]
     add  rax, rcx
-    mov  ecx, [rax + SD_CTL]
+    HWLD 32, ecx, [rax + SD_CTL]
     and  ecx, 0x00FFFFFD
-    mov  [rax + SD_CTL], ecx
+    HWST 32, [rax + SD_CTL], ecx
     ret
 
 hda_rec_pos:                             ; → eax = LPIB of the capture stream
@@ -1077,8 +1077,8 @@ hda_rec_pos:                             ; → eax = LPIB of the capture stream
     lea  r8, [rax + rcx + SD_LPIB]
     mov  ecx, 64
 .again:
-    mov  eax, [r8]
-    mov  edx, [r8]
+    HWLD 32, eax, [r8]
+    HWLD 32, edx, [r8]
     cmp  eax, edx
     jne  .n
     cmp  eax, AU_RINGSZ
@@ -1104,34 +1104,34 @@ ac97_rec_start:
     xor  eax, eax                        ; `mic`: record select 0 = mic
     mov  dword [rel au_ipin_kind], 0xA
 .rs:
-    out  dx, ax
+    HWOUT dx, ax
     mov  edx, [rel au_nam]
     add  edx, 0x1C                       ; record gain, unmuted
     mov  ax, 0x0808
-    out  dx, ax
+    HWOUT dx, ax
     mov  edx, [rel au_nam]
     add  edx, 0x0E                       ; mic volume unmuted (some codecs feed
     mov  ax, 0x0008                      ;   capture only from mic)
-    out  dx, ax
+    HWOUT dx, ax
     mov  edx, [rel au_nam]
     add  edx, 0x10                       ; line in volume 0 dB, unmuted
     mov  ax, 0x0808
-    out  dx, ax
+    HWOUT dx, ax
     cmp  dword [rel au_rate], 44100
     jne  .r
     mov  edx, [rel au_nam]
     add  edx, 0x32                       ; PCM ADC rate (VRA set by ac97_init)
     mov  ax, 44100
-    out  dx, ax
+    HWOUT dx, ax
 .r:
     ; reset the PCM In box, 32-entry BDL over the 4-period ring
     mov  edx, [rel au_nabm]
     add  edx, 0x0B
     mov  al, 2
-    out  dx, al
+    HWOUT dx, al
     mov  ecx, 100000
 .rw:
-    in   al, dx
+    HWIN al, dx
     test al, 2
     jz   .rd
     dec  ecx
@@ -1152,14 +1152,14 @@ ac97_rec_start:
     jb   .bd
     mov  edx, [rel au_nabm]
     mov  eax, AU_BDL97_IN
-    out  dx, eax
+    HWOUT dx, eax
     add  edx, 5                          ; LVI
     mov  al, 31
-    out  dx, al
+    HWOUT dx, al
     mov  edx, [rel au_nabm]
     add  edx, 0x0B
     mov  al, 1                           ; run
-    out  dx, al
+    HWOUT dx, al
     mov  eax, 1
     pop  rbx
     ret
@@ -1168,7 +1168,7 @@ ac97_rec_stop:
     mov  edx, [rel au_nabm]
     add  edx, 0x0B
     xor  eax, eax
-    out  dx, al
+    HWOUT dx, al
     ret
 
 ac97_rec_pos:                            ; → eax = bytes into the 4-period ring
@@ -1176,15 +1176,15 @@ ac97_rec_pos:                            ; → eax = bytes into the 4-period rin
 .again:
     mov  edx, [rel au_nabm]
     add  edx, 4                          ; CIV
-    in   al, dx
+    HWIN al, dx
     movzx ebx, al
     mov  edx, [rel au_nabm]
     add  edx, 8                          ; PICB (samples left in this entry)
-    in   ax, dx
+    HWIN ax, dx
     movzx ecx, ax
     mov  edx, [rel au_nabm]
     add  edx, 4
-    in   al, dx
+    HWIN al, dx
     movzx eax, al
     cmp  eax, ebx
     jne  .again                          ; CIV moved under us: read again
@@ -1193,7 +1193,7 @@ ac97_rec_pos:                            ; → eax = bytes into the 4-period rin
     and  eax, 31
     mov  edx, [rel au_nabm]
     add  edx, 5
-    out  dx, al
+    HWOUT dx, al
     pop  rax
     and  ebx, AU_NPER - 1
     imul ebx, AU_PER
@@ -1398,12 +1398,12 @@ ac97_init:
     mov  edx, [rel au_nabm]
     add  edx, 0x2C
     mov  eax, 2
-    out  dx, eax
+    HWOUT dx, eax
     mov  ecx, 100000
 .w:
     mov  edx, [rel au_nabm]
     add  edx, 0x30                       ; global status: primary codec ready
-    in   eax, dx
+    HWIN eax, dx
     test eax, 1 << 8
     jnz  .rdy
     dec  ecx
@@ -1411,24 +1411,24 @@ ac97_init:
 .rdy:
     mov  edx, [rel au_nam]
     xor  eax, eax
-    out  dx, ax                          ; reset register
+    HWOUT dx, ax                          ; reset register
     mov  edx, [rel au_nam]
     add  edx, 0x02                       ; master volume: 0 dB, unmuted
     xor  eax, eax
-    out  dx, ax
+    HWOUT dx, ax
     mov  edx, [rel au_nam]
     add  edx, 0x18                       ; PCM out volume
     mov  eax, 0x0808
-    out  dx, ax
+    HWOUT dx, ax
     mov  edx, [rel au_nam]
     add  edx, 0x2A                       ; extended audio: VRA on
-    in   ax, dx
+    HWIN ax, dx
     or   eax, 1
-    out  dx, ax
+    HWOUT dx, ax
     mov  edx, [rel au_nam]
     add  edx, 0x2C                       ; front DAC rate
     mov  eax, [rel au_rate]
-    out  dx, ax
+    HWOUT dx, ax
     mov  eax, 1
     pop  rbx
     ret
@@ -1438,10 +1438,10 @@ ac97_start:
     mov  edx, [rel au_nabm]
     add  edx, 0x1B
     mov  al, 2
-    out  dx, al
+    HWOUT dx, al
     mov  ecx, 100000
 .r:
-    in   al, dx
+    HWIN al, dx
     test al, 2
     jz   .rd
     dec  ecx
@@ -1464,22 +1464,22 @@ ac97_start:
     mov  edx, [rel au_nabm]
     add  edx, 0x10
     mov  eax, AU_BDL97
-    out  dx, eax
+    HWOUT dx, eax
     mov  edx, [rel au_nabm]
     add  edx, 0x15
     mov  al, 31
-    out  dx, al                          ; LVI
+    HWOUT dx, al                          ; LVI
     mov  edx, [rel au_nabm]
     add  edx, 0x1B
     mov  al, 1
-    out  dx, al                          ; RUN
+    HWOUT dx, al                          ; RUN
     ret
 
 ac97_stop:
     mov  edx, [rel au_nabm]
     add  edx, 0x1B
     xor  eax, eax
-    out  dx, al
+    HWOUT dx, al
     ret
 
 ac97_pos:                                ; → eax = bytes into the 4-period ring
@@ -1488,16 +1488,16 @@ ac97_pos:                                ; → eax = bytes into the 4-period rin
 .again:
     mov  edx, [rel au_nabm]
     add  edx, 0x14
-    in   al, dx                          ; CIV
+    HWIN al, dx                          ; CIV
     movzx ecx, al
     mov  edx, [rel au_nabm]
     add  edx, 0x18
-    in   ax, dx                          ; PICB: samples left in this entry
+    HWIN ax, dx                          ; PICB: samples left in this entry
     movzx eax, ax
     push rax
     mov  edx, [rel au_nabm]
     add  edx, 0x14
-    in   al, dx                          ; CIV again: PICB must belong to it
+    HWIN al, dx                          ; CIV again: PICB must belong to it
     movzx edx, al
     pop  rax
     cmp  edx, ecx
@@ -1520,7 +1520,7 @@ ac97_pos:                                ; → eax = bytes into the 4-period rin
     add  edx, 0x15
     push rax
     mov  al, cl
-    out  dx, al
+    HWOUT dx, al
     pop  rax
     pop  rdx
     pop  rcx
@@ -1537,14 +1537,14 @@ au_ptt:                                  ; eax = 1 key, 0 unkey
     test edx, edx
     jz   .x
     add  edx, 4                          ; MCR
-    in   al, dx
+    HWIN al, dx
     and  al, ~3
     test ecx, ecx
     jz   .w
     or   al, 3                           ; DTR | RTS
 .w:
-    out  dx, al
-    in   al, dx
+    HWOUT dx, al
+    HWIN al, dx
     movzx eax, al
     mov  [rel au_mcr], eax
     test ecx, ecx

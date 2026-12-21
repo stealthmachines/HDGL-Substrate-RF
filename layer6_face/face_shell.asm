@@ -365,12 +365,10 @@ fs_genome_cmd:
     jmp  .sk
 .h:
 %ifdef HDGL_METAL
-    cmp  dword [rsi], 'omeg'             ; `genome omega`: the Omega graph
-    jne  .hn                             ;   itself is the genome (fabric)
-    cmp  byte [rsi + 4], 'a'
-    jne  .hn
-    pop  rbx
-    jmp  og_cmd
+    cmp  word [rsi], 'hw'                ; `genome hw`: the basin seeded by
+    jne  .hn                             ;   the hardware census (genome_fp)
+    mov  ebx, [rel hw_gfp]
+    jmp  .run
 .hn:
 %endif
     cmp  byte [rsi], 0

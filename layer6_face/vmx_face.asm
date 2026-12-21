@@ -60,13 +60,13 @@ vx_open:
     mov  [rel vx_cr0_save], rax
     mov  rax, cr4
     mov  [rel vx_cr4_save], rax
-    in   al, 0x21                        ; PIC masks: the machine's interrupts stay out of the session
+    HWIN al, 0x21                        ; PIC masks: the machine's interrupts stay out of the session
     mov  [rel vx_pic], al
-    in   al, 0xA1
+    HWIN al, 0xA1
     mov  [rel vx_pic + 1], al
     mov  al, 0xFF
-    out  0x21, al
-    out  0xA1, al
+    HWOUT 0x21, al
+    HWOUT 0xA1, al
     mov  byte [rel vx_saved], 1
     cmp  byte [rel vx_keep], 0           ; resuming a kept face: its x87/SSE is still at VX_FPG
     jne  .fpk
@@ -177,9 +177,9 @@ vx_close:
     mov  rax, [rel vx_cr0_save]
     mov  cr0, rax
     mov  al, [rel vx_pic]
-    out  0x21, al
+    HWOUT 0x21, al
     mov  al, [rel vx_pic + 1]
-    out  0xA1, al
+    HWOUT 0xA1, al
     mov  byte [rel vx_saved], 0
 .d: ret
 
@@ -498,8 +498,8 @@ vx_exit:                                 ; rsp = host RSP, guest GPRs live
 .irq:                                    ; acknowledged on exit; end it at the PICs and go on
     inc  qword [rel vx_irqs]
     mov  al, 0x20
-    out  0xA0, al
-    out  0x20, al
+    HWOUT 0xA0, al
+    HWOUT 0x20, al
     jmp  vx_step.enter
 .io:
     mov  edx, 0x6400

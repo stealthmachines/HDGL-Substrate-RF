@@ -106,7 +106,7 @@ IDE/legacy mode.
 | `rf get [n]` | Layer 8: reads row n back out of HDGL-SQL, decodes its ΔΩ packet and compares with block n |
 | `rf regs` | the `/dev/rf_audio`-style register view: MAGIC, F0, RATE, BAUD, BPS, SNR, LOCK, OK, BAD, UNDER, LEN, ATOM, TXSYM, RXSYM, OFFSET |
 | `sql …` | the HDGL-SQL store (v0.6 asm, metal build, loaded from LBA 2048 on first use), on the boot disk through its Omega node (NODE 48, STORAGE: the only way anything in this OS reaches the disk; backend today = the firmware disk service, so any boot disk works, the H81 USB stick included). `sql open <secret>` first |
-| `genome omega` | the Omega graph read as the genome, the HDGL-fabric way: each node is one base (CPU A, memory C, IO G, compiler/storage T, PCI from its identity), the sequence in slot order is hashed (djb2, as fabric) and its low 32 bits seed the layer-5 basin. So the machine's own hardware graph, the boot disk node included, drives the lattice. `omega` lists the graph (all 64 slots) |
+| `hw [claim|release kbd]` | all hardware is of the global lattice unless a user claims it: the census genome_fp (CPUID 0/1/7, BIOS memory, every PCI function folded with phi_fold, as the graph-free fabric 6.26/compute), Omega (a,b), where every touch landed (strand, octave), refusals, claims, the stick map. Every port, memory-mapped register, firmware disk call, CPUID and RDTSC of the payload and every TempleOS port touch is one transform on Omega (layer3_lattice/hw_gate.asm). `genome hw` seeds the basin from the census |
 | `substrate` | all boot checks (L0, L1, L2, L3, L4, L6) |
 | `moire templeos …` | the TempleOS face and our OS inside it: see "TempleOS face" below |
 
