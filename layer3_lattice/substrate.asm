@@ -751,6 +751,8 @@ sub_boot:
     call hw_census                       ; all hardware folded into genome_fp
 %ifndef NO_OVERLORD
     call bs_init                         ; sql on any boot disk (firmware path)
+    call usb_boot                        ; the USB controller joins the lattice
+                                         ;   whole: keys, mice, the boot stick
     call ov_init                         ; Overlord hatch: open at boot when
     test eax, eax                        ;   an RTL8168 is there; a local key
     jz   .noov                           ;   closes it and the shell carries on

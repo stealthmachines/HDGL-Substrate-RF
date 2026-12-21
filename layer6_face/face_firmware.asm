@@ -551,6 +551,9 @@ tf_cmd:
     test r12d, 15                        ; its screen, in place, as it changes
     jnz  .nv
     call tf_view
+    cmp  byte [rel xh_ndev], 0           ; the pointer on top (TempleOS draws
+    je   .nv                             ;   its arrow in graphics, which this
+    call xh_draw                         ;   view of its text doesn't carry)
 .nv:
     cmp  dword [rel fs_body + FB_STATE], 2
     jne  .t

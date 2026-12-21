@@ -885,9 +885,30 @@ ov_disk:                                 ; byte15 drive, 16..23 LBA, 24..25 coun
 .ok:
     inc  dword [OV_CON + 0x14]           ; breadcrumbs (see ov_console)
     mov  [OV_CON + 0x18], ebx
+    cmp  byte [rel xh_sdisk], 0          ; the boot disk is served by this OS
+    je   .fw                             ;   (USB, through the gate): no
+    mov  al, [rel ov_drive]              ;   firmware call for it any more
+    cmp  al, [0x7FD7]
+    jne  .fw
+    push rcx
+    push rdi
+    mov  edi, r8d
+    add  edi, OV_STAGE
+    mov  al, [rel ov_ah]
+    call xh_disk
+    pop  rdi
+    pop  rcx
+    mov  [rel ov_cf], al
+    mov  word [rel ov_ax], 0
+    test al, al
+    jz   .fwd
+    mov  word [rel ov_ax], 0x0400        ; as the firmware says "not found"
+    jmp  .fwd
+.fw:
     push rcx
     call ov_bios13
     pop  rcx
+.fwd:
     cmp  byte [rel ov_cf], 0
     jne  .done                           ; first failure is what we report
     add  rbx, rcx

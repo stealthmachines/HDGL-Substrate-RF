@@ -37,6 +37,13 @@ XH_EP0      equ XH_BASE + 0x10000        ; control rings, 4 KB per device
 XH_INT      equ XH_BASE + 0x18000        ; interrupt rings, 4 KB per device
 XH_BUF      equ XH_BASE + 0x20000        ; report buffers, 64 B per device
 XH_DESC     equ XH_BASE + 0x21000        ; descriptor buffer
+XH_SOUT     equ XH_BASE + 0x40000        ; the stick: bulk OUT ring
+XH_SIN      equ XH_BASE + 0x41000        ;            bulk IN ring
+XH_SCBW     equ XH_BASE + 0x42000        ;            command block (31 B)
+XH_SCSW     equ XH_BASE + 0x42100        ;            status (13 B)
+XH_SSENSE   equ XH_BASE + 0x42200        ;            sense data (18 B)
+XH_SDATA    equ XH_BASE + 0x50000        ;            sectors, 32 KB (64 KB aligned)
+XH_SMAX     equ 64                       ; sectors per transfer
 XH_SPP      equ XH_BASE + 0x100000       ; scratchpad pages
 XH_MAXDEV   equ 8
 XH_DEVSZ    equ 32                       ; per device: +0 slot, +1 kind (1 kbd 2 mouse),
@@ -448,7 +455,7 @@ xh_poll:
     je   .keep                           ; control endpoint: enumeration's
     xor  ebx, ebx
 .fd:cmp  ebx, [rel xh_ndev]
-    jae  .done1
+    jae  .done0
     mov  esi, ebx
     shl  esi, 5
     lea  rax, [rel xh_dev]
@@ -470,7 +477,9 @@ xh_poll:
     jmp  .done1
 .fn:inc  ebx
     jmp  .fd
-.keep:
+.done0:
+    mov  eax, 32                         ; a transfer no interrupt endpoint
+.keep:                                   ;   owns (the stick's bulk pipes)
     mov  [rel xh_evt], eax
 .done1:
     mov  eax, 1
@@ -782,6 +791,11 @@ xh_port:
     call xh_parse                        ; → [rsi+1] kind, epaddr/mps/interval
     cmp  byte [rsi + 1], 0
     je   .other
+    cmp  byte [rsi + 1], 3
+    jne  .hidcfg
+    call xh_stor                         ; a USB disk: is it the boot disk?
+    jmp  .no
+.hidcfg:
     ; set configuration
     movzx eax, byte [rel xh_cfgv]
     shl  rax, 16
@@ -955,6 +969,8 @@ xh_parse:
     push rcx
     push rdx
     mov  byte [rsi + 1], 0
+    mov  byte [rel xh_bin], 0
+    mov  byte [rel xh_bout], 0
     mov  al, [XH_DESC + 5]
     mov  [rel xh_cfgv], al
     movzx ecx, word [XH_DESC + 2]        ; total length
@@ -971,6 +987,15 @@ xh_parse:
     cmp  byte [XH_DESC + rbx + 1], 4     ; interface
     jne  .ep
     xor  edx, edx
+    cmp  byte [XH_DESC + rbx + 5], 8     ; mass storage, SCSI, bulk-only
+    jne  .hid
+    cmp  byte [XH_DESC + rbx + 6], 6
+    jne  .n
+    cmp  byte [XH_DESC + rbx + 7], 0x50
+    jne  .n
+    mov  dl, 3
+    jmp  .ifk
+.hid:
     cmp  byte [XH_DESC + rbx + 5], 3     ; HID
     jne  .n
     cmp  byte [XH_DESC + rbx + 6], 1     ; boot subclass
@@ -987,6 +1012,8 @@ xh_parse:
     jne  .n
     test dl, dl
     jz   .n
+    cmp  dl, 3
+    je   .bulk
     test byte [XH_DESC + rbx + 2], 0x80  ; IN
     jz   .n
     mov  al, [XH_DESC + rbx + 3]
@@ -1005,7 +1032,385 @@ xh_parse:
 .n: movzx eax, byte [XH_DESC + rbx]
     add  ebx, eax
     jmp  .l
+.bulk:
+    mov  al, [XH_DESC + rbx + 3]
+    and  al, 3
+    cmp  al, 2                           ; bulk
+    jne  .n
+    movzx eax, word [XH_DESC + rbx + 4]
+    and  eax, 0x7FF
+    mov  [rel xh_bmps], eax
+    mov  al, [XH_DESC + rbx + 2]
+    test al, 0x80
+    jz   .bo
+    mov  [rel xh_bin], al
+    jmp  .bb
+.bo:mov  [rel xh_bout], al
+.bb:cmp  byte [rel xh_bin], 0
+    je   .n
+    cmp  byte [rel xh_bout], 0
+    je   .n
+    mov  byte [rsi + 1], 3
+    jmp  .x
 .x: pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
+
+; ── the stick: USB mass storage, bulk-only, SCSI READ(10)/WRITE(10) ─────────
+; The boot disk is served here, by this OS, once the controller is in the
+; lattice: no firmware disk call after that. Only the disk whose sector 0
+; matches the one the machine booted from is taken; others are left alone.
+
+; xh_stor: rsi = device record (addressed, descriptors read), r12d = port
+xh_stor:
+    push rbx
+    push r12
+    cmp  byte [rel xh_sdisk], 0          ; one boot disk
+    jne  .oth
+    movzx eax, byte [rel xh_cfgv]        ; set configuration
+    shl  rax, 16
+    or   rax, 0x0900
+    call xh_ctl
+    cmp  eax, 1
+    jne  .fail
+    movzx eax, byte [rel xh_bout]        ; dci: OUT = ep·2, IN = ep·2 + 1
+    and  eax, 15
+    shl  eax, 1
+    mov  [rel xh_sdo], al
+    movzx ebx, byte [rel xh_bin]
+    and  ebx, 15
+    lea  ebx, [rbx*2 + 1]
+    mov  [rel xh_sdi], bl
+    mov  byte [rsi + 2], 0               ; no interrupt endpoint here
+    call xh_in_clear
+    mov  eax, 1                          ; add slot + both
+    movzx ecx, byte [rel xh_sdo]
+    bts  eax, ecx
+    bts  eax, ebx
+    mov  [XH_IN + 4], eax
+    movzx ecx, byte [rel xh_sdo]         ; entries = the larger dci
+    cmp  ecx, ebx
+    jae  .mx
+    mov  ecx, ebx
+.mx:mov  r8d, [rel xh_ctx]
+    lea  rdi, [XH_IN + r8]
+    movzx eax, byte [rsi + 31]
+    shl  eax, 12
+    add  eax, XH_OUT
+    mov  edx, [rax]
+    and  edx, 0x07FFFFFF
+    shl  ecx, 27
+    or   edx, ecx
+    mov  [rdi], edx
+    mov  edx, [rax + 4]
+    mov  [rdi + 4], edx
+    mov  edx, [rax + 8]
+    mov  [rdi + 8], edx
+    ; rings, fresh
+    mov  rdi, XH_SOUT
+    mov  ecx, 1024
+    xor  eax, eax
+    rep  stosq
+    lea  rdi, [rel xh_bo]
+    mov  dword [rdi + 4], 0
+    mov  byte [rdi + 3], 1
+    lea  rdi, [rel xh_bi]
+    mov  dword [rdi + 4], 0
+    mov  byte [rdi + 3], 1
+    movzx eax, byte [rel xh_sdo]
+    mov  ecx, 2                          ; bulk OUT
+    mov  rdx, XH_SOUT
+    call xh_bulkctx
+    movzx eax, byte [rel xh_sdi]
+    mov  ecx, 6                          ; bulk IN
+    mov  rdx, XH_SIN
+    call xh_bulkctx
+    mov  rax, XH_IN
+    xor  edx, edx
+    mov  ecx, 12 << 10                   ; configure endpoint
+    movzx r8d, byte [rsi]
+    shl  r8d, 24
+    or   ecx, r8d
+    call xh_cmd
+    cmp  eax, 1
+    jne  .fail
+    mov  al, [rsi]
+    mov  [rel xh_sslot], al
+    inc  dword [rel xh_ndev]             ; the record stays (its slot)
+    ; ready? (a fresh stick answers "unit attention" first)
+    mov  r12d, 20
+.tur:
+    mov  dl, 0x00
+    xor  ebx, ebx
+    xor  ecx, ecx
+    call xh_scsi
+    test eax, eax
+    jz   .rdy
+    call xh_sense
+    mov  ecx, 50
+    call xh_delay_ms
+    dec  r12d
+    jnz  .tur
+.rdy:
+    ; sector 0 against the one the machine booted from
+    xor  ebx, ebx
+    mov  ecx, 1
+    mov  dl, 0x28
+    call xh_scsi
+    test eax, eax
+    jnz  .nb
+    cmp  byte [rel xh_mbrok], 0
+    je   .nb
+    push rsi
+    mov  rsi, XH_SDATA
+    lea  rdi, [rel xh_mbr]
+    mov  ecx, 512
+    repe cmpsb
+    pop  rsi
+    jne  .nb
+    mov  byte [rel xh_sdisk], 1
+    lea  rsi, [rel xh_m_sdisk]
+    jmp  .say
+.nb:mov  byte [rel xh_sslot], 0
+    lea  rsi, [rel xh_m_sother]
+    jmp  .say
+.oth:
+    lea  rsi, [rel xh_m_sother]
+    jmp  .say
+.fail:
+    lea  rsi, [rel xh_m_sfail]
+.say:
+    push rsi
+    lea  rsi, [rel xh_m_port]
+    call sub_puts
+    pop  rsi
+    pop  r12
+    push r12
+    lea  eax, [r12 + 1]
+    call sub_putdec
+    call sub_puts
+    pop  r12
+    pop  rbx
+    ret
+
+; xh_bulkctx: eax = dci, ecx = type, rdx = ring → its endpoint context
+xh_bulkctx:
+    push rdi
+    push r8
+    inc  eax
+    imul eax, [rel xh_ctx]
+    lea  rdi, [XH_IN + rax]
+    mov  dword [rdi], 0
+    mov  eax, [rel xh_bmps]
+    shl  eax, 16
+    shl  ecx, 3
+    or   eax, ecx
+    or   eax, 3 << 1                     ; 3 errors
+    mov  [rdi + 4], eax
+    mov  rax, rdx
+    or   eax, 1
+    mov  [rdi + 8], eax
+    mov  dword [rdi + 12], 0
+    mov  dword [rdi + 16], 3072          ; average TRB length
+    pop  r8
+    pop  rdi
+    ret
+
+; xh_bxfer: rdi = ring, rsi = its record, rax = buffer, edx = length,
+; r8d = dci → eax = completion code (-1: no answer)
+xh_bxfer:
+    push rcx
+    push rdi
+    mov  ecx, (1 << 10) | (1 << 5) | (1 << 2)   ; normal, IOC, ISP
+    call xh_ring_put
+    movzx eax, byte [rel xh_sslot]
+    mov  rdi, [rel xh_db]
+    lea  rdi, [rdi + rax*4]
+    HWST 32, [rdi], r8d
+    mov  ecx, 40
+.w: push rcx
+    mov  ecx, 32
+    call xh_wait
+    pop  rcx
+    test eax, eax
+    jnz  .g
+    loop .w
+    mov  eax, -1
+    jmp  .x
+.g: mov  eax, [rel xh_ev + 8]
+    shr  eax, 24
+.x: pop  rdi
+    pop  rcx
+    ret
+
+; xh_scsi: dl = opcode (0x00 test unit ready, 0x03 sense, 0x28 read(10),
+; 0x2A write(10)), ebx = LBA, ecx = sectors → eax = 0 when the stick says
+; good. Data in XH_SDATA (sense in XH_SSENSE).
+xh_scsi:
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    mov  r10d, edx                       ; opcode
+    mov  rdi, XH_SCBW
+    xor  eax, eax
+    mov  [rdi], rax
+    mov  [rdi + 8], rax
+    mov  [rdi + 16], rax
+    mov  [rdi + 24], rax
+    mov  dword [rdi], 0x43425355         ; USBC
+    inc  dword [rel xh_tag]
+    mov  eax, [rel xh_tag]
+    mov  [rdi + 4], eax
+    mov  r9d, ecx
+    shl  r9d, 9                          ; bytes
+    mov  byte [rdi + 14], 6
+    cmp  r10b, 0x03
+    jne  .ns
+    mov  r9d, 18
+    mov  byte [rdi + 19], 18             ; allocation length
+.ns:cmp  r10b, 0x00
+    jne  .nt
+    xor  r9d, r9d
+.nt:mov  [rdi + 8], r9d
+    mov  byte [rdi + 12], 0x80           ; data in
+    cmp  r10b, 0x2A
+    jne  .ni
+    mov  byte [rdi + 12], 0
+.ni:mov  [rdi + 15], r10b
+    cmp  r10b, 0x28
+    jb   .cb
+    mov  byte [rdi + 14], 10
+    mov  eax, ebx
+    bswap eax
+    mov  [rdi + 17], eax                 ; LBA, big endian
+    mov  eax, ecx
+    xchg al, ah
+    mov  [rdi + 22], ax                  ; count, big endian
+.cb:
+    mov  rdi, XH_SOUT                    ; command
+    lea  rsi, [rel xh_bo]
+    mov  rax, XH_SCBW
+    mov  edx, 31
+    movzx r8d, byte [rel xh_sdo]
+    call xh_bxfer
+    cmp  eax, 1
+    jne  .bad
+    test r9d, r9d                        ; data
+    jz   .st
+    mov  rax, XH_SDATA
+    cmp  r10b, 0x03
+    jne  .dd
+    mov  rax, XH_SSENSE
+.dd:mov  edx, r9d
+    cmp  r10b, 0x2A
+    je   .dw
+    mov  rdi, XH_SIN
+    lea  rsi, [rel xh_bi]
+    movzx r8d, byte [rel xh_sdi]
+    jmp  .dx
+.dw:mov  rdi, XH_SOUT
+    lea  rsi, [rel xh_bo]
+    movzx r8d, byte [rel xh_sdo]
+.dx:call xh_bxfer
+    cmp  eax, 1
+    je   .st
+    cmp  eax, 13                         ; short packet
+    jne  .bad
+.st:mov  dword [XH_SCSW], 0
+    mov  rdi, XH_SIN                     ; status
+    lea  rsi, [rel xh_bi]
+    mov  rax, XH_SCSW
+    mov  edx, 13
+    movzx r8d, byte [rel xh_sdi]
+    call xh_bxfer
+    cmp  eax, 1
+    je   .cs
+    cmp  eax, 13
+    jne  .bad
+.cs:cmp  dword [XH_SCSW], 0x53425355     ; USBS
+    jne  .bad
+    movzx eax, byte [XH_SCSW + 12]
+    jmp  .x
+.bad:
+    inc  dword [rel xh_serr]
+    mov  eax, -1
+.x: pop  r10
+    pop  r9
+    pop  r8
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+xh_sense:
+    push rdx
+    push rbx
+    push rcx
+    mov  dl, 0x03
+    xor  ebx, ebx
+    xor  ecx, ecx
+    call xh_scsi
+    pop  rcx
+    pop  rbx
+    pop  rdx
+    ret
+
+; xh_disk: the boot disk's sectors. rbx = LBA, ecx = sectors (≤ 64),
+; rdi = buffer, al = 0x42 read / 0x43 write → eax = 0 ok
+xh_disk:
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r12
+    push r13
+    mov  r12d, ecx
+    mov  r13b, al
+    cmp  al, 0x43
+    jne  .go
+    push rdi                             ; write: the sectors to the bounce
+    mov  rsi, rdi
+    mov  rdi, XH_SDATA
+    shl  ecx, 7
+    rep  movsd
+    pop  rdi
+.go:mov  edx, 3                          ; tries
+.t: push rdx
+    mov  dl, 0x28
+    cmp  r13b, 0x43
+    jne  .op
+    mov  dl, 0x2A
+.op:mov  ecx, r12d
+    call xh_scsi
+    pop  rdx
+    test eax, eax
+    jz   .ok
+    call xh_sense
+    dec  edx
+    jnz  .t
+    mov  eax, 1
+    jmp  .x
+.ok:cmp  r13b, 0x43
+    je   .x
+    mov  rsi, XH_SDATA                   ; read: out of the bounce
+    mov  ecx, r12d
+    shl  ecx, 7
+    rep  movsd
+    xor  eax, eax
+.x: pop  r13
+    pop  r12
+    pop  rdi
+    pop  rsi
+    pop  rdx
     pop  rcx
     pop  rbx
     ret
@@ -1178,7 +1583,16 @@ xh_draw:
     HWLDZX 8, ecx, [rax]
     mov  [rel xh_pattr], cl
     rol  cl, 4                           ; swapped colours
-    mov  [rel xh_pnew], cl
+    mov  ch, cl                          ; a blank cell (same colour both
+    shr  ch, 4                           ;   ways, or none): white block
+    and  cl, 0x0F
+    cmp  ch, cl
+    je   .wb
+    shl  ch, 4
+    or   cl, ch
+    jmp  .sw
+.wb:mov  cl, 0x70
+.sw:mov  [rel xh_pnew], cl
     HWST 8, [rax], cl
     pop  rcx
     pop  rax
@@ -1364,6 +1778,18 @@ usb_on:
     push rbx
     cmp  byte [rel xh_up], 0
     jne  .run
+%ifndef NO_OVERLORD
+    push rdi
+    mov  eax, 0                          ; the boot disk's sector 0, read the
+    mov  ecx, 1                          ;   last time through the firmware:
+    lea  rdi, [rel xh_mbr]               ;   the stick that matches is served
+    call disk_read                       ;   by this OS from here on
+    pop  rdi
+    test eax, eax
+    jnz  .nm
+    mov  byte [rel xh_mbrok], 1
+.nm:
+%endif
     call xh_init
     test eax, eax
     jz   .x
@@ -1380,6 +1806,52 @@ usb_on:
     mov  [rel sub_keysrc], rax
     mov  eax, [rel xh_ndev]
 .x: pop  rbx
+    ret
+
+; usb_boot: at boot, the controller joins the lattice whole: keyboards,
+; mice and the boot disk. If the boot disk is not among its devices (the
+; machine booted from SATA, say), the chipset's ports go back to the
+; firmware's controllers, so nothing is left unserved.
+usb_boot:
+    push rbx
+    push rsi
+    xor  ebx, ebx                        ; quietly: is there an xHCI at all?
+.f: mov  eax, ebx
+    mov  ecx, 8
+    call pci_rd32
+    shr  eax, 8
+    cmp  eax, 0x0C0330
+    je   .on
+    add  ebx, 0x100
+    cmp  ebx, 256 << 16
+    jb   .f
+    jmp  .x
+.on:call usb_on
+    cmp  byte [rel xh_up], 0
+    je   .x
+    cmp  byte [rel xh_sdisk], 0
+    jne  .x
+    cmp  byte [rel xh_mbrok], 0          ; nothing to compare with: keep it
+    je   .x
+    mov  eax, [rel xh_bdf]               ; Intel: the USB 2 / USB 3 ports
+    xor  ecx, ecx                        ;   back to the firmware's side
+    call pci_rd32
+    cmp  ax, 0x8086
+    jne  .x
+    mov  eax, [rel xh_bdf]
+    mov  ecx, 0xD0
+    xor  esi, esi
+    call pci_wr32
+    mov  eax, [rel xh_bdf]
+    mov  ecx, 0xD8
+    xor  esi, esi
+    call pci_wr32
+    mov  dword [rel xh_ndev], 0
+    mov  qword [rel sub_keysrc], 0
+    lea  rsi, [rel xh_m_back]
+    call sub_puts
+.x: pop  rsi
+    pop  rbx
     ret
 
 ; usb_poll: from long loops: take every waiting event
@@ -1462,6 +1934,10 @@ xh_m_kbd:   db ": boot keyboard",10,0
 xh_m_mouse: db ": boot mouse",10,0
 xh_m_other: db ": a device that is no boot keyboard or mouse (left alone)",10,0
 xh_m_fail:  db "[usb] step failed, code ",0
+xh_m_sdisk: db ": the boot disk (USB storage): its sectors served by this OS from now on",10,0
+xh_m_sother:db ": USB storage, not the boot disk (left alone)",10,0
+xh_m_back:  db "[usb] the boot disk is not on this controller: its ports go back to the firmware",10,0
+xh_m_sfail: db ": USB storage that did not answer its setup",10,0
 xh_m_nl:    db 10,0
 xh_m_rk:    db "[usb] k",0
 xh_m_rm:    db "[usb] m",0
@@ -1501,4 +1977,18 @@ xh_epa:     resb 1
 xh_ival:    resb 1
 xh_watch:   resb 1
 xh_face:    resb 1
+xh_bin:     resb 1
+xh_bout:    resb 1
+xh_sdo:     resb 1
+xh_sdi:     resb 1
+xh_sslot:   resb 1
+xh_sdisk:   resb 1                       ; the boot disk is served here
+xh_mbrok:   resb 1
+            alignb 8
+xh_bmps:    resd 1
+xh_tag:     resd 1
+xh_serr:    resd 1
+xh_bo:      resb 32                      ; bulk ring states (+3 cycle, +4 enq)
+xh_bi:      resb 32
+xh_mbr:     resb 512
 section .text
