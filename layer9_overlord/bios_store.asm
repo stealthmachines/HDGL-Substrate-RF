@@ -8,10 +8,14 @@
 ;
 ;   NODE(48) = 0x201800   identity 48   type 10 STORAGE   subtype = backend
 ;   state 3 READY   parent = IO node (3)   data0 = the machine's drive number
-;   transform = 0x000A0000 (T_BLOCK)
-;   +80 read  (eax = LBA, ecx = sectors ≤ 512, rdi = buffer) → eax = 0 ok
-;   +88 write (eax = LBA, ecx = sectors ≤ 512, rsi = buffer) → eax = 0 ok
-;   +96 flush
+;
+; As HDGL-fabric does it (SUITE.hdgl, hdgl_complete.hdgl's store glyph):
+; a request is a TRANSFORM applied to the node, Omega_n+1 = T(Omega_n).
+; The user writes the request into the node (+80 LBA, +88 sectors ≤ 512,
+; +96 buffer), sets +56 transform = T_STORE_READ_FRAME or
+; T_STORE_WRITE_FRAME and state 1 (REQUEST), and steps the node (om_step).
+; The node's backend (subtype) carries it out: state 4 EXECUTED, +104 the
+; result (0 ok), then the node rests at 3 READY. Nobody calls a driver.
 ;
 ; Backend today: subtype 2 = the firmware's disk service (INT 13h AH=42h /
 ; 43h, through the hatch's long→real→long thunk), which reaches whatever the
@@ -26,6 +30,8 @@ BS_MOD      equ 0xF00000                 ; where the store module runs
 BS_VEC      equ 0xEFF000
 OM_STORE    equ 0x200000 + 48 * 128      ; NODE(48): the boot disk
 OM_T_STORAGE equ 10
+T_STORE_READ_FRAME  equ 0x000A0001
+T_STORE_WRITE_FRAME equ 0x000A0002
 
 section .text
 
@@ -41,26 +47,60 @@ bs_init:
     mov  word  [rdi + 10], 2             ; backend: firmware disk service
     mov  qword [rdi + 16], 3             ; READY
     mov  qword [rdi + 32], 0x200180      ; parent: IO
-    mov  qword [rdi + 56], 0x000A0000    ; T_BLOCK
     movzx eax, byte [0x7FD7]
     mov  [rdi + 72], rax                 ; data0: drive
-    lea  rax, [rel bs_read]
-    mov  [rdi + 80], rax
-    lea  rax, [rel bs_write]
-    mov  [rdi + 88], rax
-    lea  rax, [rel bs_flush]
-    mov  [rdi + 96], rax
     mov  rax, [rel sub_sqlcall]
     mov  [rel bs_rt], rax
     lea  rax, [rel bs_sql]
     mov  [rel sub_sqlcall], rax
     ret
 
-; om_read / om_write: the node's own ops, for every user in this OS
+; om_read / om_write: a request put into NODE 48 and the node stepped.
+; eax = LBA, ecx = sectors, rdi (read) / rsi (write) = buffer → eax = 0 ok
 om_read:
-    jmp  [OM_STORE + 80]
+    mov  [OM_STORE + 96], rdi
+    mov  qword [OM_STORE + 56], T_STORE_READ_FRAME
+    jmp  om_req
 om_write:
-    jmp  [OM_STORE + 88]
+    mov  [OM_STORE + 96], rsi
+    mov  qword [OM_STORE + 56], T_STORE_WRITE_FRAME
+om_req:
+    mov  [OM_STORE + 80], eax
+    mov  dword [OM_STORE + 84], 0
+    mov  [OM_STORE + 88], ecx
+    mov  dword [OM_STORE + 92], 0
+    mov  qword [OM_STORE + 16], 1        ; REQUEST
+    push rdi
+    mov  rdi, OM_STORE
+    call om_step
+    pop  rdi
+    mov  rax, [OM_STORE + 104]
+    ret
+
+; om_step: rdi = a STORAGE node in state REQUEST → its transform, by its
+; backend (subtype 2 = firmware disk service); EXECUTED, then READY.
+om_step:
+    cmp  qword [rdi + 16], 1
+    jne  .x
+    push rcx
+    push rsi
+    push rdi
+    mov  eax, [rdi + 80]
+    mov  ecx, [rdi + 88]
+    mov  rsi, [rdi + 96]
+    cmp  qword [rdi + 56], T_STORE_WRITE_FRAME
+    je   .w
+    mov  rdi, rsi
+    call bs_read
+    jmp  .d
+.w: call bs_write
+.d: pop  rdi
+    pop  rsi
+    pop  rcx
+    mov  [rdi + 104], rax
+    mov  qword [rdi + 16], 4             ; EXECUTED
+    mov  qword [rdi + 16], 3             ; at rest: READY
+.x: ret
 
 ; bs_sql: rsi = "sql …" line. The module is read through the node once,
 ; its vector pointed at the node, then it runs the line.
