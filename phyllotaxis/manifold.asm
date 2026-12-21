@@ -3,6 +3,11 @@
 ; dialects, the one face_step contract, and (bare metal) the VT-x backend
 ; with TempleOS V5.03 (its firmware, its PC nodes, its C: on HDGL-SQL) and
 ; the world of places and private faces.
+; mf_snap0..mf_snap1: everything the faces keep in this OS's memory, as one
+; block (the rebootable Temple saves and restores exactly this)
+section .bss
+alignb 16
+mf_snap0:
 section .text
 %include "face_operator.asm"
 %include "faces.asm"
@@ -14,5 +19,14 @@ section .text
 %include "vmx_face.asm"
 %ifndef NO_OVERLORD
 %include "face_firmware.asm"
+%endif
+%endif
+section .bss
+alignb 16
+mf_snap1:
+%ifdef HDGL_METAL
+%ifndef NO_OVERLORD
+section .text
+%include "face_snap.asm"
 %endif
 %endif

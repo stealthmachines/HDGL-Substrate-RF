@@ -393,6 +393,16 @@ tf_cmd:
     call td_cmd
     jmp  .x
 .w4l:
+    cmp  dword [rsi], 'save'             ; "save": the whole session to the stick
+    jne  .w4s
+    call sn_save
+    jmp  .x
+.w4s:
+    cmp  dword [rsi], 'rest'             ; "restore": it comes back after a reboot
+    jne  .w4v
+    call sn_restore
+    jmp  .x
+.w4v:
     cmp  dword [rsi], 'live'             ; "live": keyboard and mouse go to the
     jne  .w4c                            ; face until Scroll Lock
     lea  rsi, [rel tf_m_live]

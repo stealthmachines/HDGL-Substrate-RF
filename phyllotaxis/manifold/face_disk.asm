@@ -1032,7 +1032,23 @@ ad_io:
     pop  rcx
     jmp  .ret
 .none:
-    mov  eax, 0xFFFFFFFF
+    mov  eax, 0xFFFFFFFF                 ; no C: at all: a floating bus
+    cmp  byte [rel td_loaded], 0
+    je   .ret
+    xor  eax, eax                        ; C: is the master and the slave is not there:
+    cmp  edx, 0x1F7                      ;   the master answers for it with 0 (ATA),
+    je   .nst                            ;   so a BSY poll with the slave selected ends
+    cmp  edx, 0x3F6                      ;   (TempleOS polls BSY right after probing
+    jne  .ret                            ;   the slave: 0xFF here kept C: from mounting)
+.nst:
+    cmp  al, [rel ad_trlast]
+    je   .ret
+    mov  [rel ad_trlast], al
+    push rcx
+    mov  ecx, 'R' << 8
+    call ad_tr
+    pop  rcx
+    xor  eax, eax
     jmp  .ret
 .data:
     mov  ecx, ebx
