@@ -4480,6 +4480,7 @@ HIST_N    equ 16
     jz   .cb_h
     mov  rsi, .sh_reboot_m
     call .com1_str
+    wbinvd                      ; caches out to RAM before the reset
     mov  al, 0xFE               ; keyboard controller: pulse reset
     out  0x64, al
     mov  ecx, 0x1000000

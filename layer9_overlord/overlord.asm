@@ -157,6 +157,13 @@ ov_init:
     lea  rsi, [rel ov_m_up2]
     call sub_puts
     mov  byte [rel ov_up], 1
+    ; RAM survives a warm reset: the remote-shell block still holds the last
+    ; line (gate7h on the H81: an old `moire templeos new` came back after
+    ; every reboot). Start clean: done = door, no line, no output.
+    mov  eax, [OV_CON]
+    mov  [OV_CON + 4], eax
+    mov  dword [OV_CON + 8], 0
+    mov  byte [OV_CON + 0x100], 0
 .yes:
     mov  eax, 1
 .x:
@@ -909,6 +916,7 @@ ov_reboot:
     mov  ecx, 0x0FFFFFFF
 .d: dec  ecx
     jnz  .d
+    wbinvd                               ; caches out to RAM before the reset
 .k: in   al, 0x64
     test al, 2
     jnz  .k
@@ -936,6 +944,8 @@ ov_console:
 .r:
     mov  rax, [rel ov_saved_putc]
     mov  [rel io_putc], rax
+    mov  byte [OV_CON + 0x100], 0        ; a line runs once: a doorbell whose
+                                         ; line frames were lost runs nothing
     mov  eax, [OV_CON]
     mov  [OV_CON + 4], eax               ; done = the doorbell's sequence
     pop  rbx
