@@ -173,6 +173,7 @@ section .text
 %ifndef NO_OVERLORD
 %include "overlord.asm"
 %include "bios_store.asm"
+%include "storage.asm"
 %endif
 %include "vmx_probe.asm"
 %include "vmx_face.asm"
@@ -754,6 +755,7 @@ sub_boot:
     call bs_init                         ; sql on any boot disk (firmware path)
     call usb_boot                        ; the USB controller joins the lattice
                                          ;   whole: keys, mice, the boot stick
+    call st_boot                         ; every disk one storage transform
     call ov_init                         ; Overlord hatch: open at boot when
     test eax, eax                        ;   an RTL8168 is there; a local key
     jz   .noov                           ;   closes it and the shell carries on
@@ -806,6 +808,15 @@ sub_dispatch:
     call usb_cmd
     jmp  .done
 .fusb:
+%ifndef NO_OVERLORD
+    lea  rdi, [rel c_disk]
+    call sub_word
+    test eax, eax
+    jz   .fdk
+    call st_cmd
+    jmp  .done
+.fdk:
+%endif
     lea  rdi, [rel c_cores]
     call sub_word
     test eax, eax
@@ -1204,6 +1215,7 @@ c_sql:       db "sql",0
 c_hw:        db "hw",0
 c_usb:       db "usb",0
 c_cores:     db "cores",0
+c_disk:      db "disk",0
 c_world:     db "world",0
 c_alpine:    db "alpine",0
 c_overlord:  db "overlord",0

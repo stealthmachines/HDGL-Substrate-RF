@@ -1171,6 +1171,20 @@ xh_stor:
     pop  rsi
     jne  .nb
     mov  byte [rel xh_sdisk], 1
+    push rdx                             ; its size (READ CAPACITY)
+    push rcx
+    mov  dl, 0x25
+    xor  ecx, ecx
+    call xh_scsi
+    pop  rcx
+    pop  rdx
+    test eax, eax
+    jnz  .nocap
+    mov  eax, [XH_SDATA]
+    bswap eax
+    inc  rax
+    mov  [rel xh_scap], rax
+.nocap:
     lea  rsi, [rel xh_m_sdisk]
     jmp  .say
 .nb:mov  byte [rel xh_sslot], 0
@@ -1275,7 +1289,10 @@ xh_scsi:
     jne  .ns
     mov  r9d, 18
     mov  byte [rdi + 19], 18             ; allocation length
-.ns:cmp  r10b, 0x00
+.ns:cmp  r10b, 0x25                       ; READ CAPACITY (10): 8 bytes in
+    jne  .nk
+    mov  r9d, 8
+.nk:cmp  r10b, 0x00
     jne  .nt
     xor  r9d, r9d
 .nt:mov  [rdi + 8], r9d
@@ -1284,6 +1301,11 @@ xh_scsi:
     jne  .ni
     mov  byte [rdi + 12], 0
 .ni:mov  [rdi + 15], r10b
+    cmp  r10b, 0x25
+    jne  .n10
+    mov  byte [rdi + 14], 10
+    jmp  .cb
+.n10:
     cmp  r10b, 0x28
     jb   .cb
     mov  byte [rdi + 14], 10
@@ -1982,6 +2004,8 @@ xh_bout:    resb 1
 xh_sdo:     resb 1
 xh_sdi:     resb 1
 xh_sslot:   resb 1
+alignb 8
+xh_scap:    resq 1                       ; the boot stick's sectors
 xh_sdisk:   resb 1                       ; the boot disk is served here
 xh_mbrok:   resb 1
             alignb 8

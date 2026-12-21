@@ -2,11 +2,11 @@
 # conscious_os_port self-test). `make` → build/hdgl_substrate_rf.img
 NASM ?= nasm
 INC  := -I layer0_ring/ -I layer1_precision/ -I layer2_field/ -I layer3_lattice/ -I layer4_flash/ \
-        -I layer5_genome/ -I layer6_face/ -I layer6_face/dialects/ -I layer7_audio_dma/ -I layer7_usb/ -I layer8_rf_modem/ -I layer9_overlord/
+        -I layer5_genome/ -I layer6_face/ -I layer6_face/dialects/ -I layer7_audio_dma/ -I layer7_usb/ -I layer7_storage/ -I layer8_rf_modem/ -I layer9_overlord/
 SRC  := $(wildcard layer*/*.asm layer6_face/dialects/*.asm)
 B    := build
 SUB_LBA     := 256
-SUB_SECTORS := 192
+SUB_SECTORS := 224
 SQL_LBA     := 2048
 INNER_LBA   := 1024
 INNER_SECTORS := 128

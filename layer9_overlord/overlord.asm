@@ -885,19 +885,19 @@ ov_disk:                                 ; byte15 drive, 16..23 LBA, 24..25 coun
 .ok:
     inc  dword [OV_CON + 0x14]           ; breadcrumbs (see ov_console)
     mov  [OV_CON + 0x18], ebx
-    cmp  byte [rel xh_sdisk], 0          ; the boot disk is served by this OS
-    je   .fw                             ;   (USB, through the gate): no
-    mov  al, [rel ov_drive]              ;   firmware call for it any more
-    cmp  al, [0x7FD7]
-    jne  .fw
-    push rcx
-    push rdi
+    push rcx                             ; every disk this OS serves (the
+    push rdx                             ;   stick on USB, SATA on AHCI): one
+    push rdi                             ;   storage transform, no firmware
     mov  edi, r8d
     add  edi, OV_STAGE
     mov  al, [rel ov_ah]
-    call xh_disk
+    mov  dl, [rel ov_drive]
+    call st_io
     pop  rdi
+    pop  rdx
     pop  rcx
+    cmp  eax, -1
+    je   .fw
     mov  [rel ov_cf], al
     mov  word [rel ov_ax], 0
     test al, al
