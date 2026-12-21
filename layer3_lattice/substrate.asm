@@ -166,6 +166,7 @@ section .text
 %ifdef HDGL_METAL
 section .text
 %include "hw_gate.asm"
+%include "cores.asm"
 %include "hdgl_audio_dma.asm"
 %include "audio_shell.asm"
 %include "usb_xhci.asm"
@@ -789,6 +790,13 @@ sub_dispatch:
     call usb_cmd
     jmp  .done
 .fusb:
+    lea  rdi, [rel c_cores]
+    call sub_word
+    test eax, eax
+    jz   .fcr
+    call cr_cmd
+    jmp  .done
+.fcr:
 %ifndef NO_OVERLORD
     lea  rdi, [rel c_overlord]
     call sub_word
@@ -1179,6 +1187,7 @@ c_moire:     db "moire",0
 c_sql:       db "sql",0
 c_hw:        db "hw",0
 c_usb:       db "usb",0
+c_cores:     db "cores",0
 c_alpine:    db "alpine",0
 c_overlord:  db "overlord",0
 c_vmx:       db "vmx",0

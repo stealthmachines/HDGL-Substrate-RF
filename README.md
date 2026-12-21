@@ -4,7 +4,7 @@ One bare-metal x86-64 image built from the HDGL repos: the Router64 boot
 chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
 layers as one flat payload. Built with `nasm` and `ld` only.
 
-## Status (2026-12-21, gate7o)
+## Status (2026-12-21, gate7p)
 
 What runs today, on the H81 Pro BTC and in QEMU:
 - **TempleOS is a face.** Its own released ISO (V5.03, pinned by phimix fingerprint 5B8B8D2E9C62E4BB134D3EBF9E7E18B4, shipped zipped in `release/`) boots to its desktop inside a VT-x face of this OS (`moire templeos new`). It stays a moire of the OS between commands.
@@ -13,6 +13,7 @@ What runs today, on the H81 Pro BTC and in QEMU:
 - **USB keyboard and mouse read by this OS itself (gate7m, `usb`).** The xHCI host controller is taken from the firmware through the hardware gate; the H81's USB 2 ports are routed to it; boot-protocol keyboards and mice are found on every root port. Tested in QEMU (keyboard + mouse enumerate, every report read, the USB keyboard drives the console). Not yet benched on the H81.
 - **The USB controller joins the lattice whole, at boot (gate7n).** Keyboards, mice and the boot stick are all served by this OS through the hardware gate: the stick by USB mass storage (bulk-only, SCSI READ(10)/WRITE(10)), picked as the USB disk whose sector 0 matches the one the machine booted from. After boot no firmware disk call is made for it: the store, the TempleOS ISO and the hatch's installs all ride the same path. (gate7m took the controller for keyboard and mouse only, which cut the stick off from the firmware that was still serving it.) If the boot disk is not on the controller, its ports go back to the firmware. Tested in QEMU (boot from a USB stick on xHCI: sql writes survive a reboot).
 - **TempleOS has its own mutable hard disk, kept in HDGL-SQL (gate7o).** The ISO stays the immutable release (T:, shared ground). C: is an ATA disk where TempleOS looks for one (first IDE channel, master, 512 MB) whose sectors are rows of an HDGL-SQL table. Writes land in RAM at once and go to the table in signed batches when Temple flushes, when 4096 wait, and whenever the face stops; the next boot reads them back. Josef: "Private mutable faces take up an address in this digital "world", MUD" (after Frontierland's realms): each private face has its address, `zchg://lattice/temple/<name>`, table `temple_<name>`. `moire templeos disk [<name> | reset | check]`. Tested in QEMU (`check`: a sector to the table and back); TempleOS using it needs the H81.
+- **Every core a host of the lattice (gate7p, `cores`).** After Frontierland's realms: the lattice's 64 rooms (8 octaves x 8 strands, each an Omega pair stepped add-only) are kept by whichever cores are alive, owner = live hosts[room mod n], recomputed from heartbeats, every hand-over logged. INIT-SIPI-SIPI wakes the other cores into long mode on the same page tables; core 0 keeps the console and the hardware gate. The ACPI MADT count is shown beside the cores that woke. Tested in QEMU with 4 cores and with 1. Woken by the `cores` command for now; at boot once the H81 has run it.
 - **One pointer across both worlds (gate7m, drawn in 7n).** In `moire templeos live`, TempleOS has rows 0-22 of the screen and our console rows 23-24. The mouse moves Temple's own pointer; a left click on our console rows hands keyboard and mouse back to our OS; on the console a highlighted cell is the pointer, and a left click on Temple's rows goes live again. Scroll Lock still works. (Needs VT-x: H81 only.)
 - **Comms:** `say` (sealed frames, Hamming FEC) and the `zchg://` / `hdgl://` tunnel over tones, the 84-tone waterfall and static carriers. Decoded across real cables H81 <-> Windows.
 - **Overlord hatch** over Ethernet: installs, reboots, remote shell. No more USB re-flashing between versions.
@@ -26,7 +27,7 @@ What runs today, on the H81 Pro BTC and in QEMU:
 
 Not yet:
 - the runtime loader/shell and the store module still touch hardware directly;
-- gate7n/7o are not yet benched on the H81. If the hatch is silent, flash gate7m (benched: USB keyboard and mouse in TempleOS, click switching, sql over the hatch);
+- gate7n/7o/7p are not yet benched on the H81. If the hatch is silent, flash gate7m (benched: USB keyboard and mouse in TempleOS, click switching, sql over the hatch);
 - TempleOS draws its arrow in graphics; this view shows its text screen, so the pointer is a highlighted cell, not Temple's own arrow. Showing Temple's graphics is next;
 - once `usb` has taken the controller, local keys no longer reach the BIOS keyboard emulation, so they don't close the Overlord hatch;
 - the bequeathed stick space after the ISO (lattice store, Temple sandbox that survives power-off);
