@@ -4,6 +4,8 @@ One bare-metal x86-64 image built from the HDGL repos: the Router64 boot
 chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
 layers as one flat payload. Built with `nasm` and `ld` only.
 
+# Check the Build Folder for Images (7l and 7m, mouse support sans cursor)
+
 ## Status (2026-12-21, gate7l)
 
 What runs today, on the H81 Pro BTC and in QEMU:
