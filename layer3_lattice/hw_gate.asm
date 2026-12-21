@@ -168,6 +168,8 @@ hw_T:
     dec  ecx
     jmp  .c
 .ok:
+    cmp  byte [rel cr_woken], 0          ; other cores step Ω too: exchange
+    jne  .mc
     mov  rax, [rel hw_a]                 ; (a, b) → (a + b + value + key, a)
     mov  rcx, [rel hw_b]
     mov  [rel hw_b], rax
@@ -175,6 +177,7 @@ hw_T:
     add  rax, r10
     add  rax, r11
     mov  [rel hw_a], rax
+.land:
     add  rax, rcx                        ; octave k from the pair
     shr  rax, 61
     movzx edx, r9b
@@ -188,6 +191,21 @@ hw_T:
     pop  rax
     clc
     ret
+.mc:push rbx
+    push rdi
+    lea  rdi, [rel hw_a]
+    mov  rax, [rdi]
+    mov  rdx, [rdi + 8]
+.mt:lea  rbx, [rax + rdx]                ; new a = a + b + value + key
+    add  rbx, r10
+    add  rbx, r11
+    mov  rcx, rax                        ; new b = a
+    lock cmpxchg16b [rdi]
+    jnz  .mt
+    mov  rax, rbx
+    pop  rdi
+    pop  rbx
+    jmp  .land
 
 ; ── ports ───────────────────────────────────────────────────────────────────
 %macro HW_INFN 2                         ; name suffix, register
@@ -210,7 +228,7 @@ hw_in_%1:
   %else
     mov  r10d, eax
   %endif
-    add  [rel hw_a], r10                 ; what came in moves Ω too
+    lock add [rel hw_a], r10             ; what came in moves Ω too
     jmp  .x
 .refused:
     mov  %1, -1
@@ -272,7 +290,7 @@ hw_ld%1:
   %else
     movzx r11d, byte [r11]
   %endif
-    add  [rel hw_a], r11                 ; what came in moves Ω too
+    lock add [rel hw_a], r11             ; what came in moves Ω too
     jmp  .x
 .refused:
     mov  r11, -1
@@ -645,7 +663,7 @@ hw_m5:      db 10,"  stick: image 0-2047, store module 2048-4095, sandbox store 
             db " TempleOS ISO from 81920; the rest is unformatted, of the lattice",10,0
 
 section .bss
-alignb 8
+alignb 16                                ; Ω is one 16-byte pair (cores step it)
 hw_a:       resq 1
 hw_b:       resq 1
 hw_touches: resq 1

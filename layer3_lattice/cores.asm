@@ -1,33 +1,35 @@
 ; ════════════════════════════════════════════════════════════════════════════
-; cores.asm — every core a host of the lattice's rooms (Frontierland realms)
+; cores.asm — every core is more steps of the one Ω (bare metal only)
 ;
-; Josef: "How close are we to passing all cores to the global substrate,
-; abstracted of course?"; "Private mutable faces take up an address in this
-; digital "world", MUD". Frontierland's realms (frontierland5,
-; browser_gateway.py): a room's keeper is derived, never configured —
-; owner = active_hosts_sorted[(x + y·W) mod n] — hosts are alive by their
-; heartbeat, any join or leave recomputes the owners and each hand-over is
-; logged as a migration {room, from, to, tick}. Players host while they play.
+; Josef 2026-12-21: "abstractification is about abstracting hardware away
+; from faces completely, it follows from everything else too." Golden-dome:
+; "The hardware IS the genome", every parameter derives from it. The
+; graph-free fabric (hdgl_fabric_6.26 / compute): "The hardware is the seed.
+; The field is the computation. The OS is the result."
 ;
-; Here: the rooms are the lattice's 64 cells, 8 octaves × 8 strands (876/9),
-; each one an Ω pair (a,b) stepped add-only, (a,b) → (a+b, a). The hosts are
-; the machine's cores. Core 0 keeps the console and the hardware gate (the
-; player at the keyboard); every other core, woken by INIT-SIPI-SIPI, comes
-; up in long mode on the same page tables, beats its heart and steps the
-; rooms it owns, forever. Nothing is scheduled: ownership falls out of who
-; is alive. With no other core alive, core 0 holds every room.
+; So a core is not a host, a room or a node. The census (ACPI MADT) and the
+; waking go through the one hardware gate, and the number of cores folds
+; into Ω like every other hardware touch. Each core the firmware lists is
+; woken (INIT-SIPI-SIPI) onto our page tables and then does only one thing:
+; it advances the same Ω the gate moves, (a,b) → (a+b, a), 64 steps per
+; locked exchange (Fibonacci jump), then rests. No core owns anything, no
+; core keeps a heartbeat, a table or a name; nothing a face or the world can
+; see says how many cores there are or which one did a step.
 ;
-;   cores        wake the cores (first time), recompute owners, list hosts,
-;                rooms, steps, the last hand-overs
-; The census reads the ACPI MADT for how many cores the firmware lists.
+;   cores        wake the cores (first time); print how many joined Ω and
+;                how many Ω steps they have added
 ; Other cores touch no hardware: the one gate stays one transform.
 ; ════════════════════════════════════════════════════════════════════════════
 
 CR_TRAMP    equ 0x5000                   ; real-mode start page (SIPI vector 5)
 CR_STACKS   equ 0x36800000               ; 16 KB per core
 CR_MAX      equ 64
-CR_ROOMS    equ 64
 CR_LAPIC    equ 0xFEE00000
+CR_JUMP     equ 64                       ; Ω steps per locked exchange
+CR_F63      equ 6557470319842            ; Fibonacci F(63), F(64), F(65)
+CR_F64      equ 10610209857723
+CR_F65      equ 17167680177565
+CR_REST     equ 4096                     ; pauses between jumps
 
 section .text
 
@@ -121,10 +123,6 @@ cr_wake:
     mov  byte [rel cr_woken], 1
     mov  eax, CR_LAPIC
     call au_map_mmio
-    mov  edx, CR_LAPIC + 0x20            ; this core's APIC id
-    HWLD 32, eax, [rdx]
-    shr  eax, 24
-    mov  [rel cr_apic], al               ; host 0
     ; the start page: real mode → long mode on our page tables → cr_ap
     lea  rsi, [rel cr_tramp]
     mov  edi, CR_TRAMP
@@ -166,216 +164,59 @@ cr_wake:
     pop  rbx
     ret
 
-; cr_ap: every other core lands here (64-bit, rbx = its host number ≥ 1)
+; cr_ap: every other core lands here (64-bit). It joins Ω and nothing else:
+; (a,b) after 64 steps = (F65·a + F64·b, F64·a + F63·b), one cmpxchg16b.
 cr_ap:
-    mov  eax, 1
-    cpuid
-    shr  ebx, 24                         ; its APIC id
-    mov  ecx, [CR_TRAMP + (ct_me - cr_tramp)]
-    lea  rdx, [rel cr_apics]
-    mov  [rdx + rcx], bl
-    lea  rbx, [rel cr_hb]
-    lea  rbx, [rbx + rcx*8]              ; my heartbeat
-    lea  r12, [rel cr_owner]
-    lea  r13, [rel cr_a]
-    lea  r14, [rel cr_b]
-    lea  r15, [rel cr_steps]
-    mov  rbp, rcx                        ; me
     mov  byte [CR_TRAMP + (ct_lock - cr_tramp)], 0   ; the next core may start
-.l: inc  qword [rbx]                     ; alive
-    xor  ecx, ecx
-.r: cmp  [r12 + rcx], bpl                ; my rooms: (a,b) → (a+b, a)
-    jne  .nr
-    mov  rax, [r13 + rcx*8]
-    mov  rdx, [r14 + rcx*8]
-    mov  [r14 + rcx*8], rax
-    add  rax, rdx
-    mov  [r13 + rcx*8], rax
-    inc  qword [r15 + rbp*8]
-.nr:inc  ecx
-    cmp  ecx, CR_ROOMS
-    jb   .r
-    pause
+    lea  rdi, [rel hw_a]                 ; Ω = hw_a:hw_b, 16-byte aligned
+.l: mov  rax, [rdi]
+    mov  rdx, [rdi + 8]
+.t: mov  rbx, CR_F65                     ; new a
+    imul rbx, rax
+    mov  rcx, CR_F64
+    imul rcx, rdx
+    add  rbx, rcx
+    mov  rcx, CR_F64                     ; new b
+    imul rcx, rax
+    mov  rsi, CR_F63
+    imul rsi, rdx
+    add  rcx, rsi
+    lock cmpxchg16b [rdi]                ; rdx:rax hold Ω as found on failure
+    jnz  .t
+    lock add qword [rel cr_steps], CR_JUMP
+    mov  ecx, CR_REST
+.r: pause
+    dec  ecx
+    jnz  .r
     jmp  .l
-
-; ── the realm: owners from the live hosts, hand-overs logged ────────────────
-cr_realm:
-    push rbx
-    push rcx
-    push rdx
-    push rsi
-    push rdi
-    ; live hosts: core 0 always; others when their heart moved since last look
-    lea  rsi, [rel cr_hb]
-    lea  rdi, [rel cr_seen]
-    lea  rdx, [rel cr_live]
-    mov  byte [rdx], 0
-    mov  dword [rel cr_nlive], 1
-    mov  ecx, 1
-.h: cmp  ecx, [rel cr_n]
-    jae  .own
-    mov  rax, [rsi + rcx*8]
-    cmp  rax, [rdi + rcx*8]
-    mov  [rdi + rcx*8], rax
-    je   .dead
-    mov  eax, [rel cr_nlive]
-    mov  [rdx + rax], cl
-    inc  dword [rel cr_nlive]
-.dead:
-    inc  ecx
-    jmp  .h
-.own:
-    ; hosts sorted = core 0 first, then the others in waking order. With
-    ; others alive, core 0 (the console) keeps no rooms of its own.
-    mov  ebx, [rel cr_nlive]
-    xor  edi, edi                        ; first host that keeps rooms
-    cmp  ebx, 1
-    je   .o0
-    mov  edi, 1
-    dec  ebx
-.o0:xor  ecx, ecx
-.o: cmp  ecx, CR_ROOMS
-    jae  .x
-    mov  eax, ecx                        ; (x + y·8) mod n
-    xor  edx, edx
-    div  ebx
-    add  edx, edi
-    lea  rsi, [rel cr_live]
-    movzx eax, byte [rsi + rdx]          ; the host
-    lea  rsi, [rel cr_owner]
-    movzx edx, byte [rsi + rcx]
-    cmp  edx, eax
-    je   .same
-    cmp  byte [rel cr_init], 0
-    je   .set
-    push rax                             ; a hand-over: logged
-    mov  edx, [rel cr_mig_i]
-    and  edx, 15
-    lea  rsi, [rel cr_mig]
-    lea  rsi, [rsi + rdx*4]
-    mov  [rsi], cl                       ; room
-    movzx eax, byte [cr_owner + rcx]
-    mov  [rsi + 1], al                   ; from
-    pop  rax
-    mov  [rsi + 2], al                   ; to
-    inc  dword [rel cr_mig_i]
-.set:
-    lea  rsi, [rel cr_owner]
-    mov  [rsi + rcx], al
-.same:
-    inc  ecx
-    jmp  .o
-.x: mov  byte [rel cr_init], 1
-    pop  rdi
-    pop  rsi
-    pop  rdx
-    pop  rcx
-    pop  rbx
-    ret
-
-; cr_step0: core 0 steps the rooms it holds (when no other core is alive)
-cr_step0:
-    xor  ecx, ecx
-.r: cmp  byte [cr_owner + rcx], 0
-    jne  .n
-    mov  rax, [cr_a + rcx*8]
-    mov  rdx, [cr_b + rcx*8]
-    mov  [cr_b + rcx*8], rax
-    add  rax, rdx
-    mov  [cr_a + rcx*8], rax
-    inc  qword [rel cr_steps]
-.n: inc  ecx
-    cmp  ecx, CR_ROOMS
-    jb   .r
-    ret
 
 ; ── `cores` ─────────────────────────────────────────────────────────────────
 cr_cmd:
-    push rbx
-    push r12
-    cmp  byte [rel cr_init], 0           ; rooms seeded from the census once
-    jne  .w
-    mov  eax, [rel hw_gfp]
-    xor  ecx, ecx
-.sd:mov  [cr_a + rcx*8], rax
-    mov  qword [cr_b + rcx*8], 1
-    mov  edx, 0x9E3779B9
-    add  rax, rdx
-    inc  ecx
-    cmp  ecx, CR_ROOMS
-    jb   .sd
-.w: call cr_madt
+    push r9
+    push r10
+    push r11
+    call cr_madt
+    cmp  byte [rel cr_woken], 0
+    jne  .p
     call cr_wake
-    call cr_realm
-    mov  ecx, 4                          ; a moment for hearts to beat, look again
-    call xh_delay_ms
-    call cr_realm
-    call cr_step0
-    lea  rsi, [rel cr_m0]
+    mov  eax, [rel cr_n]                 ; the count folds into Ω, once
+    mov  r10, rax
+    mov  r11, HWK_CPUID | 0xC0DE
+    xor  r9d, r9d
+    call hw_T
+.p: lea  rsi, [rel cr_m0]
     call sub_puts
     mov  eax, [rel cr_n]
     call sub_putdec
     lea  rsi, [rel cr_m0b]
     call sub_puts
-    mov  eax, [rel cr_listed]
+    mov  rax, [rel cr_steps]
     call sub_putdec
     lea  rsi, [rel cr_m0c]
     call sub_puts
-    mov  eax, [rel cr_nlive]
-    call sub_putdec
-    lea  rsi, [rel cr_m0d]
-    call sub_puts
-    xor  r12d, r12d                      ; each host
-.hl:cmp  r12d, [rel cr_n]
-    jae  .mg
-    lea  rsi, [rel cr_m1]
-    call sub_puts
-    mov  eax, r12d
-    call sub_putdec
-    lea  rsi, [rel cr_m1b]
-    call sub_puts
-    movzx eax, byte [rel cr_apic]
-    test r12d, r12d
-    jz   .ap
-    lea  rdx, [rel cr_apics]
-    movzx eax, byte [rdx + r12]
-.ap:call sub_putdec
-    lea  rsi, [rel cr_m1c]
-    call sub_puts
-    xor  ebx, ebx                        ; rooms held
-    xor  ecx, ecx
-.rc:cmp  [cr_owner + rcx], r12b
-    jne  .rn
-    inc  ebx
-.rn:inc  ecx
-    cmp  ecx, CR_ROOMS
-    jb   .rc
-    mov  eax, ebx
-    call sub_putdec
-    lea  rsi, [rel cr_m1d]
-    call sub_puts
-    lea  rdx, [rel cr_steps]
-    mov  rax, [rdx + r12*8]
-    call sub_putdec
-    lea  rsi, [rel cr_m1e]
-    test r12d, r12d
-    jnz  .p
-    lea  rsi, [rel cr_m1f]
-.p: call sub_puts
-    inc  r12d
-    jmp  .hl
-.mg:lea  rsi, [rel cr_m2]
-    call sub_puts
-    mov  eax, [rel cr_mig_i]
-    call sub_putdec
-    lea  rsi, [rel cr_m2b]
-    call sub_puts
-    mov  rax, [rel cr_a]                 ; room 0 as a sample of the realm
-    call sub_puthex64
-    mov  al, 10
-    call sub_putc
-    pop  r12
-    pop  rbx
+    pop  r11
+    pop  r10
+    pop  r9
     ret
 
 ; ── the start page (copied to CR_TRAMP; runs at 0000:5000) ──────────────────
@@ -454,35 +295,14 @@ cr_tramp_end:
 
 section .rodata
 cr_m0:   db "[cores] ",0
-cr_m0b:  db " awake (the firmware lists ",0
-cr_m0c:  db "), ",0
-cr_m0d:  db " hosting the lattice's 64 rooms (8 octaves x 8 strands); owner = live hosts[room mod n], hand-overs logged",10,0
-cr_m1:   db "  host ",0
-cr_m1b:  db " (APIC ",0
-cr_m1c:  db "): ",0
-cr_m1d:  db " rooms, ",0
-cr_m1e:  db " steps",10,0
-cr_m1f:  db " steps (also keeps the console and the hardware gate)",10,0
-cr_m2:   db "  hand-overs so far ",0
-cr_m2b:  db ", room 0 Omega a = ",0
+cr_m0b:  db " of the lattice, all stepping the one Omega; steps they added: ",0
+cr_m0c:  db 10,"        (no core owns, hosts or names anything; faces and the world never see them)",10,0
 
 section .bss
 alignb 8
-cr_hb:     resq CR_MAX                   ; heartbeats
-cr_seen:   resq CR_MAX
-cr_steps:  resq CR_MAX
-cr_a:      resq CR_ROOMS
-cr_b:      resq CR_ROOMS
+cr_steps:  resq 1
 cr_n:      resd 1
-cr_nlive:  resd 1
 cr_listed: resd 1
-cr_mig_i:  resd 1
-cr_mig:    resd 16
-cr_owner:  resb CR_ROOMS
-cr_live:   resb CR_MAX
-cr_apics:  resb CR_MAX
-cr_apic:   resb 1
 cr_woken:  resb 1
-cr_init:   resb 1
 
 section .text

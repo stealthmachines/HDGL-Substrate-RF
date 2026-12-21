@@ -6,8 +6,10 @@
 ; Frontierland's mud_terminal (n s e w, look, map, get, inv, talk, help,
 ; quit): the world is the lattice's 64 rooms, 8 strands across (point, line,
 ; triangle, tetrahedron, pentachoron, hexacross, heptacube, octacube: the
-; HDGL-SQL strands) by 8 octaves down. Each room is kept by a live core
-; (cores.asm) and can hold one private mutable face at
+; HDGL-SQL strands) by 8 octaves down. The world is only human-friendly
+; addresses and world building (Josef: hardware "removed from the MUD"): no
+; core, port or device appears in it. Each room can hold one private mutable
+; face at
 ; zchg://lattice/temple/<strand><octave>, its C: in HDGL-SQL table
 ; temple_<strand><octave>. `get` makes the room's face yours (the next
 ; `moire templeos new` runs in it); `talk` says words over the sound link.
@@ -252,11 +254,6 @@ wd_look:
     call sub_puts
     movzx eax, byte [rel wd_y]
     call sub_putdec
-    lea  rsi, [rel wd_m_at4]
-    call sub_puts
-    call wd_room
-    movzx eax, byte [cr_owner + rax]
-    call sub_putdec
     lea  rsi, [rel wd_m_at5]
     call sub_puts
     call wd_rows
@@ -339,14 +336,7 @@ wd_map:
     mov  al, '@'
     call sub_putc
     jmp  .nx
-.k: mov  eax, r12d                       ; the keeper core of the room
-    shl  eax, 3
-    add  eax, ebx
-    movzx eax, byte [cr_owner + rax]
-    cmp  eax, 9
-    jbe  .d
-    mov  eax, 'X' - '0'
-.d: add  al, '0'
+.k: mov  al, '.'                         ; a place (no machine behind it)
     call sub_putc
 .nx:inc  ebx
     cmp  ebx, 8
@@ -383,10 +373,6 @@ wd_inv:
     lea  rsi, [rel td_name]
     call sub_puts
     lea  rsi, [rel wd_m_inv2]
-    call sub_puts
-    mov  eax, [rel hw_nclaim]
-    call sub_putdec
-    lea  rsi, [rel wd_m_inv3]
     jmp  sub_puts
 
 wd_talk:                                 ; rsi = "talk <words>" → say <words>
@@ -433,15 +419,14 @@ wd_w_quit:   db "quit",0
 wd_w_exit:   db "exit",0
 wd_l_schema: db "sql get __schema/temple_",0
 wd_l_count:  db "sql SELECT COUNT(*) FROM temple_",0
-wd_m_in:     db "The lattice's world: 64 rooms, 8 strands across by 8 octaves down. Each room is kept by a live core and can hold a private mutable face.",10,0
+wd_m_in:     db "The lattice's world: 64 rooms, 8 strands across by 8 octaves down. Each room is a place with a human-friendly address and can hold a private mutable face.",10,0
 wd_m_out:    db "You leave the world (back to the shell).",10,0
 wd_m_help:   db "n s e w (north south east west), look, map, get (this room's face becomes yours), inv, talk <words>, quit",10,0
 wd_m_wall:   db "The lattice ends there.",10,0
 wd_m_at:     db "You are in ",0
 wd_m_at2:    db " (strand ",0
 wd_m_at3:    db ", octave ",0
-wd_m_at4:    db "), kept by core ",0
-wd_m_at5:    db ".",10,0
+wd_m_at5:    db ").",10,0
 wd_m_face:   db "A private face lives here: zchg://lattice/temple/",0
 wd_m_face2:  db " (its C: holds ",0
 wd_m_face3:  db " sectors in HDGL-SQL).",10,0
@@ -453,12 +438,11 @@ wd_m_xn:     db " N",0
 wd_m_xs:     db " S",0
 wd_m_xe:     db " E",0
 wd_m_xw:     db " W",0
-wd_m_map:    db "      point line tri tetra penta hexa hepta octa (strands), octaves down; @ = you, digits = the core that keeps the room",10,0
+wd_m_map:    db "      point line tri tetra penta hexa hepta octa (strands), octaves down; @ = you, . = a place",10,0
 wd_m_map2:   db 0
 wd_m_got:    db "This room's face is yours now. `moire templeos new` (from the shell) runs TempleOS in it.",10,0
 wd_m_inv:    db "You hold the face zchg://lattice/temple/",0
-wd_m_inv2:   db " and ",0
-wd_m_inv3:   db " hardware claim(s) (`hw` lists them).",10,0
+wd_m_inv2:   db ".",10,0
 
 section .bss
 wd_on:       resb 1
