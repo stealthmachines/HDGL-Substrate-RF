@@ -1,0 +1,1504 @@
+; ════════════════════════════════════════════════════════════════════════════
+; usb_xhci.asm — the machine's USB keyboards and mice, as senses of the
+; lattice (bare metal only)
+;
+; The H81's BIOS carries a USB keyboard into a face through its legacy 8042
+; emulation, but not a USB mouse. So this OS reads them itself: the xHCI
+; host controller, every register touch through the hardware gate
+; (hw_gate.asm: one transform on Omega), polled (no interrupts), boot
+; protocol HID (the simple fixed reports every keyboard and mouse speak).
+;
+;   usb            take the controller from the firmware, route the
+;                  chipset's ports to it (Intel PCH: XUSB2PR / USB3_PSSEN),
+;                  reset each connected root port, address the device, find
+;                  its boot keyboard or boot mouse interface, start its
+;                  interrupt endpoint; list what it found
+;   usb watch [s]  print reports for s seconds (default 5)
+;
+; While a face runs (moire templeos), reports go to the face's own 8042
+; node: mouse → 3-byte PS/2 packets (IRQ 12), keyboard → set-1 scancodes
+; (IRQ 1). Scroll Lock hands them back, as with the firmware's path.
+; Taking the controller ends the firmware's emulation until the next boot;
+; the USB keyboard then reaches the console through this file too.
+;
+; Not here yet: hubs (devices behind a hub are skipped), EHCI-only
+; machines, hot-plug after `usb` (run `usb` again).
+; ════════════════════════════════════════════════════════════════════════════
+
+XH_BASE     equ 0x36000000               ; 2 MB of RAM for the controller
+XH_DCBAA    equ XH_BASE                  ; device context base addresses
+XH_CMD      equ XH_BASE + 0x1000         ; command ring, 256 TRBs
+XH_EVT      equ XH_BASE + 0x2000         ; event ring, 256 TRBs
+XH_ERST     equ XH_BASE + 0x3000
+XH_SPA      equ XH_BASE + 0x4000         ; scratchpad array
+XH_IN       equ XH_BASE + 0x5000         ; input context
+XH_OUT      equ XH_BASE + 0x8000         ; output contexts, 4 KB per device
+XH_EP0      equ XH_BASE + 0x10000        ; control rings, 4 KB per device
+XH_INT      equ XH_BASE + 0x18000        ; interrupt rings, 4 KB per device
+XH_BUF      equ XH_BASE + 0x20000        ; report buffers, 64 B per device
+XH_DESC     equ XH_BASE + 0x21000        ; descriptor buffer
+XH_SPP      equ XH_BASE + 0x100000       ; scratchpad pages
+XH_MAXDEV   equ 8
+XH_DEVSZ    equ 32                       ; per device: +0 slot, +1 kind (1 kbd 2 mouse),
+                                         ; +2 dci, +3 cycle, +4 enq, +8 mps, +16 prev report
+
+section .text
+
+; ── small helpers ───────────────────────────────────────────────────────────
+xh_hex8:                                 ; al → two hex digits
+    push rax
+    shr  al, 4
+    call .d
+    pop  rax
+    push rax
+    and  al, 15
+    call .d
+    pop  rax
+    ret
+.d: and  al, 15
+    add  al, '0'
+    cmp  al, '9'
+    jbe  .p
+    add  al, 7
+.p: jmp  sub_putc
+
+xh_wait_short:                           ; a few µs of register reads
+    push rcx
+    mov  ecx, 2000
+.l: HWLD 32, eax, [rbx]
+    loop .l
+    pop  rcx
+    ret
+
+xh_delay_ms:                             ; ecx = ms, by the machine's timer
+    push rcx                             ; (PIT channel 0 counts down at
+    push rdx                             ;  1.193 MHz; elapsed = how far it fell)
+    push rax
+    push r8
+    imul ecx, ecx, 1193
+    call .rd
+    mov  r8d, eax
+.l: call .rd
+    mov  edx, r8d
+    sub  edx, eax
+    and  edx, 0xFFFF                     ; through its wrap
+    mov  r8d, eax
+    sub  ecx, edx
+    ja   .l
+    pop  r8
+    pop  rax
+    pop  rdx
+    pop  rcx
+    ret
+.rd:mov  al, 0                           ; latch channel 0
+    HWOUT 0x43, al
+    HWIN al, 0x40
+    mov  ah, al
+    HWIN al, 0x40
+    xchg al, ah
+    movzx eax, ax
+    ret
+
+; ── find the controller, take it, start it ──────────────────────────────────
+; xh_init: eax = 1 when the controller runs
+xh_init:
+    push rbx
+    push r12
+    push r13
+    push r14
+    cmp  byte [rel xh_up], 0
+    jne  .yes
+    xor  ebx, ebx                        ; class 0C0330 on any bus
+.f: mov  eax, ebx
+    mov  ecx, 8
+    call pci_rd32
+    shr  eax, 8
+    cmp  eax, 0x0C0330
+    je   .found
+    add  ebx, 0x100
+    cmp  ebx, 256 << 16
+    jb   .f
+    lea  rsi, [rel xh_m_none]
+    call sub_puts
+    xor  eax, eax
+    jmp  .x
+.found:
+    mov  [rel xh_bdf], ebx
+    mov  eax, ebx
+    call au_enable                       ; memory space + bus master
+    mov  eax, ebx                        ; BAR0 (64-bit)
+    mov  ecx, 0x10
+    call pci_rd32
+    mov  r12d, eax
+    and  r12d, ~0xF
+    xor  edx, edx
+    and  eax, 6
+    cmp  eax, 4
+    jne  .b32
+    mov  eax, ebx
+    mov  ecx, 0x14
+    call pci_rd32
+    mov  edx, eax
+.b32:
+    shl  rdx, 32
+    or   r12, rdx
+    mov  [rel xh_mmio], r12
+    mov  rax, r12
+    call au_map_mmio
+    ; Intel PCH: route the shared USB 2 ports and the USB 3 ports to xHCI
+    mov  eax, ebx
+    xor  ecx, ecx
+    call pci_rd32
+    cmp  ax, 0x8086
+    jne  .noroute
+    mov  eax, ebx
+    mov  ecx, 0xDC                       ; USB3PRM: which may switch
+    call pci_rd32
+    mov  esi, eax
+    mov  eax, ebx
+    mov  ecx, 0xD8                       ; USB3_PSSEN
+    call pci_wr32
+    mov  eax, ebx
+    mov  ecx, 0xD4                       ; XUSB2PRM
+    call pci_rd32
+    mov  esi, eax
+    mov  eax, ebx
+    mov  ecx, 0xD0                       ; XUSB2PR
+    call pci_wr32
+.noroute:
+    ; zero our 2 MB
+    mov  rdi, XH_BASE
+    mov  ecx, 0x200000 / 8
+    xor  eax, eax
+    rep  stosq
+    mov  rbx, r12
+    HWLDZX 8, eax, [rbx]                 ; CAPLENGTH
+    lea  r13, [rbx + rax]                ; operational registers
+    mov  [rel xh_op], r13
+    HWLD 32, eax, [rbx + 0x18]           ; RTSOFF
+    and  eax, ~0x1F
+    lea  rax, [rbx + rax]
+    mov  [rel xh_rt], rax
+    HWLD 32, eax, [rbx + 0x14]           ; DBOFF
+    and  eax, ~3
+    lea  rax, [rbx + rax]
+    mov  [rel xh_db], rax
+    HWLD 32, eax, [rbx + 0x04]           ; HCSPARAMS1
+    mov  ecx, eax
+    and  ecx, 0xFF
+    cmp  ecx, XH_MAXDEV * 4
+    jbe  .ms
+    mov  ecx, XH_MAXDEV * 4
+.ms:mov  [rel xh_slots], ecx
+    shr  eax, 24
+    mov  [rel xh_ports], eax
+    HWLD 32, eax, [rbx + 0x10]           ; HCCPARAMS1
+    mov  r14d, eax
+    mov  dword [rel xh_ctx], 32
+    test eax, 4                          ; CSZ: 64-byte contexts
+    jz   .c32
+    mov  dword [rel xh_ctx], 64
+.c32:
+    ; legacy hand-off: the firmware lets go of the controller
+    shr  r14d, 16
+    shl  r14d, 2
+    jz   .nolegacy
+.cap:
+    lea  rdi, [rbx + r14]
+    HWLDZX 8, eax, [rdi]
+    cmp  al, 1                           ; USB Legacy Support
+    jne  .capn
+    HWRMW or, 8, [rdi + 3], 1            ; HC OS Owned
+    mov  ecx, 1000
+.own:
+    HWTEST 8, [rdi + 2], 1               ; HC BIOS Owned
+    jz   .owned
+    push rcx
+    mov  ecx, 1
+    call xh_delay_ms
+    pop  rcx
+    loop .own
+.owned:
+    HWLD 32, eax, [rdi + 4]              ; SMIs off, their status cleared
+    and  eax, 0xE0000000
+    HWST 32, [rdi + 4], eax
+    jmp  .nolegacy
+.capn:
+    HWLDZX 8, eax, [rdi + 1]             ; next capability (dwords)
+    test eax, eax
+    jz   .nolegacy
+    shl  eax, 2
+    add  r14d, eax
+    jmp  .cap
+.nolegacy:
+    ; stop, reset
+    HWRMW and, 32, [r13], ~1
+    mov  ecx, 200
+.h: HWTEST 32, [r13 + 4], 1              ; HCHalted
+    jnz  .hd
+    push rcx
+    mov  ecx, 1
+    call xh_delay_ms
+    pop  rcx
+    loop .h
+.hd:
+    HWST 32, [r13], 2                    ; HCRESET
+    mov  ecx, 1000
+.r: push rcx
+    mov  ecx, 1
+    call xh_delay_ms
+    pop  rcx
+    HWTEST 32, [r13], 2
+    jnz  .rn
+    HWTEST 32, [r13 + 4], 0x800          ; Controller Not Ready
+    jz   .rd
+.rn:loop .r
+    lea  rsi, [rel xh_m_rst]
+    call sub_puts
+    xor  eax, eax
+    jmp  .x
+.rd:
+    mov  eax, [rel xh_slots]
+    HWST 32, [r13 + 0x38], eax           ; CONFIG: slots enabled
+    ; scratchpad buffers the controller asks for
+    HWLD 32, eax, [rbx + 0x08]           ; HCSPARAMS2
+    mov  ecx, eax
+    shr  ecx, 27                         ; lo 5 bits
+    shr  eax, 21
+    and  eax, 0x1F
+    shl  eax, 5
+    or   ecx, eax
+    cmp  ecx, 256
+    jbe  .spn
+    mov  ecx, 256
+.spn:
+    mov  [rel xh_nsp], ecx
+    test ecx, ecx
+    jz   .nosp
+    xor  edx, edx
+.sp:mov  eax, edx
+    shl  eax, 12
+    add  eax, XH_SPP
+    mov  [XH_SPA + rdx*8], rax
+    inc  edx
+    cmp  edx, ecx
+    jb   .sp
+    mov  qword [XH_DCBAA], XH_SPA
+.nosp:
+    mov  eax, XH_DCBAA
+    HWST 32, [r13 + 0x30], eax           ; DCBAAP
+    HWST 32, [r13 + 0x34], 0
+    ; command ring: link back to the start at the end
+    mov  qword [XH_CMD + 255*16], XH_CMD
+    mov  dword [XH_CMD + 255*16 + 12], (6 << 10) | 2   ; link, toggle cycle (cycle set at use)
+    mov  dword [rel xh_cmd_i], 0
+    mov  byte [rel xh_cmd_c], 1
+    mov  eax, XH_CMD | 1
+    HWST 32, [r13 + 0x18], eax           ; CRCR
+    HWST 32, [r13 + 0x1C], 0
+    ; event ring: one segment of 256
+    mov  qword [XH_ERST], XH_EVT
+    mov  dword [XH_ERST + 8], 256
+    mov  dword [rel xh_evt_i], 0
+    mov  byte [rel xh_evt_c], 1
+    mov  rdi, [rel xh_rt]
+    HWST 32, [rdi + 0x28], 1             ; ERSTSZ
+    mov  eax, XH_EVT
+    HWST 32, [rdi + 0x38], eax           ; ERDP
+    HWST 32, [rdi + 0x3C], 0
+    mov  eax, XH_ERST
+    HWST 32, [rdi + 0x30], eax           ; ERSTBA (last)
+    HWST 32, [rdi + 0x34], 0
+    HWST 32, [r13], 1                    ; run
+    mov  ecx, 100
+.g: push rcx
+    mov  ecx, 1
+    call xh_delay_ms
+    pop  rcx
+    HWTEST 32, [r13 + 4], 1
+    jz   .run
+    loop .g
+.run:
+    mov  byte [rel xh_up], 1
+    lea  rsi, [rel xh_m_up]
+    call sub_puts
+    mov  eax, [rel xh_ports]
+    call sub_putdec
+    lea  rsi, [rel xh_m_up2]
+    call sub_puts
+    mov  eax, [rel xh_ctx]
+    call sub_putdec
+    lea  rsi, [rel xh_m_up3]
+    call sub_puts
+    mov  eax, [rel xh_nsp]
+    call sub_putdec
+    mov  al, 10
+    call sub_putc
+.yes:
+    mov  eax, 1
+.x: pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; ── rings ───────────────────────────────────────────────────────────────────
+; xh_cmd_put: rax = parameter, edx = status, ecx = control (no cycle) → queued,
+; doorbell 0 rung
+xh_cmd_put:
+    push rdi
+    push rbx
+    mov  edi, [rel xh_cmd_i]
+    shl  edi, 4
+    add  edi, XH_CMD
+    mov  [rdi], rax
+    mov  [rdi + 8], edx
+    movzx ebx, byte [rel xh_cmd_c]
+    or   ecx, ebx
+    mov  [rdi + 12], ecx
+    inc  dword [rel xh_cmd_i]
+    cmp  dword [rel xh_cmd_i], 255
+    jb   .d
+    mov  ebx, [XH_CMD + 255*16 + 12]     ; the link takes the cycle, then flips it
+    and  ebx, ~1
+    movzx eax, byte [rel xh_cmd_c]
+    or   ebx, eax
+    mov  [XH_CMD + 255*16 + 12], ebx
+    xor  byte [rel xh_cmd_c], 1
+    mov  dword [rel xh_cmd_i], 0
+.d: mfence
+    mov  rbx, [rel xh_db]
+    HWST 32, [rbx], 0
+    pop  rbx
+    pop  rdi
+    ret
+
+; xh_ring_put: rdi = ring base, rsi = device record (+3 cycle, +4 enq)
+; rax = parameter, edx = status, ecx = control (no cycle)
+xh_ring_put:
+    push rbx
+    push r8
+    mov  r8d, [rsi + 4]
+    shl  r8d, 4
+    add  r8, rdi
+    mov  [r8], rax
+    mov  [r8 + 8], edx
+    movzx ebx, byte [rsi + 3]
+    or   ecx, ebx
+    mov  [r8 + 12], ecx
+    inc  dword [rsi + 4]
+    cmp  dword [rsi + 4], 255
+    jb   .d
+    mov  [rdi + 255*16], rdi             ; link to the start, toggle cycle
+    mov  dword [rdi + 255*16 + 8], 0
+    movzx ebx, byte [rsi + 3]
+    or   ebx, (6 << 10) | 2
+    mov  [rdi + 255*16 + 12], ebx
+    xor  byte [rsi + 3], 1
+    mov  dword [rsi + 4], 0
+.d: mfence
+    pop  r8
+    pop  rbx
+    ret
+
+; xh_poll: one event off the ring, if there is one. Transfer events of the
+; running interrupt endpoints are handled here (a report); anything else is
+; copied to xh_ev and xh_evt = its type. eax = 1 if an event was taken.
+xh_poll:
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    mov  edi, [rel xh_evt_i]
+    shl  edi, 4
+    add  edi, XH_EVT
+    mov  eax, [rdi + 12]
+    and  eax, 1
+    cmp  al, [rel xh_evt_c]
+    jne  .none
+    mov  rax, [rdi]
+    mov  [rel xh_ev], rax
+    mov  rax, [rdi + 8]
+    mov  [rel xh_ev + 8], rax
+    inc  dword [rel xh_evt_i]
+    cmp  dword [rel xh_evt_i], 256
+    jb   .dq
+    mov  dword [rel xh_evt_i], 0
+    xor  byte [rel xh_evt_c], 1
+.dq:
+    mov  eax, [rel xh_evt_i]             ; tell the controller (EHB cleared)
+    shl  eax, 4
+    add  eax, XH_EVT
+    or   eax, 8
+    mov  rbx, [rel xh_rt]
+    HWST 32, [rbx + 0x38], eax
+    HWST 32, [rbx + 0x3C], 0
+    mov  eax, [rel xh_ev + 12]
+    shr  eax, 10
+    and  eax, 63
+    cmp  eax, 32                         ; transfer event
+    jne  .keep
+    mov  ecx, [rel xh_ev + 12]
+    shr  ecx, 24                         ; slot
+    mov  edx, [rel xh_ev + 12]
+    shr  edx, 16
+    and  edx, 31                         ; dci
+    cmp  edx, 1
+    je   .keep                           ; control endpoint: enumeration's
+    xor  ebx, ebx
+.fd:cmp  ebx, [rel xh_ndev]
+    jae  .done1
+    mov  esi, ebx
+    shl  esi, 5
+    lea  rax, [rel xh_dev]
+    add  rsi, rax
+    cmp  [rsi], cl
+    jne  .fn
+    cmp  [rsi + 2], dl
+    jne  .fn
+    mov  eax, [rel xh_ev + 8]
+    shr  eax, 24
+    cmp  eax, 1                          ; success
+    je   .rep
+    cmp  eax, 13                         ; short packet
+    jne  .rq
+.rep:
+    call xh_report                       ; rsi = device, ebx = index
+.rq:
+    call xh_int_queue                    ; next report
+    jmp  .done1
+.fn:inc  ebx
+    jmp  .fd
+.keep:
+    mov  [rel xh_evt], eax
+.done1:
+    mov  eax, 1
+    jmp  .x
+.none:
+    xor  eax, eax
+.x: pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
+; xh_wait: ecx = event type → eax = 1 when one came (copy in xh_ev)
+xh_wait:
+    push rbx
+    push rdx
+    mov  edx, ecx
+    mov  dword [rel xh_evt], 0
+    mov  rbx, [rel xh_op]
+    mov  ecx, 300000
+.l: call xh_poll
+    cmp  [rel xh_evt], edx
+    je   .y
+    HWLD 32, eax, [rbx + 4]              ; pace by a register read
+    loop .l
+    xor  eax, eax
+    jmp  .x
+.y: mov  eax, 1
+.x: pop  rdx
+    pop  rbx
+    ret
+
+; xh_cmd: rax, edx, ecx as xh_cmd_put → eax = completion code, r8d = slot
+xh_cmd:
+    call xh_cmd_put
+    mov  ecx, 33
+    call xh_wait
+    test eax, eax
+    jz   .t
+    mov  r8d, [rel xh_ev + 12]
+    shr  r8d, 24
+    mov  eax, [rel xh_ev + 8]
+    shr  eax, 24
+    ret
+.t: mov  eax, -1
+    ret
+
+; xh_ctl: control transfer on EP0. rsi = device record, rax = setup packet
+; (8 bytes), data to/from XH_DESC → eax = completion code
+xh_ctl:
+    push rbx
+    push rdi
+    push r9
+    mov  r9, rax
+    movzx edi, byte [rsi + 31]           ; device index → its control ring
+    shl  edi, 12
+    add  edi, XH_EP0
+    mov  rbx, r9
+    shr  rbx, 48                         ; wLength
+    xor  ecx, ecx                        ; TRT
+    test rbx, rbx
+    jz   .s
+    mov  ecx, 3 << 16                    ; IN data
+    test r9b, 0x80
+    jnz  .s
+    mov  ecx, 2 << 16
+.s: or   ecx, (2 << 10) | (1 << 6)       ; setup, immediate data
+    mov  rax, r9
+    mov  edx, 8
+    push rsi
+    lea  rsi, [rsi + 24]                 ; control ring state at +24/+28
+    sub  rsi, 0                          ; (control ring enqueue at +24)
+    pop  rsi
+    call xh_ep0_put
+    test rbx, rbx
+    jz   .st
+    mov  rax, XH_DESC
+    mov  edx, ebx
+    mov  ecx, 3 << 10                    ; data
+    test r9b, 0x80
+    jz   .dout
+    or   ecx, 1 << 16                    ; IN
+.dout:
+    call xh_ep0_put
+.st:
+    mov  ecx, (4 << 10) | (1 << 5)       ; status, IOC
+    test rbx, rbx
+    jz   .sin
+    test r9b, 0x80
+    jnz  .sout
+.sin:
+    or   ecx, 1 << 16                    ; status IN when no data or data OUT
+.sout:
+    xor  eax, eax
+    xor  edx, edx
+    call xh_ep0_put
+    movzx eax, byte [rsi]                ; doorbell[slot] = 1 (EP0)
+    mov  rdi, [rel xh_db]
+    lea  rdi, [rdi + rax*4]
+    HWST 32, [rdi], 1
+    mov  ecx, 32
+    call xh_wait
+    test eax, eax
+    jz   .t
+    mov  eax, [rel xh_ev + 8]
+    shr  eax, 24
+    jmp  .x
+.t: mov  eax, -1
+.x: pop  r9
+    pop  rdi
+    pop  rbx
+    ret
+
+; xh_ep0_put: as xh_ring_put on the device's control ring (enqueue +24)
+xh_ep0_put:
+    push rdi
+    push r8
+    push rbx
+    movzx edi, byte [rsi + 31]
+    shl  edi, 12
+    add  edi, XH_EP0
+    mov  r8d, [rsi + 24]
+    shl  r8d, 4
+    add  r8, rdi
+    mov  [r8], rax
+    mov  [r8 + 8], edx
+    or   ecx, 1                          ; one pass only: cycle 1, no wrap
+    mov  [r8 + 12], ecx
+    inc  dword [rsi + 24]
+    mfence
+    pop  rbx
+    pop  r8
+    pop  rdi
+    ret
+
+; xh_int_queue: rsi = device record → one Normal TRB for its next report
+xh_int_queue:
+    push rax
+    push rcx
+    push rdx
+    push rdi
+    movzx edi, byte [rsi + 31]
+    shl  edi, 12
+    add  edi, XH_INT
+    movzx eax, byte [rsi + 31]
+    shl  eax, 6
+    add  eax, XH_BUF
+    mov  edx, [rsi + 8]                  ; max packet
+    mov  ecx, (1 << 10) | (1 << 5) | (1 << 2)   ; normal, IOC, ISP
+    call xh_ring_put
+    movzx eax, byte [rsi]
+    mov  rdi, [rel xh_db]
+    lea  rdi, [rdi + rax*4]
+    movzx eax, byte [rsi + 2]
+    HWST 32, [rdi], eax
+    pop  rdi
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+
+; ── a device on a root port ─────────────────────────────────────────────────
+; xh_port: ecx = port (0-based) → a device record when it is a boot
+; keyboard or mouse
+xh_port:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  r12d, ecx
+    mov  rbx, [rel xh_op]
+    mov  eax, r12d
+    shl  eax, 4
+    lea  r13, [rbx + 0x400 + rax]        ; PORTSC
+    HWLD 32, eax, [r13]
+    test eax, 1                          ; connected
+    jz   .no
+    test eax, 2                          ; enabled already (USB 3)
+    jnz  .en
+    and  eax, 0x0E00C3E0                 ; keep the read-write bits, clear changes
+    or   eax, 1 << 4                     ; port reset
+    HWST 32, [r13], eax
+    mov  ecx, 200
+.pr:push rcx
+    mov  ecx, 1
+    call xh_delay_ms
+    pop  rcx
+    HWTEST 32, [r13], 1 << 21            ; reset change
+    jnz  .prd
+    loop .pr
+.prd:
+    HWLD 32, eax, [r13]
+    and  eax, 0x0E00C3E0
+    or   eax, 0x00FE0000                 ; clear the change bits
+    HWST 32, [r13], eax
+    mov  ecx, 20
+    call xh_delay_ms
+    HWLD 32, eax, [r13]
+    test eax, 2
+    jz   .no
+.en:
+    shr  eax, 10
+    and  eax, 15
+    mov  r14d, eax                       ; speed
+    mov  ecx, [rel xh_ndev]
+    cmp  ecx, XH_MAXDEV
+    jae  .no
+    mov  esi, ecx
+    shl  esi, 5
+    lea  rax, [rel xh_dev]
+    add  rsi, rax
+    mov  rdi, rsi
+    push rcx
+    mov  ecx, 4
+    xor  eax, eax
+    rep  stosq
+    pop  rcx
+    mov  [rsi + 31], cl                  ; index
+    mov  byte [rsi + 3], 1               ; interrupt ring cycle
+    ; enable slot
+    xor  eax, eax
+    xor  edx, edx
+    mov  ecx, 9 << 10
+    call xh_cmd
+    cmp  eax, 1
+    jne  .no
+    mov  [rsi], r8b
+    mov  r15d, r8d
+    ; output context for the slot
+    movzx eax, byte [rsi + 31]
+    shl  eax, 12
+    add  eax, XH_OUT
+    mov  rdi, rax
+    push rcx
+    mov  ecx, 512
+    xor  eax, eax
+    push rdi
+    rep  stosq
+    pop  rdi
+    pop  rcx
+    mov  [XH_DCBAA + r15*8], rdi
+    ; input context: slot + EP0
+    call xh_in_clear
+    mov  dword [XH_IN + 4], 3            ; add slot, EP0
+    mov  ebx, [rel xh_ctx]
+    lea  rdi, [XH_IN + rbx]              ; slot context
+    mov  eax, r14d
+    shl  eax, 20
+    or   eax, 1 << 27                    ; one context entry
+    mov  [rdi], eax
+    lea  eax, [r12 + 1]
+    shl  eax, 16
+    mov  [rdi + 4], eax                  ; root hub port
+    lea  rdi, [rdi + rbx]                ; EP0 context
+    mov  eax, 8                          ; max packet by speed
+    cmp  r14d, 3
+    jne  .m1
+    mov  eax, 64
+.m1:cmp  r14d, 4
+    jb   .m2
+    mov  eax, 512
+.m2:shl  eax, 16
+    or   eax, (4 << 3) | (3 << 1)        ; control, 3 errors
+    mov  [rdi + 4], eax
+    movzx eax, byte [rsi + 31]
+    shl  eax, 12
+    add  eax, XH_EP0
+    or   eax, 1                          ; cycle
+    mov  [rdi + 8], eax
+    mov  dword [rdi + 12], 0
+    mov  dword [rdi + 16], 8
+    mov  dword [rsi + 24], 0
+    movzx eax, byte [rsi + 31]           ; fresh control ring
+    shl  eax, 12
+    add  eax, XH_EP0
+    mov  rdi, rax
+    push rcx
+    mov  ecx, 512
+    xor  eax, eax
+    rep  stosq
+    pop  rcx
+    mov  rax, XH_IN
+    xor  edx, edx
+    mov  ecx, (11 << 10)                 ; address device
+    shl  r15d, 24
+    or   ecx, r15d
+    shr  r15d, 24
+    call xh_cmd
+    cmp  eax, 1
+    jne  .fail
+    ; device descriptor (18)
+    mov  rax, 0x0012000001000680
+    call xh_ctl
+    cmp  eax, 1
+    je   .dd
+    cmp  eax, 13
+    jne  .fail
+.dd:
+    ; configuration descriptor (first 255 bytes)
+    mov  rax, 0x00FF000002000680
+    call xh_ctl
+    cmp  eax, 1
+    je   .cd
+    cmp  eax, 13
+    jne  .fail
+.cd:
+    call xh_parse                        ; → [rsi+1] kind, epaddr/mps/interval
+    cmp  byte [rsi + 1], 0
+    je   .other
+    ; set configuration
+    movzx eax, byte [rel xh_cfgv]
+    shl  rax, 16
+    or   rax, 0x0900
+    call xh_ctl
+    cmp  eax, 1
+    jne  .fail
+    ; boot protocol on the interface, idle 0
+    movzx eax, byte [rel xh_ifn]
+    shl  rax, 32
+    or   rax, 0x0B21
+    call xh_ctl
+    movzx eax, byte [rel xh_ifn]
+    shl  rax, 32
+    or   rax, 0x0A21
+    call xh_ctl
+    ; configure the interrupt IN endpoint
+    movzx eax, byte [rel xh_epa]
+    and  eax, 15
+    lea  eax, [rax*2 + 1]
+    mov  [rsi + 2], al                   ; dci
+    mov  ebx, eax
+    call xh_in_clear
+    mov  eax, 1
+    mov  ecx, ebx
+    shl  eax, cl
+    or   eax, 1
+    mov  [XH_IN + 4], eax                ; add slot + the endpoint
+    mov  ecx, [rel xh_ctx]
+    lea  rdi, [XH_IN + rcx]              ; slot context: entries = dci
+    movzx eax, byte [rsi + 31]
+    shl  eax, 12
+    add  eax, XH_OUT
+    mov  edx, [rax]                      ; the controller's slot context
+    and  edx, 0x07FFFFFF
+    mov  eax, ebx
+    shl  eax, 27
+    or   eax, edx
+    mov  [rdi], eax
+    movzx eax, byte [rsi + 31]
+    shl  eax, 12
+    add  eax, XH_OUT
+    mov  edx, [rax + 4]
+    mov  [rdi + 4], edx
+    mov  edx, [rax + 8]
+    mov  [rdi + 8], edx
+    mov  eax, ebx                        ; endpoint context (dci) at (dci+1)·ctx
+    inc  eax
+    imul eax, ecx
+    lea  rdi, [XH_IN + rax]
+    movzx eax, byte [rel xh_ival]        ; interval: frames → 2^n · 125 µs
+    cmp  r14d, 3
+    jae  .ihs
+    xor  edx, edx                        ; LS/FS: n = log2(frames) + 3
+.lg:cmp  eax, 1
+    jbe  .lgd
+    shr  eax, 1
+    inc  edx
+    jmp  .lg
+.lgd:
+    lea  eax, [rdx + 3]
+    jmp  .iv
+.ihs:
+    dec  eax                             ; HS/SS: bInterval - 1
+.iv:
+    shl  eax, 16
+    mov  [rdi], eax
+    mov  eax, [rel xh_mps]
+    mov  [rsi + 8], eax
+    shl  eax, 16
+    or   eax, (7 << 3) | (3 << 1)        ; interrupt IN, 3 errors
+    mov  [rdi + 4], eax
+    movzx eax, byte [rsi + 31]
+    shl  eax, 12
+    add  eax, XH_INT
+    push rdi
+    mov  rdi, rax
+    push rcx
+    mov  ecx, 512
+    push rax
+    xor  eax, eax
+    rep  stosq
+    pop  rax
+    pop  rcx
+    pop  rdi
+    or   eax, 1
+    mov  [rdi + 8], eax
+    mov  dword [rdi + 12], 0
+    mov  eax, [rel xh_mps]
+    mov  edx, eax
+    shl  edx, 16
+    or   eax, edx
+    mov  [rdi + 16], eax                 ; average TRB length, max ESIT payload
+    mov  dword [rsi + 4], 0
+    mov  byte [rsi + 3], 1
+    mov  rax, XH_IN
+    xor  edx, edx
+    mov  ecx, 12 << 10                   ; configure endpoint
+    movzx r8d, byte [rsi]
+    shl  r8d, 24
+    or   ecx, r8d
+    call xh_cmd
+    cmp  eax, 1
+    jne  .fail
+    inc  dword [rel xh_ndev]
+    call xh_int_queue
+    lea  rsi, [rel xh_m_kbd]
+    mov  rax, rsi
+    jmp  .say
+.other:
+    lea  rsi, [rel xh_m_other]
+    jmp  .sayp
+.fail:
+    push rax
+    lea  rsi, [rel xh_m_fail]
+    call sub_puts
+    pop  rax
+    call xh_hex8
+    lea  rsi, [rel xh_m_nl]
+.sayp:
+    push rsi
+    lea  rsi, [rel xh_m_port]
+    call sub_puts
+    lea  eax, [r12 + 1]
+    call sub_putdec
+    pop  rsi
+    call sub_puts
+    jmp  .no
+.say:
+    ; "[usb] port N: boot keyboard|mouse"
+    push rsi
+    lea  rsi, [rel xh_m_port]
+    call sub_puts
+    lea  eax, [r12 + 1]
+    call sub_putdec
+    mov  ecx, [rel xh_ndev]
+    dec  ecx
+    shl  ecx, 5
+    lea  rax, [rel xh_dev]
+    lea  rsi, [rel xh_m_kbd]
+    cmp  byte [rax + rcx + 1], 2
+    jne  .sk
+    lea  rsi, [rel xh_m_mouse]
+.sk:call sub_puts
+    pop  rsi
+.no:
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+xh_in_clear:
+    push rdi
+    push rcx
+    push rax
+    mov  rdi, XH_IN
+    mov  ecx, 0x3000 / 8
+    xor  eax, eax
+    rep  stosq
+    pop  rax
+    pop  rcx
+    pop  rdi
+    ret
+
+; xh_parse: the configuration at XH_DESC → first boot keyboard/mouse
+; interface and its interrupt IN endpoint. [rsi+1] = kind (0 none).
+xh_parse:
+    push rbx
+    push rcx
+    push rdx
+    mov  byte [rsi + 1], 0
+    mov  al, [XH_DESC + 5]
+    mov  [rel xh_cfgv], al
+    movzx ecx, word [XH_DESC + 2]        ; total length
+    cmp  ecx, 255
+    jbe  .t
+    mov  ecx, 255
+.t: xor  ebx, ebx
+    xor  edx, edx                        ; dl = kind of the current interface
+.l: cmp  ebx, ecx
+    jae  .x
+    movzx eax, byte [XH_DESC + rbx]
+    test eax, eax
+    jz   .x
+    cmp  byte [XH_DESC + rbx + 1], 4     ; interface
+    jne  .ep
+    xor  edx, edx
+    cmp  byte [XH_DESC + rbx + 5], 3     ; HID
+    jne  .n
+    cmp  byte [XH_DESC + rbx + 6], 1     ; boot subclass
+    jne  .n
+    mov  dl, [XH_DESC + rbx + 7]         ; 1 keyboard, 2 mouse
+    cmp  dl, 2
+    jbe  .ifk
+    xor  edx, edx
+.ifk:
+    mov  al, [XH_DESC + rbx + 2]
+    mov  [rel xh_ifn], al
+    jmp  .n
+.ep:cmp  byte [XH_DESC + rbx + 1], 5
+    jne  .n
+    test dl, dl
+    jz   .n
+    test byte [XH_DESC + rbx + 2], 0x80  ; IN
+    jz   .n
+    mov  al, [XH_DESC + rbx + 3]
+    and  al, 3
+    cmp  al, 3                           ; interrupt
+    jne  .n
+    mov  al, [XH_DESC + rbx + 2]
+    mov  [rel xh_epa], al
+    movzx eax, word [XH_DESC + rbx + 4]
+    and  eax, 0x7FF
+    mov  [rel xh_mps], eax
+    mov  al, [XH_DESC + rbx + 6]
+    mov  [rel xh_ival], al
+    mov  [rsi + 1], dl
+    jmp  .x
+.n: movzx eax, byte [XH_DESC + rbx]
+    add  ebx, eax
+    jmp  .l
+.x: pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
+; ── reports ─────────────────────────────────────────────────────────────────
+; xh_report: rsi = device record → its report to the face (or the screen)
+xh_report:
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rdi
+    movzx edi, byte [rsi + 31]
+    shl  edi, 6
+    add  edi, XH_BUF
+    cmp  byte [rel xh_watch], 0
+    je   .nw
+    lea  rax, [rel xh_m_rk]              ; "[usb] k|m xx xx xx …"
+    cmp  byte [rsi + 1], 2
+    jne  .wk
+    lea  rax, [rel xh_m_rm]
+.wk:push rsi
+    mov  rsi, rax
+    call sub_puts
+    pop  rsi
+    xor  ecx, ecx
+.wh:mov  al, ' '
+    call sub_putc
+    mov  al, [rdi + rcx]
+    call xh_hex8
+    inc  ecx
+    cmp  ecx, 8
+    jb   .wh
+    mov  al, 10
+    call sub_putc
+.nw:
+    cmp  byte [rsi + 1], 2
+    je   .mouse
+    call xh_keys
+    jmp  .x
+.mouse:
+    call xh_pointer                      ; one pointer over both: CF = click used
+    jc   .x
+    cmp  byte [rel xh_face], 0
+    je   .x
+    movzx ecx, byte [rel ms_n]           ; whole packets only
+    cmp  ecx, 13
+    ja   .x
+    mov  al, [rdi]                       ; buttons
+    and  al, 7
+    or   al, 8
+    movsx ecx, byte [rdi + 1]            ; dx
+    movsx edx, byte [rdi + 2]            ; dy (USB: down is +; PS/2: up is +)
+    neg  edx
+    cmp  edx, 127
+    jle  .dy
+    mov  edx, 127
+.dy:test ecx, ecx
+    jns  .px
+    or   al, 0x10
+.px:test edx, edx
+    jns  .py
+    or   al, 0x20
+.py:push rsi
+    call ms_push
+    mov  al, cl
+    call ms_push
+    mov  al, dl
+    call ms_push
+    pop  rsi
+    or   word [rel tf_irq_pend], 0x1000  ; IRQ 12
+.x: pop  rdi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+    ret
+
+; xh_pointer: rdi = mouse report. One pointer across the machine's screen:
+; rows 0..TF_VIEW_ROWS-1 show TempleOS, the rows below are our console. A
+; left click switches to the side the pointer is on: in TempleOS, a click
+; on the console rows leaves it (as Scroll Lock); on the console, a click on
+; TempleOS's rows types `moire templeos live` (back in, keys and mouse
+; with it). Clicks on the side already in use go to it as usual.
+; CF = 1 when the click was used for switching.
+xh_pointer:
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    movsx eax, byte [rdi + 1]            ; position in 1/8 cells across,
+    add  eax, [rel xh_px]                ;   1/16 cells down
+    jns  .x0
+    xor  eax, eax
+.x0:cmp  eax, 80 * 8 - 1
+    jle  .x1
+    mov  eax, 80 * 8 - 1
+.x1:mov  [rel xh_px], eax
+    movsx eax, byte [rdi + 2]
+    add  eax, [rel xh_py]
+    jns  .y0
+    xor  eax, eax
+.y0:cmp  eax, 25 * 16 - 1
+    jle  .y1
+    mov  eax, 25 * 16 - 1
+.y1:mov  [rel xh_py], eax
+    mov  bl, [rdi]                       ; left button: its press only
+    and  bl, 1
+    mov  bh, [rel xh_lb]
+    mov  [rel xh_lb], bl
+    mov  eax, [rel xh_py]
+    shr  eax, 4                          ; row
+    cmp  byte [rel xh_face], 0
+    je   .con
+    test bl, bl                          ; in TempleOS
+    jz   .no
+    test bh, bh
+    jnz  .no
+    cmp  eax, TF_VIEW_ROWS
+    jb   .no
+    mov  byte [rel tf_stop], 1           ; clicked the console rows: leave
+    jmp  .used
+.con:
+    call xh_draw                         ; on the console: draw the pointer
+    test bl, bl
+    jz   .no
+    test bh, bh
+    jnz  .no
+    cmp  eax, TF_VIEW_ROWS
+    jae  .no
+    call xh_undraw                       ; clicked TempleOS's rows: go back in
+    push rsi
+    lea  rsi, [rel xh_golive]
+.t: lodsb
+    test al, al
+    jz   .td
+    movzx eax, al
+    call xh_sc
+    jmp  .t
+.td:pop  rsi
+    jmp  .used
+.no:pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+    clc
+    ret
+.used:
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+    stc
+    ret
+
+; xh_draw / xh_undraw: the pointer on the console screen = its cell's colours
+; swapped (the screen's memory, through the gate)
+xh_draw:
+    push rax
+    push rcx
+    call xh_undraw
+    mov  eax, [rel xh_py]
+    shr  eax, 4
+    imul eax, eax, 80
+    mov  ecx, [rel xh_px]
+    shr  ecx, 3
+    add  eax, ecx
+    lea  eax, [rax*2 + 0xB8001]
+    mov  [rel xh_pcell], eax
+    HWLDZX 8, ecx, [rax]
+    mov  [rel xh_pattr], cl
+    rol  cl, 4                           ; swapped colours
+    mov  [rel xh_pnew], cl
+    HWST 8, [rax], cl
+    pop  rcx
+    pop  rax
+    ret
+xh_undraw:
+    push rax
+    push rcx
+    mov  eax, [rel xh_pcell]
+    test eax, eax
+    jz   .x
+    HWLDZX 8, ecx, [rax]
+    cmp  cl, [rel xh_pnew]               ; still ours (the text didn't move)
+    jne  .c
+    mov  cl, [rel xh_pattr]
+    HWST 8, [rax], cl
+.c: mov  dword [rel xh_pcell], 0
+.x: pop  rcx
+    pop  rax
+    ret
+
+; xh_keys: boot keyboard report at rdi, the last one at rsi+16 → set-1
+; scancodes: modifiers, keys pressed, keys released
+xh_keys:
+    push rbx
+    push rcx
+    push rdx
+    push r8
+    movzx eax, byte [rdi]                ; modifiers
+    movzx ebx, byte [rsi + 16]
+    xor  ebx, eax                        ; changed
+    xor  ecx, ecx
+.mod:
+    bt   ebx, ecx
+    jnc  .mn
+    lea  rdx, [rel xh_modsc]
+    movzx edx, byte [rdx + rcx]
+    bt   eax, ecx
+    jc   .mk
+    or   dl, 0x80
+.mk:push rax
+    mov  eax, edx
+    call xh_sc
+    pop  rax
+.mn:inc  ecx
+    cmp  ecx, 8
+    jb   .mod
+    mov  ecx, 2                          ; released: in the last, not in this
+.rl:movzx eax, byte [rsi + 16 + rcx]
+    cmp  eax, 3
+    jbe  .rn
+    lea  r8, [rdi + 2]
+    call xh_has
+    jnc  .rn
+    call xh_usage                        ; → edx = code | 0x100 ext
+    test edx, edx
+    jz   .rn
+    or   dl, 0x80
+    mov  eax, edx
+    call xh_sc
+.rn:inc  ecx
+    cmp  ecx, 8
+    jb   .rl
+    mov  ecx, 2                          ; pressed: in this, not in the last
+.pl:movzx eax, byte [rdi + rcx]
+    cmp  eax, 3
+    jbe  .pn
+    lea  r8, [rsi + 16 + 2]
+    call xh_has
+    jnc  .pn
+    cmp  eax, 0x47                       ; Scroll Lock: back to this OS
+    jne  .ps
+    cmp  byte [rel xh_face], 0
+    je   .ps
+    mov  byte [rel tf_stop], 1
+    jmp  .pn
+.ps:call xh_usage
+    test edx, edx
+    jz   .pn
+    mov  eax, edx
+    call xh_sc
+.pn:inc  ecx
+    cmp  ecx, 8
+    jb   .pl
+    mov  rax, [rdi]                      ; remember this report
+    mov  [rsi + 16], rax
+    pop  r8
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
+; xh_has: al = usage, r8 = 6 keys → CF = 1 when NOT among them
+xh_has:
+    push rcx
+    xor  ecx, ecx
+.l: cmp  [r8 + rcx], al
+    je   .y
+    inc  ecx
+    cmp  ecx, 6
+    jb   .l
+    pop  rcx
+    stc
+    ret
+.y: pop  rcx
+    clc
+    ret
+
+; xh_usage: eax = HID usage → edx = set-1 code (| 0x100 extended), 0 none
+xh_usage:
+    xor  edx, edx
+    cmp  eax, 0x65
+    ja   .x
+    lea  rdx, [rel xh_sc1]
+    movzx edx, byte [rdx + rax]
+    test dl, 0x80
+    jz   .x
+    and  edx, 0x7F
+    or   edx, 0x100
+.x: ret
+
+; xh_sc: eax = set-1 code (bit 8 = E0 prefix, bit 7 = release) → to the face
+; while it runs, else the console's own keyboard queue
+xh_sc:
+    push rsi
+    push rcx
+    cmp  byte [rel xh_face], 0
+    je   .con
+    test eax, 0x100
+    jz   .one
+    push rax
+    mov  al, 0xE0
+    call kb_push
+    pop  rax
+.one:
+    call kb_push
+    or   word [rel tf_irq_pend], 2       ; IRQ 1
+    jmp  .x
+.con:
+    movzx ecx, byte [rel xh_cn]          ; console: the runtime takes them
+    cmp  ecx, 62                         ;   through the payload's key source
+    jae  .x
+    lea  rsi, [rel xh_cq]
+    test eax, 0x100
+    jz   .c1
+    mov  byte [rsi + rcx], 0xE0
+    inc  ecx
+.c1:mov  [rsi + rcx], al
+    inc  ecx
+    mov  [rel xh_cn], cl
+.x: pop  rcx
+    pop  rsi
+    ret
+
+; usb_key: the runtime's key source (payload header +72) → al = the next
+; set-1 byte from a USB keyboard, 0 if none. Polls the controller first.
+usb_key:
+    call usb_poll
+    xor  eax, eax
+    cmp  byte [rel xh_cn], 0
+    je   .x
+    push rsi
+    push rcx
+    lea  rsi, [rel xh_cq]
+    mov  al, [rsi]
+    movzx ecx, byte [rel xh_cn]
+    dec  ecx
+    mov  [rel xh_cn], cl
+    jz   .d
+.m: push rax
+    mov  al, [rsi + 1]
+    mov  [rsi], al
+    pop  rax
+    inc  rsi
+    dec  ecx
+    jnz  .m
+.d: pop  rcx
+    pop  rsi
+.x: ret
+
+; ── commands ────────────────────────────────────────────────────────────────
+; usb_on: controller up, every root port tried once. eax = devices
+usb_on:
+    push rbx
+    cmp  byte [rel xh_up], 0
+    jne  .run
+    call xh_init
+    test eax, eax
+    jz   .x
+    mov  dword [rel xh_ndev], 0
+    xor  ebx, ebx
+.p: cmp  ebx, [rel xh_ports]
+    jae  .run
+    mov  ecx, ebx
+    call xh_port
+    inc  ebx
+    jmp  .p
+.run:
+    lea  rax, [rel usb_key]              ; the console's keys come from here now
+    mov  [rel sub_keysrc], rax
+    mov  eax, [rel xh_ndev]
+.x: pop  rbx
+    ret
+
+; usb_poll: from long loops: take every waiting event
+usb_poll:
+    cmp  byte [rel xh_up], 0
+    je   .x
+    push rax
+    push rcx
+    mov  ecx, 16
+.l: call xh_poll
+    test eax, eax
+    jz   .d
+    loop .l
+.d: pop  rcx
+    pop  rax
+.x: ret
+
+usb_cmd:                                 ; rsi = "usb [watch [s]]"
+    push rbx
+    push r12
+    lea  rbx, [rsi + 3]
+.sk:cmp  byte [rbx], ' '
+    jne  .w
+    inc  rbx
+    jmp  .sk
+.w: call usb_on
+    cmp  dword [rbx], 'watc'
+    jne  .x
+    add  rbx, 5
+    mov  r12d, 5
+.s2:cmp  byte [rbx], ' '
+    jne  .n
+    inc  rbx
+    jmp  .s2
+.n: movzx eax, byte [rbx]
+    sub  eax, '0'
+    cmp  eax, 9
+    ja   .go
+    mov  r12d, eax
+    movzx eax, byte [rbx + 1]
+    sub  eax, '0'
+    cmp  eax, 9
+    ja   .go
+    imul r12d, r12d, 10
+    add  r12d, eax
+.go:
+    mov  byte [rel xh_watch], 1
+    imul r12d, r12d, 1000
+    mov  rbx, [rel xh_op]
+.wl:call usb_poll
+    mov  ecx, 1
+    call xh_delay_ms
+    dec  r12d
+    jnz  .wl
+    mov  byte [rel xh_watch], 0
+.x: pop  r12
+    pop  rbx
+    ret
+
+xh_modsc:   db 0x1D, 0x2A, 0x38, 0xDB, 0x9D, 0x36, 0xB8, 0xDC   ; bit 7 here = E0
+; HID usage 0x00..0x65 → set-1 (bit 7 = E0 prefix)
+xh_sc1:
+    db 0,0,0,0, 0x1E,0x30,0x2E,0x20,0x12,0x21,0x22,0x23,0x17,0x24,0x25,0x26 ; 00-0F
+    db 0x32,0x31,0x18,0x19,0x10,0x13,0x1F,0x14,0x16,0x2F,0x11,0x2D,0x15,0x2C,0x02,0x03 ; 10-1F
+    db 0x04,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x1C,0x01,0x0E,0x0F,0x39,0x0C,0x0D,0x1A ; 20-2F
+    db 0x1B,0x2B,0x2B,0x27,0x28,0x29,0x33,0x34,0x35,0x3A,0x3B,0x3C,0x3D,0x3E,0x3F,0x40 ; 30-3F
+    db 0x41,0x42,0x43,0x44,0x57,0x58,0xB7,0x46,0,0xD2,0xC7,0xC9,0xD3,0xCF,0xD1,0xCD ; 40-4F
+    db 0xCB,0xD0,0xC8,0x45,0xB5,0x37,0x4A,0x4E,0x9C,0x4F,0x50,0x51,0x4B,0x4C,0x4D,0x47 ; 50-5F
+    db 0x48,0x49,0x52,0x53,0x56,0xDD                                                     ; 60-65
+
+; `moire templeos live` + Enter, as set-1 make codes
+xh_golive:  db 0x32,0x18,0x17,0x13,0x12,0x39,0x14,0x12,0x32,0x19,0x26,0x12,0x18,0x1F,0x39,0x26,0x17,0x2F,0x12,0x1C,0
+xh_m_none:  db "[usb] no xHCI controller (0C:03:30) on this machine",10,0
+xh_m_rst:   db "[usb] the controller did not come out of reset",10,0
+xh_m_up:    db "[usb] xHCI taken from the firmware and running: ",0
+xh_m_up2:   db " root ports, ",0
+xh_m_up3:   db "-byte contexts, scratchpad pages ",0
+xh_m_port:  db "[usb] port ",0
+xh_m_kbd:   db ": boot keyboard",10,0
+xh_m_mouse: db ": boot mouse",10,0
+xh_m_other: db ": a device that is no boot keyboard or mouse (left alone)",10,0
+xh_m_fail:  db "[usb] step failed, code ",0
+xh_m_nl:    db 10,0
+xh_m_rk:    db "[usb] k",0
+xh_m_rm:    db "[usb] m",0
+
+section .bss
+alignb 8
+xh_mmio:    resq 1
+xh_op:      resq 1
+xh_rt:      resq 1
+xh_db:      resq 1
+xh_ev:      resq 2
+xh_evt:     resd 1
+xh_bdf:     resd 1
+xh_slots:   resd 1
+xh_ports:   resd 1
+xh_ctx:     resd 1
+xh_nsp:     resd 1
+xh_cmd_i:   resd 1
+xh_evt_i:   resd 1
+xh_ndev:    resd 1
+xh_mps:     resd 1
+xh_px:      resd 1
+xh_py:      resd 1
+xh_pcell:   resd 1
+xh_dev:     resb XH_DEVSZ * XH_MAXDEV
+xh_cq:      resb 64                      ; keys for the console
+xh_cn:      resb 1
+xh_lb:      resb 1
+xh_pattr:   resb 1
+xh_pnew:    resb 1
+xh_up:      resb 1
+xh_cmd_c:   resb 1
+xh_evt_c:   resb 1
+xh_cfgv:    resb 1
+xh_ifn:     resb 1
+xh_epa:     resb 1
+xh_ival:    resb 1
+xh_watch:   resb 1
+xh_face:    resb 1
+section .text

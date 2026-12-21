@@ -550,17 +550,11 @@ hw_cmd:
     lea  rsi, [rel hw_m1]
     call sub_puts
     mov  rax, [rel hw_a]
-    shr  rax, 32
-    call sub_puthex32
-    mov  eax, [rel hw_a]
-    call sub_puthex32
+    call sub_puthex64
     lea  rsi, [rel hw_m1b]
     call sub_puts
     mov  rax, [rel hw_b]
-    shr  rax, 32
-    call sub_puthex32
-    mov  eax, [rel hw_b]
-    call sub_puthex32
+    call sub_puthex64
     lea  rsi, [rel hw_m2]
     call sub_puts
     mov  rax, [rel hw_touches]

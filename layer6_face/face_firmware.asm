@@ -391,7 +391,8 @@ tf_cmd:
     jne  .w4c                            ; face until Scroll Lock
     lea  rsi, [rel tf_m_live]
     call sub_puts
-    mov  ebx, 0x7FFFFFFF
+    call usb_on                          ; USB keyboards and mice: read by this OS
+    mov  ebx, 0x7FFFFFFF                 ;   (the firmware carries no USB mouse)
     mov  byte [rel tf_full], 1
     jmp  .go
 .w4c:
@@ -511,6 +512,8 @@ tf_cmd:
     mov  byte [rel tf_stop], 0
     mov  cl, HW_FACE                     ; the machine's keyboard/mouse: claimed
     call hw_claim_kbd                    ;   for the face's user while it runs
+    call xh_undraw                       ; the console's pointer off
+    mov  byte [rel xh_face], 1
     call tf_phys_on
     xor  r12d, r12d
 .t:
@@ -522,6 +525,7 @@ tf_cmd:
     OVTICK
     call tf_tick                         ; face time: its timer, HPET, next key
     call tf_phys                         ; the machine's keyboard and mouse
+    call usb_poll                        ;   (8042, and USB read by this OS)
     cmp  byte [rel tf_stop], 0           ; Scroll Lock: back to this OS
     jne  .done
     lea  rdi, [rel fs_body]
@@ -552,6 +556,7 @@ tf_cmd:
     jne  .t
 .done:
     call hw_release_kbd                  ; Scroll Lock / stop: of the lattice again
+    mov  byte [rel xh_face], 0
     call tf_view
     cmp  byte [rel tf_quiet], 0          ; a fresh face: end its loader's dot line first
     jne  .dq

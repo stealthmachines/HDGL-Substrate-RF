@@ -21,6 +21,12 @@ section .text
 
 ; bs_init: at boot. `sql` comes here.
 bs_init:
+    xor  eax, eax                        ; a warm reset keeps RAM: the last
+    mov  [BS_VEC], rax                   ;   build's store vectors and module
+    mov  [BS_VEC + 8], rax               ;   would point into old code
+    mov  [BS_VEC + 16], rax
+    mov  [BS_VEC + 24], rax
+    mov  dword [BS_MOD], eax
     mov  rax, [rel sub_sqlcall]
     mov  [rel bs_rt], rax
     lea  rax, [rel bs_sql]
@@ -40,11 +46,9 @@ disk_write:
 bs_sql:
     cmp  byte [rel bs_on], 0
     jne  .go
-    cmp  qword [BS_VEC], 0               ; the console: the payload's sink
-    jne  .vs
-    lea  rax, [rel rf_sink]
-    mov  [BS_VEC], rax
-.vs:lea  rax, [rel sv_read]
+    lea  rax, [rel rf_sink]              ; the console: the payload's sink
+    mov  [BS_VEC], rax                   ;   (prints through io_putc, so the
+    lea  rax, [rel sv_read]              ;   hatch captures what sql says)
     mov  [BS_VEC + 8], rax
     lea  rax, [rel sv_write]
     mov  [BS_VEC + 16], rax

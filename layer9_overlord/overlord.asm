@@ -883,6 +883,8 @@ ov_disk:                                 ; byte15 drive, 16..23 LBA, 24..25 coun
     mov  word [rel ov_ax], 0x0300        ; as the firmware says "write protected"
     jmp  .done
 .ok:
+    inc  dword [OV_CON + 0x14]           ; breadcrumbs (see ov_console)
+    mov  [OV_CON + 0x18], ebx
     push rcx
     call ov_bios13
     pop  rcx
@@ -951,8 +953,22 @@ ov_console:
     mov  [rel io_putc], rax
     mov  dword [OV_CON + 8], 0
     mov  byte [OV_CON + 0x1FF], 0        ; line ≤ 255 bytes
+    push rsi                             ; the frame being served is kept: a
+    push rdi                             ;   line's own disk calls (sql) build
+    push rcx                             ;   their requests in OV_RXB
+    mov  esi, OV_RXB
+    lea  rdi, [rel ov_rxkeep]
+    mov  ecx, 64
+    rep  movsb
+    pop  rcx
+    pop  rdi
+    pop  rsi
+    mov  dword [OV_CON + 0x10], 1        ; breadcrumbs the far side can READ32:
+    mov  dword [OV_CON + 0x14], 0        ;   +0x10 1 running / 2 back, +0x14
+    mov  dword [OV_CON + 0x18], 0        ;   firmware disk calls, +0x18 last LBA
     mov  esi, OV_CON + 0x100
     call sub_dispatch
+    mov  dword [OV_CON + 0x10], 2
     test eax, eax
     jnz  .r
     lea  rsi, [rel ov_m_unk]
@@ -960,6 +976,10 @@ ov_console:
 .r:
     mov  rax, [rel ov_saved_putc]
     mov  [rel io_putc], rax
+    lea  rsi, [rel ov_rxkeep]
+    mov  edi, OV_RXB
+    mov  ecx, 64
+    rep  movsb
     mov  byte [OV_CON + 0x100], 0        ; a line runs once: a doorbell whose
                                          ; line frames were lost runs nothing
     mov  eax, [OV_CON]
@@ -1166,6 +1186,7 @@ ov_up:         resb 1
 ov_local:      resb 1
                alignb 8
 ov_saved_putc: resq 1
+ov_rxkeep:     resb 64
 ov_gdt_save:   resb 16
 ov_idt_save:   resb 16
 section .text

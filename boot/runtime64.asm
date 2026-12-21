@@ -315,12 +315,19 @@ runtime_entry:
 .kbd_e0     db 0
 .kbd_poll:
     push rbx
+    cmp  qword [SUB_BASE+72], 0  ; the payload reads USB keyboards itself:
+    je   .kp_8042               ;   their set-1 bytes come from it
+    call [SUB_BASE+72]
+    test al, al
+    jnz  .kp_byte
+.kp_8042:
     in   al, 0x64
     test al, 0x01               ; output buffer full?
     jz   .kp_none
     test al, 0x20               ; from the mouse: drop it
     jnz  .kp_drop
     in   al, 0x60
+.kp_byte:
     cmp  al, 0xE0               ; extended key follows
     je   .kp_e0
     cmp  byte [.kbd_e0], 0

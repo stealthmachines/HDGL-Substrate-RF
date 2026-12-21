@@ -86,6 +86,8 @@ io_putc: dq 0                           ; +24 runtime writes its COM putc here
 sub_capture: dq 0                       ; +48 nonzero: every shell line goes to sub_dispatch
 sub_prompt:  dq 0                       ; +56 nonzero: prompt string to print instead
 sub_sqlcall: dq 0                       ; +64 runtime writes its `sql` entry here
+sub_keysrc:  dq 0                       ; +72 nonzero: keys (set-1 bytes) the payload
+                                        ;     read itself (USB) → runtime console
 %else
 section .data
 sub_capture: dq 0
@@ -166,6 +168,7 @@ section .text
 %include "hw_gate.asm"
 %include "hdgl_audio_dma.asm"
 %include "audio_shell.asm"
+%include "usb_xhci.asm"
 %ifndef NO_OVERLORD
 %include "overlord.asm"
 %include "bios_store.asm"
@@ -333,6 +336,33 @@ sub_puthex32:
     mov  ecx, 8
 .hl:
     rol  edx, 4
+    mov  al, dl
+    and  al, 0x0F
+    add  al, '0'
+    cmp  al, '9'
+    jbe  .ho
+    add  al, 7
+.ho:
+    call sub_putc
+    dec  ecx
+    jnz  .hl
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+; sub_puthex64: rax as one 0x + 16 hex digits
+sub_puthex64:
+    push rax
+    push rcx
+    push rdx
+    mov  rdx, rax
+    mov  al, '0'
+    call sub_putc
+    mov  al, 'x'
+    call sub_putc
+    mov  ecx, 16
+.hl:
+    rol  rdx, 4
     mov  al, dl
     and  al, 0x0F
     add  al, '0'
@@ -662,6 +692,20 @@ norm_ab_flash:                           ; rax=a rbx=b → rax = b²+ab−a²
 ; returns eax = bitmask of passes (0xF = all four).
 sub_boot:
     push rbx
+%ifdef HDGL_METAL
+    ; A warm reset keeps RAM: the last boot's state (a store already "open",
+    ; its vectors into the old build, a hatch line marked busy) would carry
+    ; into this build. Everything this payload keeps starts at zero.
+    push rdi
+    push rcx
+    mov  rdi, section..bss.start
+    mov  rcx, metal_end
+    sub  rcx, rdi
+    xor  eax, eax
+    rep  stosb
+    pop  rcx
+    pop  rdi
+%endif
     call fs_mem_init
     lea  rsi, [rel m_head]
     call sub_puts_loud
@@ -736,6 +780,13 @@ sub_dispatch:
     call hw_cmd
     jmp  .done
 .fhw:
+    lea  rdi, [rel c_usb]
+    call sub_word
+    test eax, eax
+    jz   .fusb
+    call usb_cmd
+    jmp  .done
+.fusb:
 %ifndef NO_OVERLORD
     lea  rdi, [rel c_overlord]
     call sub_word
@@ -1125,6 +1176,7 @@ c_c64:       db "c64",0
 c_moire:     db "moire",0
 c_sql:       db "sql",0
 c_hw:        db "hw",0
+c_usb:       db "usb",0
 c_alpine:    db "alpine",0
 c_overlord:  db "overlord",0
 c_vmx:       db "vmx",0
@@ -1188,5 +1240,8 @@ cell_t:           resq CELL_WORDS
 cell_one:         resq CELL_WORDS
 %ifdef HDGL_INNER
 inner_end:
+%endif
+%ifdef HDGL_METAL
+metal_end:
 %endif
 %endif

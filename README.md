@@ -4,13 +4,14 @@ One bare-metal x86-64 image built from the HDGL repos: the Router64 boot
 chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
 layers as one flat payload. Built with `nasm` and `ld` only.
 
-## Status (2026-12-21, gate7l)
+## Status (2026-12-21, gate7m)
 
 What runs today, on the H81 Pro BTC and in QEMU:
 - **TempleOS is a face.** Its own released ISO (V5.03, pinned by phimix fingerprint 5B8B8D2E9C62E4BB134D3EBF9E7E18B4, shipped zipped in `release/`) boots to its desktop inside a VT-x face of this OS (`moire templeos new`). It stays a moire of the OS between commands.
 - **Our OS runs inside TempleOS** (`moire templeos inner <cmd>`, or `Hdgl("cmd");` at Temple's prompt). It has the same lattice, `say` comms out over the sound link, and `sql` to the store.
 - **Keyboard in TempleOS works** on the H81, both typed at the machine (live: Josef's USB keyboard typed `Dir;` and it ran) and sent from Windows (`moire templeos type`). Scroll Lock hands the keyboard back.
-- **Mouse in TempleOS: not yet.** The H81's BIOS carries the USB keyboard into the face but not the USB mouse. Next: the USB host controller through the hardware gate, with the mouse claimed by the user while Temple runs.
+- **USB keyboard and mouse read by this OS itself (gate7m, `usb`).** The xHCI host controller is taken from the firmware through the hardware gate; the H81's USB 2 ports are routed to it; boot-protocol keyboards and mice are found on every root port. Tested in QEMU (keyboard + mouse enumerate, every report read, the USB keyboard drives the console). Not yet benched on the H81.
+- **One pointer across both worlds (gate7m).** In `moire templeos live`, TempleOS has rows 0-22 of the screen and our console rows 23-24. The mouse moves Temple's own pointer; a left click on our console rows hands keyboard and mouse back to our OS; on the console a highlighted cell is the pointer, and a left click on Temple's rows goes live again. Scroll Lock still works. (Needs VT-x: H81 only.)
 - **Comms:** `say` (sealed frames, Hamming FEC) and the `zchg://` / `hdgl://` tunnel over tones, the 84-tone waterfall and static carriers. Decoded across real cables H81 <-> Windows.
 - **Overlord hatch** over Ethernet: installs, reboots, remote shell. No more USB re-flashing between versions.
 
@@ -23,7 +24,9 @@ What runs today, on the H81 Pro BTC and in QEMU:
 
 Not yet:
 - the runtime loader/shell and the store module still touch hardware directly;
-- gate7k is not yet benched on the H81. If its hatch is silent, flash gate7j;
+- gate7m is not yet benched on the H81. If its hatch is silent, flash gate7l (benched: hatch, `hw`, audio, TempleOS typing all work);
+- `sql` over the hatch did not answer on gate7k. gate7m clears everything the payload keeps at boot (a warm reset kept the last build's store state in RAM, a likely cause) and leaves breadcrumbs at OV_CON+0x10/0x14/0x18 if it still hangs;
+- once `usb` has taken the controller, local keys no longer reach the BIOS keyboard emulation, so they don't close the Overlord hatch;
 - the bequeathed stick space after the ISO (lattice store, Temple sandbox that survives power-off);
 - synesthesia routing (any route carries any other);
 - all cores, then global.
@@ -130,6 +133,7 @@ IDE/legacy mode.
 | `rf get [n]` | Layer 8: reads row n back out of HDGL-SQL, decodes its ΔΩ packet and compares with block n |
 | `rf regs` | the `/dev/rf_audio`-style register view: MAGIC, F0, RATE, BAUD, BPS, SNR, LOCK, OK, BAD, UNDER, LEN, ATOM, TXSYM, RXSYM, OFFSET |
 | `sql …` | the HDGL-SQL store (v0.6 asm, metal build, loaded from LBA 2048 on first use), on the boot disk through its Omega node (NODE 48, STORAGE: the only way anything in this OS reaches the disk; backend today = the firmware disk service, so any boot disk works, the H81 USB stick included). `sql open <secret>` first |
+| `usb [watch [s]]` | the USB host controller (xHCI) taken from the firmware through the hardware gate; boot-protocol keyboards and mice on every root port. After it, the USB keyboard drives this console; `watch` prints every report. `moire templeos live` turns it on itself (layer7_usb/usb_xhci.asm) |
 | `hw [claim|release kbd]` | all hardware is of the global lattice unless a user claims it: the census genome_fp (CPUID 0/1/7, BIOS memory, every PCI function folded with phi_fold, as the graph-free fabric 6.26/compute), Omega (a,b), where every touch landed (strand, octave), refusals, claims, the stick map. Every port, memory-mapped register, firmware disk call, CPUID and RDTSC of the payload and every TempleOS port touch is one transform on Omega (layer3_lattice/hw_gate.asm). `genome hw` seeds the basin from the census |
 | `substrate` | all boot checks (L0, L1, L2, L3, L4, L6) |
 | `moire templeos …` | the TempleOS face and our OS inside it: see "TempleOS face" below |
