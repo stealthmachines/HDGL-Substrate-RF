@@ -37,6 +37,7 @@ tfn_reset:                               ; every run: a fresh set of devices
     mov  word [rel tf_irq_pend], 0
     mov  byte [rel kb_cfg], 0x47
     mov  byte [rel kb_n], 0
+    mov  byte [rel ms_n], 0
     mov  qword [rel tf_irq_given], 0
     mov  qword [rel tf_reflect], 0
     lea  rdi, [rel tfn_state]
@@ -80,40 +81,47 @@ tf_nodes:
     ret
 
 ; ── keyboard controller ─────────────────────────────────────────────────────
-kb_push:                                 ; al → queue, from the keyboard
-    mov  ah, 0
-    jmp  kb_push2
-ms_push:                                 ; al → queue, from the mouse (aux)
-    mov  ah, 1
-kb_push2:
+kb_push:                                 ; al → the keyboard's queue
     movzx ecx, byte [rel kb_n]
     cmp  ecx, 16
     jae  .x
     lea  rsi, [rel kb_q]
     mov  [rsi + rcx], al
-    lea  rsi, [rel kb_src]
-    mov  [rsi + rcx], ah
     inc  byte [rel kb_n]
 .x: ret
 
-; kb_pop: front of the queue → al (ah = source); kb_n > 0
+ms_push:                                 ; al → the mouse's queue: only while its
+    test byte [rel kb_cfg], 0x20         ; controller has the mouse port on
+    jnz  .x
+    movzx ecx, byte [rel ms_n]
+    cmp  ecx, 16
+    jae  .x
+    lea  rsi, [rel ms_q]
+    mov  [rsi + rcx], al
+    inc  byte [rel ms_n]
+.x: ret
+
+; kb_pop: the keyboard's bytes first, then the mouse's → al (ah = 1: mouse)
 kb_pop:
     push rdx
     push r8
     lea  rsi, [rel kb_q]
-    mov  al, [rsi]
-    lea  rdx, [rel kb_src]
-    mov  ah, [rdx]
+    lea  rdx, [rel kb_n]
+    xor  ah, ah
+    cmp  byte [rdx], 0
+    jne  .t
+    lea  rsi, [rel ms_q]
+    lea  rdx, [rel ms_n]
+    mov  ah, 1
+.t: mov  al, [rsi]
     xor  ecx, ecx
 .s: inc  ecx
     cmp  ecx, 16
     jae  .d
     mov  r8b, [rsi + rcx]
     mov  [rsi + rcx - 1], r8b
-    mov  r8b, [rdx + rcx]
-    mov  [rdx + rcx - 1], r8b
     jmp  .s
-.d: dec  byte [rel kb_n]
+.d: dec  byte [rdx]
     pop  r8
     pop  rdx
     ret
@@ -175,24 +183,25 @@ kb_io:
     jne  .rd60
     mov  al, 0x1C                        ; system flag, last write was a command, unlocked
     cmp  byte [rel kb_n], 0
+    jne  .kf
+    cmp  byte [rel ms_n], 0
     je   .s
-    or   al, 1                           ; output buffer full
-    cmp  byte [rel kb_src], 0
-    je   .s
-    or   al, 0x20                        ; ... and the byte is the mouse's
+    or   al, 0x21                        ; output buffer full, the mouse's byte
+    jmp  .s
+.kf:or   al, 1                           ; output buffer full
 .s: jmp  .ret
 .rd60:
     xor  eax, eax
-    cmp  byte [rel kb_n], 0
-    je   .ret
+    mov  cl, [rel kb_n]
+    or   cl, [rel ms_n]
+    jz   .ret
     call kb_pop
     cmp  byte [rel kb_n], 0              ; more waiting: its line again
+    je   .im
+    or   word [rel tf_irq_pend], 2
+.im:cmp  byte [rel ms_n], 0
     je   .ret
-    mov  cx, 2
-    cmp  byte [rel kb_src], 0
-    je   .ir
-    mov  cx, 0x1000
-.ir:or   [rel tf_irq_pend], cx
+    or   word [rel tf_irq_pend], 0x1000
 .ret:
     movzx eax, al
     call tfn_in
@@ -796,7 +805,8 @@ at_chunk: resd 1
 at_src:   resq 1
 at_buf:   resb 512
 kb_q:     resb 16
-kb_src:   resb 16
+ms_q:     resb 16
+ms_n:     resb 1
 kb_cfg:   resb 1
 tf_stop:  resb 1
 kb_n:     resb 1
