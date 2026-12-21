@@ -275,8 +275,8 @@ the ISO is not the pinned release:
 
     [templeos] ISO fingerprint 5B8B8D2E9C62E4BB134D3EBF9E7E18B4: the pinned TempleOS V5.03 release, immutable
 
-The ISO ships as the asset of the GitHub release `release-gate6y`
-(TempleOS.ISO, 17,350,656 bytes; TempleOS is public domain). To check a copy
+The ISO ships in this repo: `release/TempleOS-V5.03.ISO.zip` (unzips to
+TempleOS.ISO, 17,350,656 bytes; TempleOS is public domain, Terry A. Davis). To check a copy
 without booting: `nasm -f elf64 -I layer8_rf_modem/ tests/isofp.asm -o
 build/isofp.o && ld build/isofp.o -o build/isofp && build/isofp TempleOS.ISO`.
 Put it on the stick after the image: `install_image_to_disk(0x80, iso,
