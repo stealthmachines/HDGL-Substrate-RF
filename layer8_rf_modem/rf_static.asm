@@ -74,7 +74,7 @@ st_init:
     lea  rax, [rel st_l_space]
     mov  [rel st_l], rax
 %endif
-    mov  rax, 0x9E3779B97F4A7C15
+    mov  rax, [rel ph_k64]
     mov  [rel st_rng], rax
     mov  rax, 0x3C6EF372FE94F82B
     mov  [rel st_rng + 8], rax
@@ -480,7 +480,7 @@ st_noise:
     mov  rcx, rdx
     rol  rcx, 13
     add  rax, rcx
-    mov  rcx, 0x9E3779B97F4A7C15
+    mov  rcx, [rel ph_k64]
     add  rax, rcx
     mov  rcx, rax
     rol  rcx, 34

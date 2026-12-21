@@ -2,8 +2,8 @@
 # conscious_os_port self-test). `make` → build/hdgl_substrate_rf.img
 NASM ?= nasm
 INC  := -I layer0_ring/ -I layer1_precision/ -I layer2_field/ -I layer3_lattice/ -I layer4_flash/ \
-        -I layer5_genome/ -I layer6_face/ -I layer6_face/dialects/ -I layer7_audio_dma/ -I layer7_usb/ -I layer7_storage/ -I layer8_rf_modem/ -I layer9_overlord/
-SRC  := $(wildcard layer*/*.asm layer6_face/dialects/*.asm)
+        -I layer5_genome/ -I layer6_face/ -I layer6_face/dialects/ -I layer7_audio_dma/ -I layer7_usb/ -I layer7_storage/ -I layer8_rf_modem/ -I layer9_overlord/ -I phyllotaxis/
+SRC  := $(wildcard layer*/*.asm layer6_face/dialects/*.asm phyllotaxis/*.asm)
 B    := build
 SUB_LBA     := 256
 SUB_SECTORS := 224
@@ -89,3 +89,13 @@ qemu: $(B)/hdgl_substrate_rf.img
 	qemu-system-x86_64 -drive file=$<,format=raw,if=ide -m 128M -serial stdio -display none -no-reboot
 
 .PHONY: all gate1 gate2 gate3 gate4 gate5 qemu
+
+# ── Sigma_Omega: the volume's one string, from the build (ISO=path adds the
+#    TempleOS volume as it sits at LBA 81920..115807; the OS prints the same)
+$(B)/isofp: tests/isofp.asm layer8_rf_modem/hdgl_delta.asm phyllotaxis/core.asm | $(B)
+	$(NASM) -f elf64 -I layer8_rf_modem/ -I phyllotaxis/ tests/isofp.asm -o $(B)/isofp.o
+	ld $(B)/isofp.o -o $@
+
+identity: $(B)/hdgl_substrate_rf.img $(B)/isofp
+	@$(B)/isofp $(B)/hdgl_substrate_rf.img $(if $(ISO),$(ISO),/dev/null)
+.PHONY: identity

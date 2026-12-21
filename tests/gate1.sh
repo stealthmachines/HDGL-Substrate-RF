@@ -6,6 +6,8 @@
 #   3. the same layers as a flat payload, booted by the Router64 chain, on
 #      the 18 hardware profiles from hdgl_router64's README: each must reach
 #      Consensus=LOCK, 6/6 layer checks, and the Router64-RF> prompt
+#      (75 s each: since gate8a every boot reads LBA 0..2047 for the identity
+#      string, slow on the firmware disk path with 18 guests sharing 4 cores)
 # Needs: nasm, ld, qemu-system-x86_64. Run from the repo root: sh tests/gate1.sh
 set -u
 B=build
@@ -42,24 +44,24 @@ run() { # name, seconds, qemu args (-snapshot: 18 guests share one image)
   i=$((i+1)); n=$1; t=$2; shift 2
   ( timeout $t qemu-system-x86_64 -display none -no-reboot -serial file:$P/$i.log -monitor none -snapshot "$@" >/dev/null 2>&1; echo "$n" > $P/$i.name ) &
 }
-run "i440FX 64MB Haswell + e1000" 40 $D,if=ide -M pc -m 64 -cpu Haswell -device e1000
-run "i440FX 64MB no NIC"          40 $D,if=ide -M pc -m 64 -nic none
-run "AMD Phenom (APU1-class)"     40 $D,if=ide -m 64 -cpu phenom
-run "Intel Nehalem 2008"          40 $D,if=ide -m 64 -cpu Nehalem
-run "Intel Haswell 2013"          40 $D,if=ide -m 64 -cpu Haswell
-run "Intel Skylake 2015"          40 $D,if=ide -m 64 -cpu Skylake-Client
-run "128MB RAM"                   40 $D,if=ide -m 128
-run "512MB RAM"                   40 $D,if=ide -m 512
-run "2GB RAM"                     40 $D,if=ide -m 2048
-run "TCG software emulation"      40 $D,if=ide -m 64 -accel tcg
-run "Q35 + IDE"                   40 $D,if=ide -M q35 -m 64
-run "Q35 + AHCI (mSATA path)"     40 -drive file=$IMG,format=raw,if=none,id=d0 -M q35 -m 64 -device ahci,id=ahci -device ide-hd,drive=d0,bus=ahci.0
-run "3x e1000 (APU1 3-port)"      40 $D,if=ide -m 64 -device e1000 -device e1000 -device e1000
-run "No NIC"                      40 $D,if=ide -m 64 -nic none
-run "CF card (index=1)"           40 $D,if=ide,index=1 -m 64
-run "USB stick"                   40 -drive file=$IMG,format=raw,if=none,id=u0 -m 64 -device usb-ehci,id=ehci -device usb-storage,bus=ehci.0,drive=u0,bootindex=0
-run "ACPI disabled"               40 $D,if=ide -m 64 -machine acpi=off
-run "3GB RAM"                     40 $D,if=ide -m 3072
+run "i440FX 64MB Haswell + e1000" 75 $D,if=ide -M pc -m 64 -cpu Haswell -device e1000
+run "i440FX 64MB no NIC"          75 $D,if=ide -M pc -m 64 -nic none
+run "AMD Phenom (APU1-class)"     75 $D,if=ide -m 64 -cpu phenom
+run "Intel Nehalem 2008"          75 $D,if=ide -m 64 -cpu Nehalem
+run "Intel Haswell 2013"          75 $D,if=ide -m 64 -cpu Haswell
+run "Intel Skylake 2015"          75 $D,if=ide -m 64 -cpu Skylake-Client
+run "128MB RAM"                   75 $D,if=ide -m 128
+run "512MB RAM"                   75 $D,if=ide -m 512
+run "2GB RAM"                     75 $D,if=ide -m 2048
+run "TCG software emulation"      75 $D,if=ide -m 64 -accel tcg
+run "Q35 + IDE"                   75 $D,if=ide -M q35 -m 64
+run "Q35 + AHCI (mSATA path)"     75 -drive file=$IMG,format=raw,if=none,id=d0 -M q35 -m 64 -device ahci,id=ahci -device ide-hd,drive=d0,bus=ahci.0
+run "3x e1000 (APU1 3-port)"      75 $D,if=ide -m 64 -device e1000 -device e1000 -device e1000
+run "No NIC"                      75 $D,if=ide -m 64 -nic none
+run "CF card (index=1)"           75 $D,if=ide,index=1 -m 64
+run "USB stick"                   75 -drive file=$IMG,format=raw,if=none,id=u0 -m 64 -device usb-ehci,id=ehci -device usb-storage,bus=ehci.0,drive=u0,bootindex=0
+run "ACPI disabled"               75 $D,if=ide -m 64 -machine acpi=off
+run "3GB RAM"                     75 $D,if=ide -m 3072
 wait
 j=1
 while [ $j -le $i ]; do

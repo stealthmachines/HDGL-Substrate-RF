@@ -575,7 +575,7 @@ td_check:
     je   .bad
     lea  rdi, [rel ad_buf]               ; a pattern from the lattice tick
     mov  rax, [rel sub_lattice_tick]
-    mov  rdx, 0x9E3779B97F4A7C15
+    mov  rdx, [rel ph_k64]
     mov  ecx, 64
 .p: stosq
     add  rax, rdx

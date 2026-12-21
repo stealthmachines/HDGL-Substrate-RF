@@ -55,7 +55,7 @@ _start:
     rdtsc
     shl rdx,32
     or rax,rdx
-    mov rcx,0x9E3779B97F4A7C15
+    mov rcx,[rel ph_k64]
     xor rax,rcx
     mov r8,rax
     and r8,3

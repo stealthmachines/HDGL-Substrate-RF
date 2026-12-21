@@ -19,7 +19,7 @@
 ; This file has no dialect content: no screen codes, no vectors, no guest.
 ; ============================================================================
 
-FACE_K          equ 0x9E3779B97F4A7C15
+; FACE_K: now [ph_k64], grown at boot (phyllotaxis/core.asm)
 FACE_COLS_DEF   equ 40
 FACE_ROWS_DEF   equ 25
 FACE_SURF       equ FACE_COLS_DEF*FACE_ROWS_DEF   ; 1000
@@ -54,7 +54,7 @@ section .text
 face_phi_hash:
     push rdx
     push rcx
-    mov  rcx, FACE_K
+    mov  rcx, [rel ph_k64]
     xor  eax, eax
     test rdi, rdi
     jz   .d
@@ -76,7 +76,7 @@ face_phi_hash:
 face_fold:
     push rdx
     push r8
-    mov  r8, FACE_K
+    mov  r8, [rel ph_k64]
 .l:
     test ecx, ecx
     jz   .d
@@ -119,7 +119,7 @@ face_realize:
     mov  qword [rbx + FN_GENOME], 0
     mov  byte  [rbx + FN_GENOME + 8], 0
     xor  ecx, ecx
-    mov  r8, FACE_K
+    mov  r8, [rel ph_k64]
 .seed:
     mov  rax, [rbx + FN_ID]
     xor  rax, rcx
@@ -204,7 +204,7 @@ face_checkpoint:
     mov  [rdx + 16], r13
     mov  rax, r12
     xor  rax, r13
-    mov  rcx, FACE_K
+    mov  rcx, [rel ph_k64]
     imul rax, rcx
     inc  rax
     mov  [rdx + 24], rax                 ; combined

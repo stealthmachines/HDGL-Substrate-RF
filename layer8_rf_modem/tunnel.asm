@@ -567,8 +567,12 @@ tn_view:
     call chk_ring
     jmp  .d
 .fl:cmp  dword [rsi], 'flas'
-    jne  .no
+    jne  .om
     call chk_flash
+    jmp  .d
+.om:cmp  dword [rsi], 'omeg'             ; hdgl://omega: the volume's one string
+    jne  .no
+    call ph_say
     jmp  .d
 .no:mov  byte [rel io_catch], 0
     lea  rsi, [rel tn_m_noview]
@@ -577,7 +581,7 @@ tn_view:
     pop  rbx
     ret
 
-tn_m_help:  db "zchg://<name> | hdgl://genome|lattice|field|ring|flash | tunnel serve [n] | tunnel name <name> <value> | tunnel mic | tunnel loop <url>",10
+tn_m_help:  db "zchg://<name> | hdgl://genome|lattice|field|ring|flash|omega | tunnel serve [n] | tunnel name <name> <value> | tunnel mic | tunnel loop <url>",10
             db "  asks the other machine over the analog link (rf carrier waterfall is the one for it); words sealed with say's key",10,0
 tn_m_ask:   db "[tunnel] asking ",0
 tn_m_asked: db "[tunnel] asked for ",0
@@ -591,7 +595,7 @@ tn_m_pub:   db "[tunnel] published zchg://",0
 tn_m_full:  db "[tunnel] all 16 names taken",10,0
 tn_m_noname: db "no such name here (tunnel name <name> <value> publishes one)",0
 tn_m_scheme: db "only zchg:// and hdgl:// are carried",0
-tn_m_noview: db "views: genome, lattice, field, ring, flash",0
+tn_m_noview: db "views: genome, lattice, field, ring, flash, omega",0
 tn_m_empty: db "(nothing)",0
 %ifdef HDGL_METAL
 tn_m_line:  db "[tunnel] listening on line in",10,0

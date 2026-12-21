@@ -162,6 +162,10 @@ section .text
 %include "tunnel.asm"
 %include "face_step.asm"
 
+; ── phyllotaxis: constants grown from (1,0), the volume's one identity ─────
+section .text
+%include "core.asm"
+
 ; ── layer 7: soundcard DMA (bare metal only: port I/O and MMIO) ─────────────
 %ifdef HDGL_METAL
 section .text
@@ -568,7 +572,7 @@ chk_lattice:
     lea  rdi, [rel sub_lattice]
     xor  rcx, rcx
 .seed:
-    mov  rax, 0x9E3779B97F4A7C15         ; 2^64/φ
+    mov  rax, [rel ph_k64]               ; 2^64/φ, emerged (phyllotaxis/core.asm)
     xor  rax, rcx
     rol  rax, 17
     shr  rax, 32
@@ -708,7 +712,8 @@ sub_boot:
     pop  rcx
     pop  rdi
 %endif
-    call fs_mem_init
+    call ph_emerge                       ; K_64, dtheta, radii from (1,0) first:
+    call fs_mem_init                     ;   the layers below use them
     lea  rsi, [rel m_head]
     call sub_puts_loud
     xor  ebx, ebx
@@ -756,6 +761,8 @@ sub_boot:
     call usb_boot                        ; the USB controller joins the lattice
                                          ;   whole: keys, mice, the boot stick
     call st_boot                         ; every disk one storage transform
+    call ph_identity                     ; the immutable volume as one string
+    call ph_say
     call ov_init                         ; Overlord hatch: open at boot when
     test eax, eax                        ;   an RTL8168 is there; a local key
     jz   .noov                           ;   closes it and the shell carries on
@@ -816,6 +823,13 @@ sub_dispatch:
     call st_cmd
     jmp  .done
 .fdk:
+    lea  rdi, [rel c_ident]
+    call sub_word
+    test eax, eax
+    jz   .fid
+    call ph_cmd
+    jmp  .done
+.fid:
 %endif
     lea  rdi, [rel c_cores]
     call sub_word
@@ -1216,6 +1230,7 @@ c_hw:        db "hw",0
 c_usb:       db "usb",0
 c_cores:     db "cores",0
 c_disk:      db "disk",0
+c_ident:     db "identity",0
 c_world:     db "world",0
 c_alpine:    db "alpine",0
 c_overlord:  db "overlord",0
