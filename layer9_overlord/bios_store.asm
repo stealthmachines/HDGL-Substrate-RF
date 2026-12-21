@@ -49,6 +49,22 @@ bs_init:
     mov  qword [rdi + 32], 0x200180      ; parent: IO
     movzx eax, byte [0x7FD7]
     mov  [rdi + 72], rax                 ; data0: drive
+    mov  rdx, 0x200180                   ; into IO's child chain, as router64
+    mov  rax, [rdx + 40]                 ;   links its PCI nodes
+    test rax, rax
+    jnz  .sib
+    mov  [rdx + 40], rdi
+    jmp  .linked
+.sib:
+    cmp  rax, rdi                        ; already there (bs_init twice)
+    je   .linked
+    cmp  qword [rax + 48], 0
+    je   .end
+    mov  rax, [rax + 48]
+    jmp  .sib
+.end:
+    mov  [rax + 48], rdi
+.linked:
     mov  rax, [rel sub_sqlcall]
     mov  [rel bs_rt], rax
     lea  rax, [rel bs_sql]

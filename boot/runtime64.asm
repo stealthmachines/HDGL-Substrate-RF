@@ -936,14 +936,14 @@ runtime_entry:
     mov  rsi, .msg_graph_hdr
     call .com1_str
     mov  rdi, 0x200000
-    mov  rcx, 16
+    mov  rcx, 64
 .pg_loop:
     cmp  qword [rdi+8], 0
     je   .pg_next
     push rcx
     mov  rsi, .msg_omega
     call .com1_str
-    mov  rax, 16
+    mov  rax, 64
     sub  rax, rcx
     call .print_hex8
     mov  al, ' '
@@ -4257,7 +4257,7 @@ runtime_entry:
     'b4096 N    Base4096 encode node',13,10,\
     'xform N    transform field',13,10,\
     'sectors    disk layout',13,10,\
-    'help       this list',13,10,'boot [N]   phi-bridge + chainload drive N (default 0x81)',13,10,'advance    lk_advance: entropy ratchet, invalidate epoch',13,10,'attest     lk_commit: PCR chain step, print hash',13,10,'cap <name> lk_cap: capability token for name',13,10,'seal <msg> phi_stream_seal: AEAD-encrypt, print hex',13,10,'unseal <h> phi_stream_open: constant-time verify+decrypt',13,10,'nic        list detected router NICs',13,10,'uart       list detected serial ports',13,10,'-- substrate (layers 0-6) --',13,10,'ring       Z[phi] ring, full run, exit 161',13,10,'f4096      Slot4096 213-word FIRE/WATER check',13,10,'field      L2 fixed-point constants check',13,10,'lattice    seed 128 slots, tick to LOCK',13,10,'flash      FIRE 47 ladder, conserved charge N',13,10,'genome [h] L5 64^3 basin settle+update, GENOME64',13,10,'c64        enter the C64 face (exit leaves)',13,10,'alpine     enter the Alpine face (exit leaves)',13,10,'face [settle] face status / settle to LOCK edge',13,10,'audio      find soundcard, walk HDA codec',13,10,'rf cal|send|get|loop|regs  ladder modem (rf help)',13,10,'sql ...    HDGL-SQL store: open <secret>|put|get|del|begin|end|stat|close|<SQL>',13,10,'substrate  all layer checks',13,10,'-- console --',13,10,'reboot     restart the machine',13,10,'halt       stop the CPU (power button to leave)',13,10,'cls        clear the console',13,10,'history    commands remembered (arrow up/down recall them)',13,10,'PgUp/PgDn  scroll back through what the console printed',13,10,0,0
+    'help       this list',13,10,'boot [N]   phi-bridge + chainload drive N (default 0x81)',13,10,'advance    lk_advance: entropy ratchet, invalidate epoch',13,10,'attest     lk_commit: PCR chain step, print hash',13,10,'cap <name> lk_cap: capability token for name',13,10,'seal <msg> phi_stream_seal: AEAD-encrypt, print hex',13,10,'unseal <h> phi_stream_open: constant-time verify+decrypt',13,10,'nic        list detected router NICs',13,10,'uart       list detected serial ports',13,10,'-- substrate (layers 0-6) --',13,10,'ring       Z[phi] ring, full run, exit 161',13,10,'f4096      Slot4096 213-word FIRE/WATER check',13,10,'field      L2 fixed-point constants check',13,10,'lattice    seed 128 slots, tick to LOCK',13,10,'flash      FIRE 47 ladder, conserved charge N',13,10,'genome [h] L5 64^3 basin settle+update, GENOME64',13,10,'genome omega  the Omega graph read as the genome (fabric)',13,10,'c64        enter the C64 face (exit leaves)',13,10,'alpine     enter the Alpine face (exit leaves)',13,10,'face [settle] face status / settle to LOCK edge',13,10,'audio      find soundcard, walk HDA codec',13,10,'rf cal|send|get|loop|regs  ladder modem (rf help)',13,10,'sql ...    HDGL-SQL store: open <secret>|put|get|del|begin|end|stat|close|<SQL>',13,10,'substrate  all layer checks',13,10,'-- console --',13,10,'reboot     restart the machine',13,10,'halt       stop the CPU (power button to leave)',13,10,'cls        clear the console',13,10,'history    commands remembered (arrow up/down recall them)',13,10,'PgUp/PgDn  scroll back through what the console printed',13,10,0,0
 
 
 ; ── console basics: scrollback, command history, reboot/halt/cls ───────────

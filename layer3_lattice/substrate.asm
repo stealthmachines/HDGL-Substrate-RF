@@ -171,6 +171,7 @@ section .text
 %endif
 %include "vmx_probe.asm"
 %include "vmx_face.asm"
+%include "omega_genome.asm"
 %ifndef NO_OVERLORD
 %include "face_firmware.asm"
 %endif

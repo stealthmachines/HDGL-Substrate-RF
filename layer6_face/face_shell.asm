@@ -364,6 +364,15 @@ fs_genome_cmd:
     inc  rsi
     jmp  .sk
 .h:
+%ifdef HDGL_METAL
+    cmp  dword [rsi], 'omeg'             ; `genome omega`: the Omega graph
+    jne  .hn                             ;   itself is the genome (fabric)
+    cmp  byte [rsi + 4], 'a'
+    jne  .hn
+    pop  rbx
+    jmp  og_cmd
+.hn:
+%endif
     cmp  byte [rsi], 0
     je   .run
     xor  ebx, ebx
