@@ -776,6 +776,22 @@ sub_dispatch:
     jmp  .done
 .free:
 %ifdef HDGL_METAL
+%ifndef NO_OVERLORD
+    cmp  byte [rel wd_on], 0             ; in the world: its own words
+    je   .nw
+    call wd_line
+    mov  eax, 1
+    jmp  .done
+.nw:
+    lea  rdi, [rel c_world]
+    call sub_word
+    test eax, eax
+    jz   .fw
+    call wd_enter
+    mov  eax, 1
+    jmp  .done
+.fw:
+%endif
     lea  rdi, [rel c_hw]
     call sub_word
     test eax, eax
@@ -1188,6 +1204,7 @@ c_sql:       db "sql",0
 c_hw:        db "hw",0
 c_usb:       db "usb",0
 c_cores:     db "cores",0
+c_world:     db "world",0
 c_alpine:    db "alpine",0
 c_overlord:  db "overlord",0
 c_vmx:       db "vmx",0

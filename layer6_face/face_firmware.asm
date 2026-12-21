@@ -1547,3 +1547,4 @@ tf_nmsr:    resd 1
 section .text
 %include "face_nodes.asm"
 %include "face_disk.asm"
+%include "world.asm"

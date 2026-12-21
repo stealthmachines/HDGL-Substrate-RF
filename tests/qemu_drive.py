@@ -20,7 +20,7 @@ def main():
     cmd += extra if extra else ["-m", "128"]
     p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=open(os.environ["QD_STDERR"], "wb") if os.environ.get("QD_STDERR") else subprocess.DEVNULL)
     buf = bytearray()
-    prompts = (b"Router64-RF> ", b"c64> ", b"alpine> ")
+    prompts = (b"Router64-RF> ", b"c64> ", b"alpine> ", b"world> ")
 
     def wait_prompt(start, limit):
         t0 = time.time()
