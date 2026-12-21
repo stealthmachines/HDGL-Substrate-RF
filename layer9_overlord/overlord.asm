@@ -558,6 +558,42 @@ ov_serve:
     pop  rbx
     ret
 
+; ov_tick: called from long loops. While a remote line runs, frames that
+; come in are answered (ping, READ32 of done/output, ...); a new doorbell
+; waits until the running line is done.
+ov_tick:
+    cmp  byte [rel ov_busy], 0
+    je   .x
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    call ov_rx_take
+    test eax, eax
+    jz   .p
+    call ov_frame
+.p: pop  r13
+    pop  r12
+    pop  r11
+    pop  r10
+    pop  r9
+    pop  r8
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+.x: ret
+
 ; ov_show_rx: "[overlord] frame N: type XXXX op XX from MAC" (first frames)
 ov_show_rx:
     push rbx
@@ -675,7 +711,14 @@ ov_write32:
     mov  r12d, [rbx]
     cmp  ebx, OV_CON                     ; the remote-shell doorbell
     jne  .r
+    cmp  byte [rel ov_busy], 0           ; a line is already running: it
+    jne  .r                              ; finishes first (done shows when)
+    mov  al, 0x82                        ; answered at once, then the line runs;
+    call ov_reply_av                     ; done (OV_CON+4) = this sequence after
+    mov  byte [rel ov_busy], 1
     call ov_console
+    mov  byte [rel ov_busy], 0
+    ret
 .r: mov  al, 0x82
 ov_reply_av:                             ; ebx = address, r12d = value
     call ov_hdr
@@ -1079,6 +1122,7 @@ ov_m_dk6:    db 10,"[overlord] LBA 0-7 written back unchanged and re-read identi
 
 section .bss
 ov_mmio:       resq 1
+ov_busy:       resb 1
 ov_bdf:        resd 1
 ov_rxn:        resd 1
 ov_rxi:        resd 1

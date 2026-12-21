@@ -23,8 +23,8 @@ $(B)/substrate.bin: layer3_lattice/substrate.asm $(SRC) | $(B)
 	@sz=$$(stat -c %s $@); max=$$(( $(SUB_SECTORS) * 512 )); \
 	  echo "  payload $$sz bytes (room $$max)"; test $$sz -le $$max
 
-# ── our OS inside the TempleOS face (flat 64-bit, ORG 0x1C100000, LBA 1024):
-#    TempleOS runs it with Call(0x1C100000); output at 0x1C001000
+# ── our OS inside the TempleOS face (flat 64-bit, ORG 0x21100000, LBA 1024):
+#    TempleOS runs it with Call(0x21100000); output at 0x21001000
 $(B)/inner.bin: layer3_lattice/substrate.asm $(SRC) | $(B)
 	$(NASM) -f bin -w-other -DHDGL_INNER $(INC) $< -o $@
 	@sz=$$(stat -c %s $@); max=$$(( $(INNER_SECTORS) * 512 )); \

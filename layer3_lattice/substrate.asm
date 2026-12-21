@@ -58,13 +58,13 @@ BITS 64
 ; -DHDGL_INNER — the same code as one flat binary that runs INSIDE the
 ; TempleOS face (its ring 0, its stack switched for ours), at guest RAM the
 ; face firmware keeps out of TempleOS's memory map. TempleOS calls it with
-; Call(0x1C100000); the command line is at 0x1C000000, what it printed at
-; 0x1C001000 (zero-terminated), and every byte also goes out port 0xE9.
-INNER_CMD   equ 0x1C000000
-INNER_OUT   equ 0x1C001000
+; Call(0x21100000); the command line is at 0x21000000, what it printed at
+; 0x21001000 (zero-terminated), and every byte also goes out port 0xE9.
+INNER_CMD   equ 0x21000000
+INNER_OUT   equ 0x21001000
 INNER_OUTMX equ 0xE000
-INNER_STACK equ 0x1C0FF000
-    org 0x1C100000
+INNER_STACK equ 0x210FF000
+    org 0x21100000
 section .text
 inner_hdr:
     jmp  inner_entry
@@ -91,6 +91,16 @@ sub_capture: dq 0
 sub_prompt:  dq 0
 section .text
 %endif
+
+; OVTICK: long loops (record, play, face shares) keep the Overlord hatch
+; answering while a remote line runs (ping, READ32 of the console output)
+%macro OVTICK 0
+%ifdef HDGL_METAL
+%ifndef NO_OVERLORD
+    call ov_tick
+%endif
+%endif
+%endmacro
 
 ; ── layer 0 ──────────────────────────────────────────────────────────────────
 %define _start sub_ring_init
@@ -870,7 +880,7 @@ sub_dispatch:
     ret
 
 %ifdef HDGL_INNER
-; ── entry inside TempleOS: Call(0x1C100000) ─────────────────────────────────
+; ── entry inside TempleOS: Call(0x21100000) ─────────────────────────────────
 ; Keeps every register and the flags of its caller, runs on its own stack,
 ; returns 0. No command: the boot checks of every layer. Otherwise the
 ; command line goes to the same dispatcher as the shell's.

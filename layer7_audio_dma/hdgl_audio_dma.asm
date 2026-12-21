@@ -1237,6 +1237,7 @@ au_record:
     lea  rdi, [rel sub_lattice]
     lea  rsi, [rel sub_lattice_tick]
     call phi_lattice_tick
+    OVTICK
     call au_rec_poll
     ; watchdog: a capture stream that stops moving (seen on QEMU's dsound
     ; input, second listen of a boot) is restarted once, then given up on,
@@ -1596,6 +1597,7 @@ au_play:
     lea  rdi, [rel sub_lattice]          ; one substrate tick per poll
     lea  rsi, [rel sub_lattice_tick]
     call phi_lattice_tick
+    OVTICK
     inc  qword [rel au_polls]
     cmp  dword [rel au_card], 2
     je   .p97

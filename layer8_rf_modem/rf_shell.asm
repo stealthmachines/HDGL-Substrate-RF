@@ -806,6 +806,7 @@ rf_send_cmd:
     lea  rdi, [rel sub_lattice]
     lea  rsi, [rel sub_lattice_tick]
     call phi_lattice_tick
+    OVTICK
     call au_rec_poll
     mov  rax, [rel au_rec_limit]
     cmp  [rel au_rec_frames], rax

@@ -25,8 +25,8 @@ TF_ISO_LBA  equ 81920                    ; 512-byte sectors on the boot drive
 TF_ISO      equ 0x08000000               ; ISO node in substrate RAM (≤ 64 MB)
 TF_ISOMAX   equ 0x04000000
 TF_GRAM     equ 0x10000000               ; the face's 512 MB (host physical)
-TF_GSIZE    equ 0x20000000
-TF_INNER    equ 0x1C000000               ; guest: our own OS inside TempleOS (top 64 MB, kept from it)
+TF_GSIZE    equ 0x25000000               ; 592 MB: 528 for TempleOS, 64 for our OS
+TF_INNER    equ 0x21000000               ; guest: our own OS inside TempleOS (top 64 MB, kept from it)
 TF_INNSZ    equ 0x04000000
 TF_INNLBA   equ 1024                     ; the inner OS on the stick (64 KB at most)
 TF_INNSEC   equ 128
@@ -172,9 +172,11 @@ tf_inner:
     jz   .t
     loop .l
     mov  byte [rdi], 0
-.t: cmp  byte [rel tf_inn_def], 0      ; first time in this face: teach TempleOS
+.t: cmp  byte [TF_GRAM + TF_INNER], 0  ; no command: (re)teach Hdgl() too
+    je   .t1
+    cmp  byte [rel tf_inn_def], 0      ; first time in this face: teach TempleOS
     jne  .t2                             ; Hdgl("<command>"); for its own prompt
-    mov  byte [rel tf_inn_def], 1
+.t1:mov  byte [rel tf_inn_def], 1
     lea  rsi, [rel tf_m_def]
     call tf_type
 .t2:lea  rsi, [rel tf_m_call]
@@ -361,6 +363,14 @@ tf_cmd:
     mov  ebx, 3000
     jmp  .go
 .w4b:
+    cmp  dword [rsi], 'live'             ; "live": keyboard and mouse go to the
+    jne  .w4c                            ; face until Scroll Lock
+    lea  rsi, [rel tf_m_live]
+    call sub_puts
+    mov  ebx, 0x7FFFFFFF
+    mov  byte [rel tf_full], 1
+    jmp  .go
+.w4c:
     cmp  dword [rsi], 'off' | (0 << 24)  ; "off": the whole screen back to the console
     jne  .w3x
     call tf_view_off
@@ -474,6 +484,8 @@ tf_cmd:
 .run:
     mov  dword [rel fs_body + FB_STATE], 0
     call tf_view_on
+    mov  byte [rel tf_stop], 0
+    call tf_phys_on
     xor  r12d, r12d
 .t:
     cmp  r12d, ebx
@@ -481,7 +493,11 @@ tf_cmd:
     lea  rdi, [rel sub_lattice]
     lea  rsi, [rel sub_lattice_tick]
     call phi_lattice_tick
+    OVTICK
     call tf_tick                         ; face time: its timer, HPET, next key
+    call tf_phys                         ; the machine's keyboard and mouse
+    cmp  byte [rel tf_stop], 0           ; Scroll Lock: back to this OS
+    jne  .done
     lea  rdi, [rel fs_body]
     mov  ecx, 1
     call face_step
@@ -1347,8 +1363,9 @@ tf_fpkeyn   equ $ - tf_fpkey
 tf_m_fp:    db "[templeos] ISO fingerprint ",0
 tf_m_fpok:  db ": the pinned TempleOS V5.03 release, immutable",10,0
 tf_m_fpno:  db ": NOT the pinned V5.03 release (the face still runs it; release ISO: see README)",10,0
-tf_m_def:   db 'U0 Hdgl(U8 *c=""){if (*c) StrCpy(0x1C000000,c);Call(0x1C100000);"%s",0x1C001000;}',0
-tf_m_call:  db 'Call(0x1C100000);"%s",0x1C001000;',0
+tf_m_def:   db 'U0 Hdgl(U8 *c=""){if (*c) StrCpy(0x21000000,c);Call(0x21100000);"%s",0x21001000;}',0
+tf_m_live:  db "[templeos] live: this machine's keyboard and mouse are TempleOS's now. Scroll Lock gives them back",10,0
+tf_m_call:  db 'Call(0x21100000);"%s",0x21001000;',0
 tf_m_innf:  db "[templeos] start the face first ('moire templeos'), then 'moire templeos inner <command>'",10,0
 tf_m_inni:  db "[templeos] no inner OS on this stick (LBA 1024): install a gate6y image or later",10,0
 tf_m_inn:   db "[templeos] our OS is in the face's reserved top 64 MB: 'moire templeos inner <command>' (after that TempleOS knows Hdgl(",34,"<command>",34,"); at its own prompt)",10,0

@@ -285,12 +285,12 @@ start_lba=81920)` over the hatch, or any raw writer at byte offset
 
 **Our OS inside TempleOS (mutable sandbox, rebootable).** The image carries a
 second build of this OS (`build/inner.bin`, `make` builds it, `-DHDGL_INNER`,
-flat 64-bit at 0x1C100000) at LBA 1024. The face puts it into the top 64 MB
+flat 64-bit at 0x21100000) at LBA 1024. The face puts it into the top 64 MB
 of TempleOS's memory, which the face firmware reports to TempleOS as
 reserved (E820 type 2, E801 and AH=88 stop below it), so TempleOS never
-uses it. TempleOS runs it in its own ring 0 with `Call(0x1C100000)`.
+uses it. TempleOS runs it in its own ring 0 with `Call(0x21100000)`.
 
-* Every byte it prints goes to TempleOS's screen (the text at 0x1C001000)
+* Every byte it prints goes to TempleOS's screen (the text at 0x21001000)
   and to the face's console port 0xE9, so this OS shows it too.
 * Its first call boots it: its own layer checks, its own lattice, genome and
   say state.
@@ -304,6 +304,7 @@ uses it. TempleOS runs it in its own ring 0 with `Call(0x1C100000)`.
 | `moire templeos [ticks]` | start the TempleOS face (or resume the kept one) for that many lattice ticks |
 | `moire templeos new` | a fresh TempleOS from the release ISO and a fresh sandbox |
 | `moire templeos type <text>` | type a line to TempleOS |
+| `moire templeos live` | this machine's own keyboard and PS/2 mouse (or the firmware's USB legacy emulation of them) go to TempleOS until Scroll Lock. During every face run, keys and mouse moves go to the face too |
 | `moire templeos screen` / `off` | show its screen / give the screen back to the console |
 | `moire templeos inner <command>` | our OS inside TempleOS runs the command. The first time, TempleOS is taught `Hdgl("<command>");`, so it can be typed at TempleOS's own prompt afterwards (`Hdgl;` = the boot checks again) |
 
@@ -351,6 +352,7 @@ keyboard closes it and the shell carries on; `overlord` opens it again.
 * `overlord disk`: runs the BIOS-disk path locally on the boot drive (read
   LBA 0-7, write them back unchanged, re-read, compare). Passes in QEMU on
   IDE and on a USB stick (xHCI).
+* A remote line is acknowledged at once and then runs; while it runs (a listen, a face share), the hatch keeps answering ping and READ32, so the caller can read the output growing at 0x0C69000 and wait for done (0x0C68004). A new line waits until the running one is done.
 * Not yet sealed: anyone on the cable can drive it. Next: frames sealed with
   Josef's key; `make NO_OVERLORD=1` leaves it out entirely for
   the immutable close-up.

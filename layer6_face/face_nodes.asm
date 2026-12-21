@@ -35,6 +35,8 @@ tfn_in:
 
 tfn_reset:                               ; every run: a fresh set of devices
     mov  word [rel tf_irq_pend], 0
+    mov  byte [rel kb_cfg], 0x47
+    mov  byte [rel kb_n], 0
     mov  qword [rel tf_irq_given], 0
     mov  qword [rel tf_reflect], 0
     lea  rdi, [rel tfn_state]
@@ -78,14 +80,93 @@ tf_nodes:
     ret
 
 ; ── keyboard controller ─────────────────────────────────────────────────────
-kb_push:                                 ; al → queue (4 deep)
+kb_push:                                 ; al → queue, from the keyboard
+    mov  ah, 0
+    jmp  kb_push2
+ms_push:                                 ; al → queue, from the mouse (aux)
+    mov  ah, 1
+kb_push2:
     movzx ecx, byte [rel kb_n]
-    cmp  ecx, 4
+    cmp  ecx, 16
     jae  .x
     lea  rsi, [rel kb_q]
     mov  [rsi + rcx], al
+    lea  rsi, [rel kb_src]
+    mov  [rsi + rcx], ah
     inc  byte [rel kb_n]
 .x: ret
+
+; kb_pop: front of the queue → al (ah = source); kb_n > 0
+kb_pop:
+    push rdx
+    push r8
+    lea  rsi, [rel kb_q]
+    mov  al, [rsi]
+    lea  rdx, [rel kb_src]
+    mov  ah, [rdx]
+    xor  ecx, ecx
+.s: inc  ecx
+    cmp  ecx, 16
+    jae  .d
+    mov  r8b, [rsi + rcx]
+    mov  [rsi + rcx - 1], r8b
+    mov  r8b, [rdx + rcx]
+    mov  [rdx + rcx - 1], r8b
+    jmp  .s
+.d: dec  byte [rel kb_n]
+    pop  r8
+    pop  rdx
+    ret
+
+; tf_phys: the machine's own keyboard and mouse, given to the face while it
+; runs (the 8042, or the firmware's USB legacy emulation of it). Scroll Lock
+; gives the keyboard back to this OS (tf_stop = 1).
+tf_phys:
+    in   al, 0x64
+    test al, 1
+    jz   .x
+    mov  ah, al
+    in   al, 0x60
+    test ah, 0x20
+    jnz  .m
+    cmp  al, 0x46                        ; Scroll Lock down: leave the face
+    jne  .k
+    mov  byte [rel tf_stop], 1
+    ret
+.k: cmp  al, 0xC6                        ; its release: dropped
+    je   .x
+    call kb_push
+    or   word [rel tf_irq_pend], 2
+    ret
+.m: call ms_push
+    or   word [rel tf_irq_pend], 0x1000  ; its mouse line, IRQ 12
+.x: ret
+
+; tf_phys_on: the machine's mouse streams (aux enabled, default 3-byte packets)
+tf_phys_on:
+    call .w
+    mov  al, 0xA8                        ; enable aux
+    out  0x64, al
+    call .w
+    mov  al, 0xD4
+    out  0x64, al
+    call .w
+    mov  al, 0xF4                        ; mouse: data reporting on
+    out  0x60, al
+    mov  ecx, 200000                     ; its ack, dropped
+.a: in   al, 0x64
+    test al, 1
+    jz   .an
+    in   al, 0x60
+    ret
+.an:loop .a
+    ret
+.w: mov  ecx, 100000
+.wl:in   al, 0x64
+    test al, 2
+    jz   .wx
+    loop .wl
+.wx:ret
 
 kb_io:
     test ebx, 8
@@ -96,16 +177,22 @@ kb_io:
     cmp  byte [rel kb_n], 0
     je   .s
     or   al, 1                           ; output buffer full
+    cmp  byte [rel kb_src], 0
+    je   .s
+    or   al, 0x20                        ; ... and the byte is the mouse's
 .s: jmp  .ret
 .rd60:
     xor  eax, eax
     cmp  byte [rel kb_n], 0
     je   .ret
-    lea  rsi, [rel kb_q]
-    mov  al, [rsi]
-    mov  ecx, [rsi + 1]                  ; shift the queue
-    mov  [rsi], ecx
-    dec  byte [rel kb_n]
+    call kb_pop
+    cmp  byte [rel kb_n], 0              ; more waiting: its line again
+    je   .ret
+    mov  cx, 2
+    cmp  byte [rel kb_src], 0
+    je   .ir
+    mov  cx, 0x1000
+.ir:or   [rel tf_irq_pend], cx
 .ret:
     movzx eax, al
     call tfn_in
@@ -118,7 +205,7 @@ kb_io:
     mov  byte [rel kb_cmd], 0
     cmp  al, 0x20                        ; read the controller's config byte
     jne  .c1
-    mov  al, 0x45
+    mov  al, [rel kb_cfg]
     call kb_push
     jmp  .ok
 .c1:cmp  al, 0xAA                        ; self test passed
@@ -127,7 +214,10 @@ kb_io:
     call kb_push
     jmp  .ok
 .c2:cmp  al, 0xAB                        ; port test passed
+    je   .pt
+    cmp  al, 0xA9                        ; mouse port test passed
     jne  .c3
+.pt:
     xor  eax, eax
     call kb_push
     jmp  .ok
@@ -145,15 +235,18 @@ kb_io:
     mov  cl, [rel kb_cmd]
     mov  byte [rel kb_cmd], 0
     cmp  cl, 0x60
-    je   .ok
+    jne  .n60
+    mov  [rel kb_cfg], al
+    jmp  .ok
+.n60:
     cmp  cl, 0xD1
     je   .ok
+    cmp  cl, 0xD4
+    je   .ms
     push rax
-    mov  al, 0xFA                        ; keyboard (or mouse) acknowledges
+    mov  al, 0xFA                        ; keyboard acknowledges
     call kb_push
     pop  rax
-    cmp  cl, 0xD4
-    je   .ok
     cmp  al, 0xFF                        ; reset: passed
     jne  .k2
     mov  al, 0xAA
@@ -165,6 +258,33 @@ kb_io:
     call kb_push
     mov  al, 0x83
     call kb_push
+    jmp  .ok
+.ms:                                     ; a byte for its mouse: a standard
+    push rax                             ; PS/2 mouse answers (the machine's
+    mov  al, 0xFA                        ; own mouse streams 3-byte packets)
+    call ms_push
+    pop  rax
+    cmp  al, 0xFF                        ; reset: passed, id 0
+    jne  .m2
+    mov  al, 0xAA
+    call ms_push
+    xor  eax, eax
+    call ms_push
+    jmp  .mi
+.m2:cmp  al, 0xF2                        ; identify: id 0
+    jne  .m3
+    xor  eax, eax
+    call ms_push
+    jmp  .mi
+.m3:cmp  al, 0xE9                        ; status: 3 bytes
+    jne  .mi
+    xor  eax, eax
+    call ms_push
+    mov  al, 2
+    call ms_push
+    mov  al, 100
+    call ms_push
+.mi:or   word [rel tf_irq_pend], 0x1000
 .ok:mov  eax, 1
     ret
 
@@ -675,7 +795,10 @@ at_left:  resd 1
 at_chunk: resd 1
 at_src:   resq 1
 at_buf:   resb 512
-kb_q:     resb 8
+kb_q:     resb 16
+kb_src:   resb 16
+kb_cfg:   resb 1
+tf_stop:  resb 1
 kb_n:     resb 1
 kb_cmd:   resb 1
 pic_mask: resb 2
