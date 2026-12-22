@@ -17,7 +17,7 @@
 ; time stamp counter, measured once against the PIT (channel 2, one shot,
 ; 10 ms); all of the game's arithmetic is integers (pressure 0..10000).
 ;
-;   games                 the list
+;   games                 the list (`game` is the same word)
 ;   games nik [name1 [name2]]   Ninja Nik (Esc or Scroll Lock leaves, M sound)
 ; ════════════════════════════════════════════════════════════════════════════
 
@@ -102,7 +102,10 @@ section .text
 
 ; games [nik [name1 [name2]]]
 games_cmd:
-    add  rsi, 5
+.wd:cmp  byte [rsi], ' '                 ; past `games` or `game`
+    jbe  .sp
+    inc  rsi
+    jmp  .wd
 .sp:cmp  byte [rsi], ' '
     jne  .w
     inc  rsi

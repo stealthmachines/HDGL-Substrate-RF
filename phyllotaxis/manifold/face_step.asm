@@ -252,7 +252,13 @@ moire_cmd:
     jne  .tw
     inc  rsi
     jmp  .sp
-.tw:cmp  dword [rsi], 'temp'
+.tw:cmp  dword [rsi], 'rfos'             ; rfOS as a face (face_rfos.asm)
+    jne  .tt
+    add  rsi, 4
+    pop  r12
+    pop  rbx
+    jmp  rf_face
+.tt:cmp  dword [rsi], 'temp'
     jne  .nt
     cmp  dword [rsi + 4], 'leos'
     jne  .nt

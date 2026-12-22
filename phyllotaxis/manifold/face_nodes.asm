@@ -1085,6 +1085,8 @@ view_cmd:
     je   .con
     cmp  dword [rsi], 'temp'
     je   .tem
+    cmp  dword [rsi], 'rfos'             ; the face, whichever OS it runs
+    je   .tem
     cmp  byte [0x4F0], TF_VIEW_ROWS      ; no word: the next picture
     je   .con
 .tem:

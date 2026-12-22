@@ -369,6 +369,17 @@ tf_cmd:
     xor  r13d, r13d                      ; 1: start a fresh face
     mov  ebx, -1
     mov  byte [rel tf_hd], 0
+    mov  al, [rel tf_rfgo]               ; moire rfos (face_rfos.asm): 1 boot it
+    mov  byte [rel tf_rfgo], 0           ;   from its C:, 2 run the kept one
+    mov  [rel tf_rfnow], al
+    test al, al
+    jnz  .rf
+    call rf_temple                       ; TempleOS: its own C: (not rfOS's)
+    jmp  .sp
+.rf:cmp  al, 1
+    jne  .sp
+    mov  r13d, 1
+    mov  byte [rel tf_hd], 1
 .sp:cmp  byte [rsi], ' '
     jne  .w
     inc  rsi
@@ -453,6 +464,11 @@ tf_cmd:
     jnz  .fresh
     cmp  byte [rel vx_alive], 0
     je   .fresh
+    xor  eax, eax                        ; the kept face is the other OS: a fresh one
+    cmp  byte [rel tf_rfnow], 0
+    setne al
+    cmp  al, [rel tf_kind]
+    jne  .fresh
     ; resume the kept face: same VMCS, memory, nodes, keys
     mov  byte [rel tf_quiet], 1
     mov  byte [rel tf_mode], 1
@@ -467,6 +483,10 @@ tf_cmd:
     call sub_puts
     jmp  .x
 .fresh:
+    xor  eax, eax
+    cmp  byte [rel tf_rfnow], 0
+    setne al
+    mov  [rel tf_kind], al
     mov  byte [rel tf_quiet], 0
     test ebx, ebx
     jnz  .f1
@@ -1906,4 +1926,5 @@ tf_nmsr:    resd 1
 section .text
 %include "face_nodes.asm"
 %include "face_disk.asm"
+%include "face_rfos.asm"
 %include "world.asm"

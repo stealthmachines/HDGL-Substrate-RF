@@ -782,7 +782,12 @@ sub_dispatch:
     lea  rdi, [rel c_games]
     call sub_word
     test eax, eax
+    jnz  .fg1
+    lea  rdi, [rel c_game]               ; `game` is `games`
+    call sub_word
+    test eax, eax
     jz   .fgm
+.fg1:
     call games_cmd
     mov  eax, 1
     jmp  .done
@@ -1240,6 +1245,7 @@ c_hear:      db "hear",0
 c_help:      db "help",0
 c_view:      db "view",0
 c_games:     db "games",0
+c_game:      db "game",0
     align 8, db 0
 hp_tab:      dq hp_n_faces, hp_faces, hp_n_disks, hp_disks, hp_n_hw, hp_hw
              dq hp_n_hatch, hp_hatch, hp_n_lat, hp_lat, hp_n_radio, hp_radio
@@ -1255,7 +1261,7 @@ hp_n_con:    db "console",0
 hp_n_games:  db "games",0
 hp_unk:      db "no such branch",10,0
 hp_top:      db "help <branch> shows one branch:",10
-             db "  faces     moire templeos ..., view (F12), c64, alpine, world, face",10
+             db "  faces     moire templeos ..., moire rfos ..., view (F12), c64, alpine, world, face",10
              db "  disks     disk, sql, identity, ls, cat, sectors, exec",10
              db "  hardware  hw, usb, cores, info, dna, nic, uart, audio, vmx",10
              db "  hatch     overlord: the cable to this machine",10
@@ -1263,7 +1269,7 @@ hp_top:      db "help <branch> shows one branch:",10
              db "  radio     rf, say, hear, tunnel, zchg://, hdgl://, boot",10
              db "  keys      seal, unseal, attest, cap, advance",10
              db "  console   reboot, halt, cls, history, arrows, PgUp/PgDn, F12",10
-             db "  games     nik (Ninja Nik)",10,0
+             db "  games     nik (Ninja Nik); game is the same word",10,0
 hp_faces:    db "faces: other operating systems, each a moire of the lattice",10
              db "  moire templeos [N]            run TempleOS N rounds (it is kept between lines)",10
              db "  moire templeos new            start it over",10
@@ -1274,7 +1280,11 @@ hp_faces:    db "faces: other operating systems, each a moire of the lattice",10
              db "  moire templeos save|restore   the session to the stick, and back after a reboot",10
              db "  moire templeos disk [check|trace [clear]|last|box|reset]   its C: in HDGL-SQL",10
              db "  moire templeos inner <cmd>    this OS inside TempleOS runs cmd",10
-             db "  view [console|templeos]       which picture the screen shows; F12 = the next one",10
+             db "  moire rfos [N]                rfOS (this OS) as a face, N rounds; booted from its own C: (temple_rfos)",10
+             db "  moire rfos new                reboot it; its C: and everything it wrote stay",10
+             db "  moire rfos image              this OS's current boot image onto its C:, then reboot it",10
+             db "  moire rfos screen|type|live|off   as for TempleOS",10
+             db "  view [console|templeos|rfos]  which picture the screen shows; F12 = the next one",10
              db "  c64 | alpine                  enter that face (exit leaves)",10
              db "  world                         places and their private faces (n s e w look map get inv talk)",10
              db "  face [settle]                 face status / settle to the LOCK edge",10,0
@@ -1315,7 +1325,7 @@ hp_keys:     db "keys:",10
              db "  seal <msg> | unseal <hex>       seal (AEAD) / open (constant time)",10
              db "  attest | cap <name> | advance   PCR chain step | capability token | entropy ratchet",10,0
 hp_games:    db "games: played on this console's screen and keyboard",10
-             db "  games                            the list",10
+             db "  games  (or game)                 the list",10
              db "  games nik [name1 [name2]]        Ninja Nik: two fighters, one keyboard, best of 3",10
              db "      Nik (left):   guard A F, march S, punch Q R, kick Z V, clinch D",10
              db "      NoNo (right): guard J ;, march L, punch U P, kick N /, clinch K",10
