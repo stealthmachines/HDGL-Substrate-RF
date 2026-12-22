@@ -394,6 +394,10 @@ hw_census:
     push rdi
     push r12
     mov  dword [rel hw_gfp], 0
+    mov  dword [rel hw_nwin], 0
+    mov  dword [rel hw_nio], 0
+    mov  dword [rel hw_ncap], 0
+    mov  qword [rel hw_cells], 0
     xor  eax, eax
     cpuid                                ; leaf 0: vendor
     xor  ebx, ecx
@@ -437,6 +441,8 @@ hw_census:
     call hw_fold
     mov  [rel hw_gfp], eax
     inc  dword [rel hw_npci]
+    mov  eax, ebx
+    call hw_join                         ; its windows and capabilities join too
 .pn:
     add  ebx, 0x100
     cmp  ebx, 256 << 16
@@ -447,6 +453,138 @@ hw_census:
     pop  r12
     pop  rdi
     pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
+
+; ── the join: every device the same way (README owed item 1) ────────────────
+; hw_join: eax = bdf. What the device says of itself, read through the one
+; path (its configuration space): its class, each window it decodes (sized by
+; writing ones and reading back, decoding off meanwhile, then restored), its
+; capability list. Each is folded into genome_fp. The windows are cells of
+; the lattice: every touch of them is hw_T, keyed by its address. No record
+; per device is kept: only how many windows, how many bytes, how many
+; capabilities, all devices together.
+hw_join:
+    push rbx
+    push rcx
+    push rsi
+    push r12
+    push r13
+    push r14
+    mov  r12d, eax                       ; bdf
+    mov  ecx, 8                          ; class, subclass, interface, revision
+    call pci_rd32
+    mov  ecx, 1
+    call hw_fold
+    mov  [rel hw_gfp], eax
+    mov  eax, r12d
+    mov  ecx, 0x0C
+    call pci_rd32
+    shr  eax, 16
+    and  eax, 0x7F                       ; header type
+    mov  r13d, 6
+    test eax, eax
+    jz   .h
+    mov  r13d, 2                         ; a bridge: two windows of its own
+    cmp  eax, 1
+    jne  .caps
+.h: mov  eax, r12d                       ; decoding off while windows are sized
+    mov  ecx, 4
+    call pci_rd32
+    mov  r14d, eax                       ; command/status, restored after
+    mov  esi, eax
+    and  esi, 0xFFFC
+    mov  eax, r12d
+    mov  ecx, 4
+    call pci_wr32
+    xor  ebx, ebx                        ; window index
+.w: cmp  ebx, r13d
+    jae  .wd
+    lea  ecx, [rbx*4 + 0x10]
+    mov  eax, r12d
+    call pci_rd32
+    mov  [rel hw_bar], eax
+    mov  esi, 0xFFFFFFFF
+    mov  eax, r12d
+    lea  ecx, [rbx*4 + 0x10]
+    call pci_wr32
+    mov  eax, r12d
+    lea  ecx, [rbx*4 + 0x10]
+    call pci_rd32
+    mov  edx, eax                        ; what it answers
+    mov  esi, [rel hw_bar]               ; back as it was
+    mov  eax, r12d
+    lea  ecx, [rbx*4 + 0x10]
+    call pci_wr32
+    test edx, edx
+    jz   .wn                             ; no window here
+    mov  eax, [rel hw_bar]
+    test eax, 1
+    jz   .mem
+    and  edx, 0xFFFC                     ; a port window
+    jz   .wn
+    neg  edx
+    and  edx, 0xFFFF
+    inc  dword [rel hw_nio]
+    jmp  .fw
+.mem:
+    mov  ecx, eax                        ; a memory window
+    and  ecx, 6
+    and  edx, 0xFFFFFFF0
+    jz   .wn
+    neg  edx                             ; its size (32-bit part)
+    add  [rel hw_cells], rdx
+    cmp  ecx, 4                          ; 64-bit: the upper half is its own BAR
+    jne  .fw
+    inc  ebx
+.fw:inc  dword [rel hw_nwin]
+    mov  eax, edx
+    mov  ecx, ebx
+    call hw_fold
+    mov  [rel hw_gfp], eax
+.wn:inc  ebx
+    jmp  .w
+.wd:mov  esi, r14d                       ; decoding back as the firmware left it
+    and  esi, 0xFFFF
+    mov  eax, r12d
+    mov  ecx, 4
+    call pci_wr32
+.caps:
+    mov  eax, r12d                       ; its capability list
+    mov  ecx, 4
+    call pci_rd32
+    test eax, 1 << 20
+    jz   .x
+    mov  eax, r12d
+    mov  ecx, 0x34
+    call pci_rd32
+    and  eax, 0xFC
+    mov  ebx, eax
+    mov  r13d, 48                        ; a list ends; a bad one is cut off
+.c: test ebx, ebx
+    jz   .x
+    dec  r13d
+    jz   .x
+    mov  eax, r12d
+    mov  ecx, ebx
+    call pci_rd32
+    inc  dword [rel hw_ncap]
+    push rax
+    movzx eax, al                        ; the capability's kind
+    mov  ecx, 2
+    call hw_fold
+    mov  [rel hw_gfp], eax
+    pop  rax
+    shr  eax, 8
+    and  eax, 0xFC
+    mov  ebx, eax
+    jmp  .c
+.x: pop  r14
+    pop  r13
+    pop  r12
+    pop  rsi
     pop  rcx
     pop  rbx
     ret
@@ -565,6 +703,29 @@ hw_cmd:
     call sub_puts
     mov  eax, [rel hw_npci]
     call sub_putdec
+    lea  rsi, [rel hw_mj]                ; the join
+    call sub_puts
+    mov  eax, [rel hw_npci]
+    call sub_putdec
+    lea  rsi, [rel hw_mj1]
+    call sub_puts
+    mov  eax, [rel hw_nwin]
+    call sub_putdec
+    lea  rsi, [rel hw_mj2]
+    call sub_puts
+    mov  eax, [rel hw_nio]
+    call sub_putdec
+    lea  rsi, [rel hw_mj3]
+    call sub_puts
+    mov  rax, [rel hw_cells]
+    shr  rax, 20
+    call sub_putdec
+    lea  rsi, [rel hw_mj4]
+    call sub_puts
+    mov  eax, [rel hw_ncap]
+    call sub_putdec
+    lea  rsi, [rel hw_mj5]
+    call sub_puts
     lea  rsi, [rel hw_m1]
     call sub_puts
     mov  rax, [rel hw_a]
@@ -649,7 +810,13 @@ hw_m_rl:    db "[hw] keyboard controller released: of the lattice again",10,0
 hw_m0:      db "[hw] all hardware, unformatted disk space of the global lattice unless claimed",10
             db "  census genome_fp ",0
 hw_m0b:     db " (CPUID 0/1/7, BIOS memory, PCI functions: ",0
-hw_m1:      db ")",10,"  Omega a ",0
+hw_mj:      db ")",10,"  joined, each the same way: ",0
+hw_mj1:     db " devices, ",0
+hw_mj2:     db " windows (",0
+hw_mj3:     db " of them ports), ",0
+hw_mj4:     db " MB of memory windows as cells of the lattice, ",0
+hw_mj5:     db " capabilities; no record per device",0
+hw_m1:      db 10,"  Omega a ",0
 hw_m1b:     db "  b ",0
 hw_m2:      db 10,"  touches ",0
 hw_m2b:     db ", refused (claimed) ",0
@@ -673,5 +840,11 @@ hw_claims:  resb 32 * HW_NCLAIM
 hw_nclaim:  resd 1
 hw_gfp:     resd 1
 hw_npci:    resd 1
+hw_nwin:    resd 1
+hw_nio:     resd 1
+hw_ncap:    resd 1
+hw_bar:     resd 1
+alignb 8
+hw_cells:   resq 1
 hw_who:     resb 1
 section .text
