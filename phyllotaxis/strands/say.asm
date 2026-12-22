@@ -312,7 +312,11 @@ say_cmd:
     ret
 
 %ifdef HDGL_METAL
-; say_send: rsi = words → sealed and played twice (one damaged copy loses nothing)
+; say_send: rsi = words → sealed, then it flows (README owed item 1: any
+; channel carries any other's glyphs). The census genome picks the channel
+; it starts on: bit 0 of genome_fp, 0 the soundcard, 1 the cable. Like water,
+; a channel that is not there is passed by and the frame takes the other.
+; The same sealed frame rides either; the far end opens it the same way.
 say_send:
     push rbx
     call say_init
@@ -324,6 +328,53 @@ say_send:
     mov  al, 10
     call sub_putc
     pop  rbx
+%ifndef NO_OVERLORD
+    call au_probe                        ; which channels are there
+    xor  ecx, ecx                        ; bit 0 sound, bit 1 cable
+    cmp  dword [rel au_hda_bdf], -1
+    jne  .snd
+    cmp  dword [rel au_ac97_bdf], -1
+    je   .nos
+.snd:or  ecx, 1
+.nos:cmp byte [rel ov_up], 0
+    je   .pick
+    or   ecx, 2
+.pick:
+    mov  eax, [rel hw_gfp]
+    and  eax, 1                          ; the genome's first channel
+    test ecx, ecx
+    jz   say_tx                          ; neither: the soundcard says why
+    bt   eax, 0
+    jnc  .s0
+    test ecx, 2                          ; genome says cable
+    jnz  say_cable
+    lea  rsi, [rel say_m_flow_s]
+    call sub_puts
+    jmp  say_tx
+.s0:test ecx, 1                          ; genome says sound
+    jnz  say_tx
+    lea  rsi, [rel say_m_flow_c]
+    call sub_puts
+    jmp  say_cable
+
+; say_cable: the sealed frame in rf_plain on the cable, Ethernet 0x88B5,
+; kind 0x5A: length (2 bytes) at 15, the frame from 17. Once: the cable
+; checks its own frames.
+say_cable:
+    lea  rsi, [rel say_m_cable]
+    call sub_puts
+    mov  al, 0x5A
+    call ov_hdr
+    mov  ecx, [rel say_pktlen]
+    mov  [OV_TXB + 15], cx
+    push rcx
+    lea  rsi, [rel rf_plain]
+    mov  edi, OV_TXB + 17
+    rep  movsb
+    pop  rcx
+    add  ecx, 17
+    jmp  ov_send
+%endif
 ; say_tx: the sealed frame in rf_plain (say_pktlen) played twice
 say_tx:
     push rbx
@@ -379,10 +430,13 @@ say_hand:
 
 say_m_hand:  db "[say] sealed inside TempleOS as message #",0
 say_m_hand2: db ", handed to the lattice outside to play on the cable",10,0
+say_m_cable: db "[say] flowing over the cable",10,0
+say_m_flow_s:db "[say] the genome picked the cable; it is not up, so the frame flows to the soundcard",10,0
+say_m_flow_c:db "[say] the genome picked the soundcard; there is none, so the frame flows to the cable",10,0
 say_m_help:  db "say <words> | say key <secret> | say loop <words> | hear [secs] [mic]",10,0
 say_m_pub:   db "[say] no secret set yet: the key comes from the link's public secret, so anyone running this OS can read it. 'say key <secret>' on both ends",10,0
 say_m_key:   db "[say] secret set (the other end needs the same one)",10,0
-say_m_sending: db "[say] sealed and sending twice as message #",0
+say_m_sending: db "[say] sealed as message #",0
 say_m_from:  db "[say] ",0
 say_m_num:   db " #",0
 say_m_col:   db ": ",0

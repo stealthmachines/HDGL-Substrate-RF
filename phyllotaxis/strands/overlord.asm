@@ -1067,6 +1067,8 @@ ov_frame:
 .open:
     call ov_logf
     movzx eax, byte [OV_RXB + 14]
+    cmp  eax, 0x5A                       ; a sealed say frame that flowed here
+    je   ov_said                         ;   over the cable
     cmp  eax, 0x0A
     ja   .ping
     lea  rdx, [rel ov_ops]
@@ -1087,6 +1089,26 @@ ov_frame:
     mov  ecx, 60
     jmp  ov_send
 .x: ret
+
+; ov_said: a say frame off the cable, opened exactly as one off the air
+ov_said:
+    push rsi
+    push rdi
+    lea  rdi, [rel zd_out]
+    xor  eax, eax
+    mov  ecx, ZD_BLOCK / 4
+    rep  stosd
+    movzx ecx, word [OV_RXB + 15]
+    cmp  ecx, ZD_BLOCK
+    jbe  .l
+    mov  ecx, ZD_BLOCK
+.l: mov  esi, OV_RXB + 17
+    lea  rdi, [rel zd_out]
+    rep  movsb
+    call say_rx
+    pop  rdi
+    pop  rsi
+    ret
 
 ov_read32:
     mov  ebx, [OV_RXB + 15]
