@@ -417,11 +417,6 @@ tf_cmd:
     mov  ebx, 3000
     jmp  .go
 .w4b:
-    cmp  dword [rsi], 'payl'             ; "payload": the volume by the fabric loader's rule
-    jne  .w4p
-    call tf_payload
-    jmp  .x
-.w4p:
     cmp  dword [rsi], 'disk'             ; "disk [reset]": TempleOS's C: in HDGL-SQL
     jne  .w4l
     add  rsi, 4
@@ -1932,4 +1927,5 @@ section .text
 %include "face_nodes.asm"
 %include "face_disk.asm"
 %include "face_rfos.asm"
+%include "face_field.asm"
 %include "world.asm"
