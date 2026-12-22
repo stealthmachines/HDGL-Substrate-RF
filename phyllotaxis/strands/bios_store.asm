@@ -26,6 +26,7 @@ bs_init:
     mov  [BS_VEC + 8], rax               ;   would point into old code
     mov  [BS_VEC + 16], rax
     mov  [BS_VEC + 24], rax
+    mov  [BS_VEC + 32], rax
     mov  dword [BS_MOD], eax
     mov  rax, [rel sub_sqlcall]
     mov  [rel bs_rt], rax
@@ -74,6 +75,8 @@ bs_sql:
     mov  [BS_VEC + 16], rax
     lea  rax, [rel bs_flush]
     mov  [BS_VEC + 24], rax
+    lea  rax, [rel sv_cmos]
+    mov  [BS_VEC + 32], rax
     push rsi
     mov  eax, 2048                       ; the module: first sector holds its length
     mov  ecx, 1
@@ -108,6 +111,12 @@ bs_sql:
     lea  rsi, [rel bs_m_miss]
     call sub_puts
     mov  eax, 1
+    ret
+
+; sv_cmos: the store module's clock, al = register -> al, through the gate
+sv_cmos:
+    HWOUT 0x70, al
+    HWIN al, 0x71
     ret
 
 ; sv_read / sv_write: the store module's contract (cl = count, all kept)

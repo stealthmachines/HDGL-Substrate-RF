@@ -204,7 +204,7 @@ sub_putc:
 .one:
     call [rel io_putc]
 %elifdef HDGL_INNER
-    out  0xE9, al                        ; the face's console node
+    out  0xE9, al                        ; the face's console node   ; gate-ok: inner = the face's own code; the face's machine answers it
     mov  ecx, [rel inner_outn]
     cmp  ecx, INNER_OUTMX - 1
     jae  .q2
@@ -1025,12 +1025,12 @@ inner_sql:
 .o: mov  al, [rdx]
     test al, al
     jz   .e
-    out  0xED, al
+    out  0xED, al   ; gate-ok: inner = the face's own code; the face's machine answers it
     inc  rdx
     jmp  .o
 .e: mov  byte [INNER_ANS], 0
     mov  al, 1
-    out  0xEE, al
+    out  0xEE, al   ; gate-ok: inner = the face's own code; the face's machine answers it
     lea  rsi, [rel m_inner_sq]
     call sub_puts
     mov  eax, 1

@@ -52,7 +52,11 @@ putn:
     call puts
     ret
 _start:
-    rdtsc
+%ifdef HDGL_METAL
+    call hw_rdtsc                        ; time through the one gate
+%else
+    rdtsc                                  ; gate-ok: hosted build only (not the metal image)
+%endif
     shl rdx,32
     or rax,rdx
     mov rcx,[rel ph_k64]

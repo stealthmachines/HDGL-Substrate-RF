@@ -20,6 +20,18 @@ e=$(sed 's/;.*//' $P/core/emerge.asm | grep -ciE '\b(i?mul|i?div|fld|xmm[0-9])\b
 [ "$e" -eq 0 ] && echo "  PASS  emergence: no mul/div/FPU/SSE" || { echo "  FAIL  emergence uses $e mul/div/FPU"; fail=1; }
 p=$(sed 's/;.*//' $P/manifold/*.asm | grep -ciE '0x(e9|eb|ec|ed|ee)\b')
 echo "  inner-OS ports 0xE9/0xEB-0xEE still named in the manifold: $p (the ring replaces them)"
+# the one gate: only basin/hw_gate.asm touches the machine. A port, CPUID,
+# RDTSC or MSR instruction anywhere else fails, unless its line says why
+# (gate-ok: the face's own code, or a CPU mode switch). Not built and so not
+# scanned: strands/hdgl_nic.asm (fabric's NIC family, kept as source),
+# core/seeded_final.asm, core/flash_inf.asm. VT-x (vmx_*.asm) is off and
+# unreachable from faces; counted on its own line until it is retired.
+d=$(for f in $(ls $P/*.asm $P/*/*.asm $P/*/*/*.asm 2>/dev/null | grep -vE 'hw_gate.asm|hdgl_nic.asm|seeded_final.asm|flash_inf.asm|vmx_'); do
+      grep -nE '^\s*([A-Za-z_.][A-Za-z0-9_.]*:\s*)?(in|out|ins[bwd]|outs[bwd]|cpuid|rdtscp?|rdmsr|wrmsr)(\s|$)' $f | grep -v 'gate-ok' | grep -vE '^[0-9]+:\s*;' | sed "s|^|$f:|"; done)
+v=$(cat $P/manifold/vmx_*.asm | sed 's/;.*//' | grep -ciE '^\s*(cpuid|rdmsr|wrmsr|vm[a-z]+)\b')
+if [ -z "$d" ]; then echo "  PASS  one gate: nothing outside basin/hw_gate.asm touches the machine"
+else echo "  FAIL  touches outside the one gate:"; echo "$d" | sed 's/^/        /'; fail=1; fi
+echo "  VT-x lines (off, unreachable from faces): $v"
 for g in 1 2 3 4; do
   sh tests/gate$g.sh > build/gate$g.log 2>&1 || fail=1
   grep -E "^== Gate $g: [0-9]+ passed" build/gate$g.log

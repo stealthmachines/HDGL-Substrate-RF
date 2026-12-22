@@ -246,9 +246,9 @@ ct_pm:
     mov  eax, 0x1000                     ; the same page tables
     mov  cr3, eax
     mov  ecx, 0xC0000080
-    rdmsr
+    rdmsr   ; gate-ok: CPU mode switch (EFER.LME) in the 32-bit trampoline
     or   eax, 0x100
-    wrmsr
+    wrmsr   ; gate-ok: CPU mode switch (EFER.LME) in the 32-bit trampoline
     mov  eax, cr0
     or   eax, 0x80000001
     and  eax, ~0x60000000                ; caches on

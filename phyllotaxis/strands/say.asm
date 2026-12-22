@@ -35,7 +35,7 @@ say_init:
 %ifdef HDGL_METAL
     call hw_rdtsc                        ; this boot's sender id
 %else
-    rdtsc                                ; this boot's sender id
+    rdtsc                                ; this boot's sender id   ; gate-ok: hosted build only
 %endif
     mov  ecx, eax
     shr  rdx, 3
@@ -362,10 +362,10 @@ say_hand:
     mov  ecx, [rel say_pktlen]
     lea  rsi, [rel rf_plain]
 .o: lodsb
-    out  0xEB, al
+    out  0xEB, al   ; gate-ok: inner = the face's own code; the face's machine answers it
     loop .o
     mov  al, 1
-    out  0xEC, al
+    out  0xEC, al   ; gate-ok: inner = the face's own code; the face's machine answers it
     mov  byte [rel rf_custom], 0
     lea  rsi, [rel say_m_hand]
     call sub_puts

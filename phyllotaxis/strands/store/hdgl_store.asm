@@ -125,6 +125,7 @@ section .rodata
 %define V_READ      qword [HZ_VEC + 8]
 %define V_WRITE     qword [HZ_VEC + 16]
 %define V_FLUSH     qword [HZ_VEC + 24]
+%define V_CMOS      qword [HZ_VEC + 32]  ; al = clock register -> al (the runtime's gate)
 [BITS 64]
 [ORG HZ_CODE]
 %endif
@@ -2269,8 +2270,7 @@ section .text
 
 ; .hz_rtc_bcd  al = CMOS register -> eax binary
 .hz_rtc_reg:
-    out  0x70, al
-    in   al, 0x71
+    call V_CMOS                         ; through the one gate, never a port
     movzx eax, al
     mov  ecx, eax                       ; BCD -> binary
     shr  ecx, 4
@@ -2289,8 +2289,7 @@ section .text
     push r8
 .nm_wait:
     mov  al, 0x0A                       ; wait out an update in progress
-    out  0x70, al
-    in   al, 0x71
+    call V_CMOS
     test al, 0x80
     jnz  .nm_wait
     mov  al, 0x09

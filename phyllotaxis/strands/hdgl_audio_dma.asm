@@ -1227,7 +1227,7 @@ au_record:
     jz   .out
     mov  dword [rel au_rec_last], 0
     mov  dword [rel au_rec_kicks], 0
-    rdtsc
+    call hw_rdtsc                       ; time through the one gate
     shl  rdx, 32
     or   rax, rdx
     mov  [rel au_wd_t], rax              ; time of the last progress
@@ -1242,7 +1242,7 @@ au_record:
     ; watchdog: a capture stream that stops moving (seen on QEMU's dsound
     ; input, second listen of a boot) is restarted once, then given up on,
     ; instead of waiting forever
-    rdtsc
+    call hw_rdtsc                       ; time through the one gate
     shl  rdx, 32
     or   rax, rdx
     mov  rcx, [rel au_rec_frames]
@@ -1271,7 +1271,7 @@ au_record:
     call ac97_rec_start
 .kd:
     mov  dword [rel au_rec_last], 0
-    rdtsc
+    call hw_rdtsc                       ; time through the one gate
     shl  rdx, 32
     or   rax, rdx
     mov  [rel au_wd_t], rax

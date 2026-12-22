@@ -1485,9 +1485,9 @@ otk_pm32:
     and  eax, 0x7FFFFFFF                 ; paging off: out of long mode
     mov  cr0, eax
     mov  ecx, 0xC0000080
-    rdmsr
+    rdmsr   ; gate-ok: CPU mode switch (EFER.LME) in the firmware thunk
     and  eax, ~0x100                     ; LME off
-    wrmsr
+    wrmsr   ; gate-ok: CPU mode switch (EFER.LME) in the firmware thunk
     jmp  0x20:(OV_THUNK + (otk_pm16 - ov_thunk))
 [bits 16]
 otk_pm16:
@@ -1525,9 +1525,9 @@ otk_rm:
     mov  eax, [OV_THUNK + (otk_cr3 - ov_thunk)]
     mov  cr3, eax
     mov  ecx, 0xC0000080
-    rdmsr
+    rdmsr   ; gate-ok: CPU mode switch (EFER.LME) in the firmware thunk
     or   eax, 0x100
-    wrmsr
+    wrmsr   ; gate-ok: CPU mode switch (EFER.LME) in the firmware thunk
     mov  eax, cr0
     or   eax, 0x80000001
     mov  cr0, eax
