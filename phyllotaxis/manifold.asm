@@ -28,5 +28,6 @@ mf_snap1:
 %ifndef NO_OVERLORD
 section .text
 %include "face_snap.asm"
+%include "game_nik.asm"                ; games: Ninja Nik
 %endif
 %endif

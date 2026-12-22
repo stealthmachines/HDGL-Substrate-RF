@@ -779,6 +779,14 @@ sub_dispatch:
     call view_cmd
     jmp  .done
 .fvw:
+    lea  rdi, [rel c_games]
+    call sub_word
+    test eax, eax
+    jz   .fgm
+    call games_cmd
+    mov  eax, 1
+    jmp  .done
+.fgm:
 %endif
     lea  rdi, [rel c_help]
     call sub_word
@@ -1231,10 +1239,11 @@ c_tunnel:    db "tunnel",0
 c_hear:      db "hear",0
 c_help:      db "help",0
 c_view:      db "view",0
+c_games:     db "games",0
     align 8, db 0
 hp_tab:      dq hp_n_faces, hp_faces, hp_n_disks, hp_disks, hp_n_hw, hp_hw
              dq hp_n_hatch, hp_hatch, hp_n_lat, hp_lat, hp_n_radio, hp_radio
-             dq hp_n_keys, hp_keys, hp_n_con, hp_con, 0, 0
+             dq hp_n_keys, hp_keys, hp_n_con, hp_con, hp_n_games, hp_games, 0, 0
 hp_n_faces:  db "faces",0
 hp_n_disks:  db "disks",0
 hp_n_hw:     db "hardware",0
@@ -1243,6 +1252,7 @@ hp_n_lat:    db "lattice",0
 hp_n_radio:  db "radio",0
 hp_n_keys:   db "keys",0
 hp_n_con:    db "console",0
+hp_n_games:  db "games",0
 hp_unk:      db "no such branch",10,0
 hp_top:      db "help <branch> shows one branch:",10
              db "  faces     moire templeos ..., view (F12), c64, alpine, world, face",10
@@ -1252,7 +1262,8 @@ hp_top:      db "help <branch> shows one branch:",10
              db "  lattice   omega, tick, ring, f4096, field, lattice, flash, genome, substrate",10
              db "  radio     rf, say, hear, tunnel, zchg://, hdgl://, boot",10
              db "  keys      seal, unseal, attest, cap, advance",10
-             db "  console   reboot, halt, cls, history, arrows, PgUp/PgDn, F12",10,0
+             db "  console   reboot, halt, cls, history, arrows, PgUp/PgDn, F12",10
+             db "  games     nik (Ninja Nik)",10,0
 hp_faces:    db "faces: other operating systems, each a moire of the lattice",10
              db "  moire templeos [N]            run TempleOS N rounds (it is kept between lines)",10
              db "  moire templeos new            start it over",10
@@ -1303,6 +1314,13 @@ hp_radio:    db "radio and names:",10
 hp_keys:     db "keys:",10
              db "  seal <msg> | unseal <hex>       seal (AEAD) / open (constant time)",10
              db "  attest | cap <name> | advance   PCR chain step | capability token | entropy ratchet",10,0
+hp_games:    db "games: played on this console's screen and keyboard",10
+             db "  games                            the list",10
+             db "  games nik [name1 [name2]]        Ninja Nik: two fighters, one keyboard, best of 3",10
+             db "      Nik (left):   guard A F, march S, punch Q R, kick Z V, clinch D",10
+             db "      NoNo (right): guard J ;, march L, punch U P, kick N /, clinch K",10
+             db "      pump the guard to block punches, march to check kicks; in a clinch pump both",10
+             db "      arms to push the other down. M sound, Space a new match, Esc leaves",10,0
 hp_con:      db "console:",10
              db "  reboot | halt | cls | history",10
              db "  arrow up/down     recall commands",10

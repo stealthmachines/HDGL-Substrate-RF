@@ -11,11 +11,17 @@
 ;   temple_c (lba INTEGER PRIMARY KEY, d TEXT)    d = the 512 bytes in hex
 ;
 ; Every write lands in substrate RAM at once (the face never waits on the
-; stick); written sectors go to the table in batches (BEGIN, INSERT OR
-; REPLACE …, COMMIT: one signed statement each), when TempleOS flushes its
-; cache, when 4096 are waiting, and whenever the face stops. On the next
-; boot the first `moire templeos` reads the table back: Temple's C: survives
-; reboots and power-off. Never written sectors read as zeros.
+; stick). Written out (when TempleOS flushes its cache, when 4096 sectors are
+; waiting, whenever the face stops), each changed 4 KB of C: goes to the
+; block store (strands/blocks.asm) under its Ω name, kept once; C:'s map of
+; 131,072 names is itself 512 named blocks, their 512 names two more: the
+; whole C: folds to one 32-byte root, and that root is the one row the table
+; gets (lba 1048576, d = 64 hex), one signed statement per write-out (gate8n:
+; 87 MB of sector rows overflowed the store's 32 MiB and broke its signs).
+; Rows of single sectors from before gate8n are still read back first. On
+; the next boot the first `moire templeos` reads the root, the map, the
+; blocks: Temple's C: survives reboots and power-off. Never written sectors
+; read as zeros.
 ;   moire templeos disk          what is held, what still waits
 ;   moire templeos disk reset    an empty C: (DELETE FROM temple_c; the store
 ;                                is append-only, so the old rows stay in its
@@ -37,6 +43,14 @@ TD_BATCH    equ 32                       ; rows per INSERT
 TD_WAITMAX  equ 4096
 TD_IDLE     equ 128                      ; face rounds with no new write → write C: out
 TD_SLICE    equ 512                      ; rows per write-out piece (one face round at most)
+TD_MAP      equ 0x37D00000               ; block → its 16-byte name, 2 MB
+TD_BLKS     equ TD_SECTORS / 8           ; 131,072 blocks of 4 KB
+TD_MPAGES   equ TD_BLKS / 256            ; 512 pages of names
+TD_ROOT     equ 0x37F00000               ; page → name, 8 KB (two blocks)
+TD_BLKD     equ 0x37F10000               ; blocks done in this piece (bits)
+TD_BUF      equ 0x37F20000               ; one block, 4 KB
+TD_PGD      equ 0x37F21000               ; pages of names changed (bits)
+TD_ROOTLBA  equ TD_SECTORS               ; the root's row in the table
 
 section .text
 
@@ -286,14 +300,17 @@ td_load:
     rep  stosq
     mov  dword [rel td_used], 0
     mov  dword [rel td_nwait], 0
+    call td_minit                        ; an empty map (every block: zeros)
     mov  byte [rel td_loaded], 1
     mov  dword [rel td_pst], 0
     mov  dword [rel td_rows], 0
+    mov  byte [rel td_hasroot], 0
     lea  rsi, [rel td_l_select]
     lea  rdx, [rel td_l_none]
     call td_line
     lea  rax, [rel td_parse]
     call td_sql
+    call td_rload                        ; the root: map, then blocks
     call td_addr
     lea  rsi, [rel td_m_load]
     call sub_puts
@@ -365,6 +382,17 @@ td_parse:
 .eol:
     cmp  dword [rel td_pst], 1
     jne  .rst
+    cmp  dword [rel td_pn], 64           ; the root row
+    jne  .sec
+    cmp  dword [rel td_plba], TD_ROOTLBA
+    jne  .rst
+    lea  rsi, [rel td_pbuf]
+    lea  rdi, [rel td_root]
+    mov  ecx, 32
+    rep  movsb
+    mov  byte [rel td_hasroot], 1
+    jmp  .rst
+.sec:
     cmp  dword [rel td_pn], 1024
     jne  .rst
     mov  eax, [rel td_plba]
@@ -400,10 +428,12 @@ td_flush:
     pop  rcx
     ret
 
-; td_flush_n: ecx = rows at most, taken from the end of the waiting list.
-; What is left stays waiting with td_flushgo set, so the face loop writes the
-; next piece one round later: a round never holds the core for the whole
-; backlog (gate8h: the H81 went silent for 30 s inside one `type` line).
+; td_flush_n: ecx = rows at most, taken from the end of the waiting list:
+; the 4 KB block of each goes to the block store (once per piece), its name
+; into the map. What is left stays waiting with td_flushgo set, so the face
+; loop writes the next piece one round later: a round never holds the core
+; for the whole backlog (gate8h: the H81 went silent for 30 s inside one
+; `type` line). The piece that empties the list writes the root.
 td_flush_n:
     push rbx
     push r12
@@ -428,79 +458,49 @@ td_flush_n:
     mov  cx, BB_FLUSH0
     call bb_ev
     call bb_out
-    lea  rsi, [rel td_l_begin]
-    lea  rax, [rel td_null]
-    call td_sql
-.st:cmp  r12d, r14d
-    jae  .end
-    mov  rdi, TD_SQL                     ; one INSERT of up to TD_BATCH rows
-    lea  rsi, [rel td_l_ins]
-    call td_cpy
-    lea  rsi, [rel td_name]
-    call td_cpy
-    lea  rsi, [rel td_l_ins2]
-    call td_cpy
-    xor  r13d, r13d
 .row:
     cmp  r12d, r14d
-    jae  .run
-    cmp  r13d, TD_BATCH
-    jae  .run
-    test r13d, r13d
-    jz   .r1
-    mov  byte [rdi], ','
-    inc  rdi
-.r1:mov  byte [rdi], '('
-    inc  rdi
+    jae  .clr
     mov  ebx, [TD_DLIST + r12*4]         ; slot
     mov  byte [TD_DFLAG + rbx], 0
     mov  eax, [TD_SLBA + rbx*4]
-    call td_dec
-    mov  word [rdi], ",'"
-    add  rdi, 2
-    mov  rsi, rbx
-    shl  rsi, 9
-    add  rsi, TD_POOL
-    mov  ecx, 512
-.hx:lodsb
-    mov  ah, al
-    shr  al, 4
-    call td_nib
-    mov  al, ah
-    call td_nib
-    loop .hx
-    mov  word [rdi], "')"
-    add  rdi, 2
-    inc  r12d
-    inc  r13d
-    jmp  .row
-.run:
-    mov  byte [rdi], 0
-    mov  rsi, TD_SQL
-    lea  rax, [rel td_null]
-    call td_sql
+    shr  eax, 3                          ; its block
+    bts  [TD_BLKD], eax
+    jc   .rn                             ; already put in this piece
+    call td_bput
+    test eax, eax
+    jz   .full
+.rn:inc  r12d
+    test r12d, 63
+    jnz  .row
     OVTICK                               ; the hatch stays answered
-    mov  eax, r12d                       ; black box: rows of this piece done,
-    sub  eax, r15d                       ;   the store's sector writes so far
-    mov  edx, [BB_RAM + BB_WR]
-    mov  cx, BB_STMT
-    call bb_ev
-    inc  dword [rel td_nst]
-    test dword [rel td_nst], 7
-    jnz  .st
-    call bb_out
-    jmp  .st
+    jmp  .row
+.clr:mov  r12d, r15d                     ; the piece's block bits back to 0
+.cl:cmp  r12d, r14d
+    jae  .end
+    mov  ebx, [TD_DLIST + r12*4]
+    mov  eax, [TD_SLBA + rbx*4]
+    shr  eax, 3
+    btr  [TD_BLKD], eax
+    inc  r12d
+    jmp  .cl
 .end:
-    lea  rsi, [rel td_l_commit]
-    lea  rax, [rel td_null]
-    call td_sql
     mov  eax, r14d
     sub  eax, r15d
     add  [rel td_saved], eax
     mov  [rel td_nwait], r15d
     test r15d, r15d
-    jz   .ok
+    jz   .root
     mov  byte [rel td_flushgo], 1        ; more: the next round
+    jmp  .ok
+.root:
+    call td_rput
+    test eax, eax
+    jnz  .ok
+.full:
+    lea  rsi, [rel td_m_full]
+    call sub_puts
+    mov  [rel td_nwait], r15d
 .ok:mov  eax, r15d
     mov  edx, [BB_RAM + BB_WR]
     mov  cx, BB_FLUSH1
@@ -512,6 +512,277 @@ td_flush_n:
     pop  r12
     pop  rbx
     ret
+
+; td_bput: eax = block → its 8 sectors from RAM to the block store, its name
+; into the map (its page of names marked changed). eax = 1 ok, 0 full
+td_bput:
+    push rbx
+    push rcx
+    push rsi
+    push rdi
+    mov  ebx, eax
+    mov  edi, TD_BUF
+    shl  eax, 3
+    mov  ecx, 8
+.s: call td_read
+    add  rdi, 512
+    inc  eax
+    loop .s
+    mov  esi, TD_BUF
+    call bk_put
+    test eax, eax
+    jz   .x
+    mov  edi, ebx
+    shl  rdi, 4
+    add  rdi, TD_MAP
+    mov  rax, [rel bk_id]
+    mov  [rdi], rax
+    mov  rax, [rel bk_id + 8]
+    mov  [rdi + 8], rax
+    mov  eax, ebx
+    shr  eax, 8
+    bts  [TD_PGD], eax
+    mov  eax, 1
+.x: pop  rdi
+    pop  rsi
+    pop  rcx
+    pop  rbx
+    ret
+
+; td_rput: the changed pages of names to the block store, the root (their
+; 512 names, two blocks), the store's names and header to the stick, then
+; the one row: lba 1048576, d = the two root names in hex. eax = 1 ok
+td_rput:
+    push rbx
+    push rcx
+    push rsi
+    push rdi
+    xor  ebx, ebx
+.p: cmp  ebx, TD_MPAGES
+    jae  .r
+    btr  [TD_PGD], ebx
+    jnc  .pn
+    mov  esi, ebx
+    shl  esi, 12
+    add  esi, TD_MAP
+    call bk_put
+    test eax, eax
+    jz   .no
+    mov  edi, ebx
+    shl  edi, 4
+    add  edi, TD_ROOT
+    mov  rax, [rel bk_id]
+    mov  [rdi], rax
+    mov  rax, [rel bk_id + 8]
+    mov  [rdi + 8], rax
+.pn:inc  ebx
+    jmp  .p
+.r: mov  esi, TD_ROOT
+    call bk_put
+    test eax, eax
+    jz   .no
+    lea  rdi, [rel td_root]
+    lea  rsi, [rel bk_id]
+    movsq
+    movsq
+    mov  esi, TD_ROOT + 4096
+    call bk_put
+    test eax, eax
+    jz   .no
+    lea  rdi, [rel td_root + 16]
+    lea  rsi, [rel bk_id]
+    movsq
+    movsq
+    call bk_sync                         ; blocks, names, header: on the stick
+    test eax, eax                        ;   before the row that points at them
+    jz   .no
+    mov  rdi, TD_SQL
+    lea  rsi, [rel td_l_ins]
+    call td_cpy
+    lea  rsi, [rel td_name]
+    call td_cpy
+    lea  rsi, [rel td_l_ins2]
+    call td_cpy
+    mov  byte [rdi], '('
+    inc  rdi
+    mov  eax, TD_ROOTLBA
+    call td_dec
+    mov  word [rdi], ",'"
+    add  rdi, 2
+    lea  rsi, [rel td_root]
+    mov  ecx, 32
+.hx:lodsb
+    mov  ah, al
+    shr  al, 4
+    call td_nib
+    mov  al, ah
+    call td_nib
+    loop .hx
+    mov  word [rdi], "')"
+    add  rdi, 2
+    mov  byte [rdi], 0
+    mov  rsi, TD_SQL
+    lea  rax, [rel td_null]
+    call td_sql
+    inc  dword [rel td_nst]
+    mov  eax, 1
+    jmp  .x
+.no:xor  eax, eax
+.x: pop  rdi
+    pop  rsi
+    pop  rcx
+    pop  rbx
+    ret
+
+; td_minit: the block store open; an empty C:'s map (every name: the zero
+; block's), its pages' names in the root. td_zname / td_zpage: the zero block's
+; and an all-zero page of names' names
+td_minit:
+    push rcx
+    push rsi
+    push rdi
+    call bk_open
+    mov  edi, TD_BUF
+    xor  eax, eax
+    mov  ecx, 512
+    rep  stosq
+    mov  esi, TD_BUF
+    call bk_name
+    lea  rdi, [rel td_zname]
+    lea  rsi, [rel bk_id]
+    movsq
+    movsq
+    mov  edi, TD_MAP
+    mov  ecx, TD_BLKS
+.m: mov  rax, [rel td_zname]
+    mov  [rdi], rax
+    mov  rax, [rel td_zname + 8]
+    mov  [rdi + 8], rax
+    add  rdi, 16
+    loop .m
+    mov  esi, TD_MAP
+    call bk_name
+    lea  rdi, [rel td_zpage]
+    lea  rsi, [rel bk_id]
+    movsq
+    movsq
+    mov  edi, TD_ROOT
+    mov  ecx, TD_MPAGES
+.r: mov  rax, [rel td_zpage]
+    mov  [rdi], rax
+    mov  rax, [rel td_zpage + 8]
+    mov  [rdi + 8], rax
+    add  rdi, 16
+    loop .r
+    mov  edi, TD_PGD
+    xor  eax, eax
+    mov  ecx, TD_MPAGES / 64
+    rep  stosq
+    mov  edi, TD_BLKD
+    mov  ecx, TD_BLKS / 64
+    rep  stosq
+    pop  rdi
+    pop  rsi
+    pop  rcx
+    ret
+
+; td_rload: the root row found: its two blocks (the pages' names), the pages
+; of names that are not all zeros, then every block that is not zeros, into
+; RAM. Each block is folded again on the way in (bk_get): a wrong one is
+; counted, never taken.
+td_rload:
+    cmp  byte [rel td_hasroot], 0
+    je   .x
+    push rbx
+    push rcx
+    push rsi
+    push rdi
+    mov  dword [rel td_rbad], 0
+    mov  dword [rel td_rblk], 0
+    lea  rsi, [rel td_root]
+    mov  edi, TD_ROOT
+    call bk_get
+    test eax, eax
+    jz   .bad
+    lea  rsi, [rel td_root + 16]
+    mov  edi, TD_ROOT + 4096
+    call bk_get
+    test eax, eax
+    jz   .bad
+    xor  ebx, ebx
+.p: cmp  ebx, TD_MPAGES
+    jae  .b
+    mov  esi, ebx
+    shl  esi, 4
+    add  esi, TD_ROOT
+    mov  rax, [rsi]
+    cmp  rax, [rel td_zpage]
+    jne  .pg
+    mov  rax, [rsi + 8]
+    cmp  rax, [rel td_zpage + 8]
+    je   .pn
+.pg:mov  edi, ebx
+    shl  edi, 12
+    add  edi, TD_MAP
+    call bk_get
+    test eax, eax
+    jnz  .pn
+    inc  dword [rel td_rbad]
+.pn:inc  ebx
+    jmp  .p
+.b: xor  ebx, ebx
+.bl:cmp  ebx, TD_BLKS
+    jae  .done
+    mov  esi, ebx
+    shl  rsi, 4
+    add  rsi, TD_MAP
+    mov  rax, [rsi]
+    cmp  rax, [rel td_zname]
+    jne  .bg
+    mov  rax, [rsi + 8]
+    cmp  rax, [rel td_zname + 8]
+    je   .bn
+.bg:mov  edi, TD_BUF
+    call bk_get
+    test eax, eax
+    jz   .bb
+    inc  dword [rel td_rblk]
+    mov  eax, ebx
+    shl  eax, 3
+    mov  esi, TD_BUF
+    mov  ecx, 8
+.w: xor  edx, edx                        ; from the store: nothing to queue
+    call td_write
+    add  rsi, 512
+    inc  eax
+    loop .w
+    jmp  .bt
+.bb:inc  dword [rel td_rbad]
+.bt:test ebx, 255
+    jnz  .bn
+    OVTICK
+.bn:inc  ebx
+    jmp  .bl
+.done:
+    lea  rsi, [rel td_m_rl]
+    call sub_puts
+    mov  eax, [rel td_rblk]
+    call sub_putdec
+    lea  rsi, [rel td_m_rl2]
+    call sub_puts
+    mov  eax, [rel td_rbad]
+    call sub_putdec
+    lea  rsi, [rel td_m_rl3]
+    call sub_puts
+    jmp  .y
+.bad:
+    lea  rsi, [rel td_m_rlx]
+    call sub_puts
+.y: pop  rdi
+    pop  rsi
+    pop  rcx
+    pop  rbx
+.x: ret
 
 td_nib:                                  ; al low nibble → hex at rdi
     and  al, 15
@@ -608,6 +879,7 @@ td_cmd:
     rep  stosq
     mov  dword [rel td_used], 0
     mov  dword [rel td_nwait], 0
+    call td_minit
     lea  rsi, [rel td_m_reset]
     call sub_puts
     ret
@@ -1683,6 +1955,11 @@ td_m_load2:  db " sectors read back",10,0
 td_m_reset:  db "[C:] emptied (DELETE; the old rows stay in the store's history)",10,0
 td_m_chk:    db "[C:] check: a sector written to the table, RAM forgotten, read back from HDGL-SQL: same bytes",10,0
 td_m_chkx:   db "[C:] check FAILED: the sector did not come back from the table",10,0
+td_m_full:   db "[C:] the block store is full: what is left of C: stays in RAM, not written out",10,0
+td_m_rl:     db "[C:] from the block store by its root: ",0
+td_m_rl2:    db " blocks of 4 KB (each folded again on the way in), ",0
+td_m_rl3:    db " refused",10,0
+td_m_rlx:    db "[C:] its root row is there but the block store does not have the root's blocks: C: read from the rows only",10,0
 td_m_st:     db "[C:] 512 MB: ",0
 td_m_st2:    db " sectors held, ",0
 td_m_st3:    db " waiting for the table, ",0
@@ -1709,6 +1986,12 @@ td_age:      resd 1
 td_pdig:     resb 1
 alignb 8
 td_pbuf:     resb 512
+td_root:     resb 32
+td_zname:    resb 16
+td_zpage:    resb 16
+td_rbad:     resd 1
+td_rblk:     resd 1
+td_hasroot:  resb 1
 td_name:     resb 32
 td_lbuf:     resb 160
 ad_state:

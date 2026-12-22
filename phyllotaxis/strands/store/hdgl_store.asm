@@ -35,6 +35,8 @@
 %define H_BAD       4       ; u8  did not match its signs: writes refused
 %define H_ON        5       ; u8  signing in use (a secret is set)
 %define H_DIRTY     6       ; u8  bytes written since the last sign
+%define H_FULL      7       ; u8  a strand was full: that statement was not
+                            ;     signed (it never lands), writes refused
 %define H_SECRET    8       ; ptr
 %define H_SLEN      16      ; u64
 %define H_STMT      24      ; u64 number of the last statement signed
@@ -1475,6 +1477,9 @@ section .text
     mov  eax, 0
     cmp  qword [r13 + 8], 0
     je   .wf_ret
+    mov  eax, -1
+    cmp  byte [rbx + H_FULL], 0
+    jne  .wf_ret
     mov  rdi, rbx
     mov  esi, r12d
     mov  rdx, [r13]
@@ -1487,6 +1492,9 @@ section .text
     mov  rcx, [r13 + 8]
     call .hz_io_append                  ; eax 0 / -1, H_LEN += n
     mov  qword [r13 + 8], 0
+    test eax, eax
+    jz   .wf_ret
+    mov  byte [rbx + H_FULL], 1         ; the strand is full: no sign for this
 .wf_ret:
     pop  r13
     pop  r12
@@ -1511,9 +1519,13 @@ section .text
     inc  r12d
     jmp  .fa_l
 .fa_seal:
-    mov  rdi, rbx
+    mov  eax, -1
+    test r13d, r13d                     ; a strand did not take its bytes: the
+    jnz  .fa_ret                        ;   statement is not signed (half of it
+    mov  rdi, rbx                       ;   past the signs is cut off as unfinished)
     call .hz_seal_write
     or   eax, r13d
+.fa_ret:
     pop  r13
     pop  r12
     pop  rbx
@@ -1589,6 +1601,9 @@ section .text
     jz   .pf_ret
     mov  eax, ERR_SEAL
     cmp  byte [rbx + H_BAD], 0
+    jne  .pf_ret
+    mov  eax, ERR
+    cmp  byte [rbx + H_FULL], 0
     jne  .pf_ret
     mov  rdi, rsi                       ; phi = phi_tau(key, strlen(key)), one pass
     call .hz_key_phi
@@ -2829,6 +2844,7 @@ section .text
 .hz_m_ok     db 'ok',13,10,0
 .hz_m_none   db '(none)',13,10,0
 .hz_m_fail   db 'sql: failed',13,10,0
+.hz_m_full db 'sql: the store is full: that statement was not signed, so it never lands; the store stays whole, and writes are refused until the next boot',13,10,0
 .hz_m_refused db 'sql: the store does not match its signs (wrong secret or altered sectors): nothing loaded, writes refused',13,10,0
 .hz_m_sealed db 'store: every statement signed and matching. statements ',0
 .hz_m_unsealed db 'store: open without signs',13,10,0
@@ -3069,6 +3085,12 @@ section .text
     call .hz_puts
     jmp  .sh_yes
 .sh_failed:
+    cmp  byte [rbx + H_FULL], 0
+    je   .sh_fl0
+    lea  rsi, [.hz_m_full]
+    call .hz_puts
+    jmp  .sh_yes
+.sh_fl0:
     lea  rsi, [.hz_m_fail]
     call .hz_puts
 .sh_yes:

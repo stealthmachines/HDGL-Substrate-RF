@@ -989,7 +989,9 @@ tf_tick:                                 ; one lattice tick of face time
     jz   .k
     add  qword [TF_HPET + 0xF0], TF_HPET_STEP
 .k: cmp  byte [rel pic_base], 0x20        ; its own OS has set its controllers up:
-    jb   .k0                             ; bytes left waiting get their line again,
+    jb   .x                              ; (until then typed keys wait for its
+                                         ;   firmware's INT 16h: a boot menu);
+                                         ; bytes left waiting get their line again,
     inc  dword [rel kb_kick]             ; every 32 ticks, so they drain (never
     test dword [rel kb_kick], 31         ; while its firmware stubs, which read
     jnz  .k0                             ; nothing, would take them)

@@ -9,7 +9,7 @@
 ;     that reports to the substrate (port 0xE8) and returns; the substrate
 ;     answers from its Omega nodes: screen (INT 10h teletype → console),
 ;     CD (INT 13h reads from the ISO node, 2048-byte sectors), memory map
-;     (INT 15h E820), keys (INT 16h: none yet), time (INT 1Ah: lattice ticks);
+;     (INT 15h E820), keys (INT 16h: the typed queue), time (INT 1Ah: lattice ticks);
 ;   * every port it touches exits: 0xE9 console, 0xEA lattice, anything else
 ;     is listed (the devices still to be given as nodes) and reads all-ones;
 ;   * CPUID shows no VMX; MSRs are answered from the face's own state (EFER
@@ -368,11 +368,18 @@ tf_cmd:
     call bb_out
     xor  r13d, r13d                      ; 1: start a fresh face
     mov  ebx, -1
+    mov  byte [rel tf_hd], 0
 .sp:cmp  byte [rsi], ' '
     jne  .w
     inc  rsi
     jmp  .sp
-.w: cmp  word [rsi], 'ne'                ; "new": a fresh face even if one is kept
+.w: cmp  dword [rsi], 'boot'             ; "boot": a fresh face started from its
+    jne  .w1                             ;   own C: (its boot sector, DL = 0x80)
+    mov  r13d, 1                         ;   instead of the CD
+    mov  byte [rel tf_hd], 1
+    add  rsi, 4
+    jmp  .sp
+.w1:cmp  word [rsi], 'ne'                ; "new": a fresh face even if one is kept
     jne  .w2
     cmp  byte [rsi + 2], 'w'
     jne  .w2
@@ -510,7 +517,18 @@ tf_cmd:
     call sub_puts
     jmp  .x
 .prep:
-    ; the body: real mode at 0000:7C00, DL = the CD
+    cmp  byte [rel tf_hd], 0             ; booting from C:: its sector 0 at 0:7C00
+    je   .prep2
+    xor  eax, eax
+    mov  edi, TF_GRAM + 0x7C00
+    call td_read
+    cmp  word [TF_GRAM + 0x7DFE], 0xAA55
+    je   .prep2
+    lea  rsi, [rel tf_m_nohd]
+    call sub_puts
+    jmp  .x
+.prep2:
+    ; the body: real mode at 0000:7C00, DL = the CD (or C: for "boot")
     lea  rdi, [rel fs_body]
     mov  ecx, FB_SZ / 4
     xor  eax, eax
@@ -534,6 +552,10 @@ tf_cmd:
     call tf_ept
     VMW  0x4004, 0xFFFFFFFF              ; every fault of the face exits: first ones are reported
     mov  qword [rel vx_g + 16], 0xE0     ; DL: the CD drive
+    cmp  byte [rel tf_hd], 0
+    je   .dlcd
+    mov  qword [rel vx_g + 16], 0x80     ;   or its hard disk
+.dlcd:
     mov  dword [rel fs_body + FB_BACK], FB_VMX
 .run:
     mov  dword [rel fs_body + FB_STATE], 0
@@ -1447,9 +1469,84 @@ tf_fw:
 .v12:
     mov  word [r13], 639
     jmp  .x
-.v16:                                    ; keys: none yet (ZF=1 on AH=01/11)
-    or   word [r13 + 6], 0x40
+.v16:                                    ; keys: what `moire templeos type` queued
+    mov  eax, r14d                       ;   (scan codes, set 1) before its own OS
+    shr  eax, 8                          ;   reads the keyboard itself
+    cmp  al, 0x02
+    je   .k2
+    mov  r8d, eax
+    and  r8d, 0xEF                       ; 00/10 wait for a key, 01/11 look
+    cmp  r8d, 1
+    ja   .x
+    mov  ecx, [rel tf_keyi]
+.kf:cmp  ecx, [rel tf_keyn]
+    jae  .kn
+    lea  rdx, [rel tf_keys]
+    movzx eax, byte [rdx + rcx]
+    inc  ecx
+    test al, 0x80                        ; releases and shift: not keys
+    jnz  .kf
+    cmp  al, 0x2A
+    je   .kf
+    mov  edx, eax                        ; AH = scan code, AL = its character
+    shl  edx, 8
+    mov  dl, 0x0D
+    cmp  al, 0x1C
+    je   .kc
+    mov  dl, 0x08
+    cmp  al, 0x0E
+    je   .kc
+    mov  dl, 0x1B
+    cmp  al, 0x01
+    je   .kc
+    push rcx
+    lea  rsi, [rel tf_sc1]
+    mov  ecx, 0x20
+.ka:cmp  [rsi + rcx], al
+    je   .kh
+    inc  ecx
+    cmp  ecx, 0x7F
+    jb   .ka
+    xor  ecx, ecx
+.kh:mov  dl, cl
+    pop  rcx
+.kc:mov  [r13], dx
+%ifdef HD_DBG
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    lea  rsi, [rel hd_dbgk]
+    call sub_puts
+    movzx eax, dx
+    shl  eax, 8
+    or   eax, r8d
+    call sub_puthex32
+    mov  eax, [rel tf_keyi]
+    call sub_puthex32
+    mov  eax, [rel tf_keyn]
+    call sub_puthex32
+    mov  al, 10
+    call sub_putc
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rax
+%endif
+    test r8d, r8d
+    jnz  .kl
+    mov  [rel tf_keyi], ecx              ; taken: its own OS never sees it
+    jmp  .x
+.kl:and  word [r13 + 6], ~0x40           ; ZF = 0: a key is there
+    jmp  .x
+.kn:test r8d, r8d                        ; none
+    jnz  .kz
+    sub  word [r13 + 2], 2               ; wait: the caller runs its INT 16h again
+    jmp  .x
+.kz:or   word [r13 + 6], 0x40
     mov  word [r13], 0
+    jmp  .x
+.k2:mov  byte [r13], 0                   ; shift flags: none held
     jmp  .x
 .v1a:                                    ; time: the lattice tick count
     mov  rax, [rel sub_lattice_tick]
@@ -1503,6 +1600,8 @@ tf_fw:
     mov  dword [rel vx_g], 0x534D4150
     jmp  .x
 .v13:                                    ; CD node: the ISO, 2048-byte sectors
+    cmp  byte [rel vx_g + 16], 0x80      ; DL = 0x80: its hard disk (C:, HDGL-SQL)
+    je   .hd
     mov  eax, r14d
     shr  eax, 8
     cmp  al, 0x41
@@ -1559,6 +1658,142 @@ tf_fw:
     rep  movsb
     mov  word [r13], 0
     jmp  .x
+.hd:                                     ; C: by the firmware (its boot loader reads
+%ifdef HD_DBG
+    cmp  dword [rel hd_dbgn], 60
+    jae  .hd0
+    inc  dword [rel hd_dbgn]
+    push rsi
+    lea  rsi, [rel hd_dbgm]
+    call sub_puts
+    pop  rsi
+    mov  eax, r14d
+    call sub_puthex32
+    mov  edx, 0x680C
+    vmread rax, rdx
+    movzx edx, word [rel vx_g + 48]
+    add  rax, rdx
+    add  rax, TF_GRAM
+    mov  rax, [rax + 8]
+    call sub_puthex32
+    mov  al, 10
+    call sub_putc
+.hd0:
+%endif
+    mov  eax, r14d                       ;   through here until its own ATA driver
+    shr  eax, 8                          ;   takes over): sectors from td_read/write
+    cmp  al, 0x00
+    je   .x
+    cmp  al, 0x41
+    je   .ext
+    cmp  al, 0x42
+    je   .hrd
+    cmp  al, 0x43
+    je   .hwr
+    cmp  al, 0x48
+    je   .hpar
+    cmp  al, 0x08
+    je   .hgeo
+    cmp  al, 0x02
+    je   .hchs
+    cmp  al, 0x15
+    je   .htyp
+    jmp  .unk
+.htyp:
+    mov  word [r13], 0x0300              ; AH = 3: a fixed disk
+    mov  dword [rel vx_g + 8], TD_SECTORS >> 16
+    mov  dword [rel vx_g + 16], TD_SECTORS & 0xFFFF
+    jmp  .x
+.hgeo:                                   ; 1023 cylinders, 16 heads, 63 sectors
+    mov  word [r13], 0
+    mov  word [rel vx_g + 8], (0xFF << 8) | 0xC0 | 63
+    mov  word [rel vx_g + 16], (15 << 8) | 1
+    jmp  .x
+.hpar:
+    mov  edx, 0x680C
+    vmread rax, rdx
+    mov  rdi, rax
+    movzx eax, word [rel vx_g + 48]
+    add  rdi, rax
+    add  rdi, TF_GRAM
+    mov  word [rdi + 2], 0
+    mov  dword [rdi + 4], 1023
+    mov  dword [rdi + 8], 16
+    mov  dword [rdi + 12], 63
+    mov  qword [rdi + 16], TD_SECTORS
+    mov  word [rdi + 24], 512
+    mov  word [r13], 0
+    jmp  .x
+.hchs:                                   ; AL sectors from CH/CL/DH to ES:BX
+    movzx ecx, byte [rel vx_g + 9]       ; CH: cylinder low
+    movzx eax, byte [rel vx_g + 8]       ; CL: sector | cylinder high << 6
+    mov  edx, eax
+    and  edx, 0xC0
+    shl  edx, 2
+    or   ecx, edx                        ; cylinder
+    and  eax, 63                         ; sector (1-based)
+    shl  ecx, 4
+    movzx edx, byte [rel vx_g + 17]      ; DH: head
+    add  ecx, edx                        ; cylinder * 16 + head
+    imul ecx, ecx, 63
+    lea  eax, [rcx + rax - 1]            ; LBA
+    mov  r8d, eax
+    mov  edx, 0x6806                     ; ES base + BX
+    vmread rax, rdx
+    mov  rdi, rax
+    movzx eax, word [rel vx_g + 24]
+    add  rdi, rax
+    add  rdi, TF_GRAM
+    movzx ecx, r14b                      ; AL: count
+    mov  word [r13], cx                  ; AH = 0, AL = sectors read
+.hcl:test ecx, ecx
+    jz   .x
+    mov  eax, r8d
+    call td_read
+    add  rdi, 512
+    inc  r8d
+    dec  ecx
+    jmp  .hcl
+.hrd:
+    call .dap                            ; rdi = buffer, r8 = LBA, ecx = count
+.hrl:test ecx, ecx
+    jz   .hok
+    mov  eax, r8d
+    call td_read
+    add  rdi, 512
+    inc  r8d
+    dec  ecx
+    jmp  .hrl
+.hwr:
+    call .dap
+    mov  rsi, rdi
+.hwl:test ecx, ecx
+    jz   .hok
+    mov  eax, r8d
+    mov  dl, 1
+    call td_write
+    add  rsi, 512
+    inc  r8d
+    dec  ecx
+    jmp  .hwl
+.hok:
+    mov  word [r13], 0
+    jmp  .x
+.dap:                                    ; the disk address packet at DS:SI
+    mov  edx, 0x680C
+    vmread rax, rdx
+    mov  rsi, rax
+    movzx eax, word [rel vx_g + 48]
+    add  rsi, rax
+    add  rsi, TF_GRAM
+    movzx ecx, word [rsi + 2]
+    movzx edi, word [rsi + 6]
+    shl  edi, 4
+    movzx eax, word [rsi + 4]
+    add  edi, eax
+    add  rdi, TF_GRAM
+    mov  r8, [rsi + 8]
+    ret
 .unk:
     lea  rsi, [rel tf_m_int]
     call sub_puts
@@ -1603,6 +1838,9 @@ tf_m0:      db "[templeos] TempleOS's own ISO as a face: substrate RAM, face fir
 tf_m1:      db "[templeos] ISO node: ",0
 tf_m2:      db " sectors of 2048 bytes read from the boot drive (LBA 81920)",10,0
 tf_m_noiso: db "[templeos] no ISO at LBA 81920 of the boot drive yet (install_image_to_disk(0x80, iso, start_lba=81920))",10,0
+hd_dbgm:    db "[fw13 AX,LBA] ",0
+hd_dbgk:    db "[fw16 key,ah / i / n] ",0
+tf_m_nohd:  db "[templeos] its C: has no boot sector yet (install TempleOS onto C: first, then 'moire templeos boot')",10,0
 tf_m_noboot:db "[templeos] the ISO has no El Torito no-emulation boot image",10,0
 tf_m_novmx: db "[templeos] no usable VT-x here: this face needs the accelerator for now (stepper covers only the demo subset)",10,0
 tf_m_at:    db 10,"[templeos] face at CS:RIP ",0
@@ -1647,6 +1885,8 @@ tf_inn_ok:  resb 1
 tf_inn_def: resb 1
 tf_vec:     resd 1
 tf_nports:  resd 1
+tf_hd:      resb 1
+hd_dbgn:    resd 1
 tf_lastio:  resd 1
 tf_why:     resd 64
 tf_ports:   resw 32
