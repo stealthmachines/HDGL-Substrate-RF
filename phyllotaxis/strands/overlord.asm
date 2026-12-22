@@ -39,6 +39,22 @@ OV_MAXDW    equ 368                      ; dwords per STAGE_WRITE / READ_BLOCK
 OV_MAXSEC   equ 512                      ; sectors per DISK_WRITE / READ
 OV_THUNK    equ 0x7000                   ; real-mode thunk (stage2 data at 0x7FD7 untouched)
 
+; the hatch log (gate8j): every frame obeyed and a heartbeat of the wait loop,
+; in RAM the H81 keeps through a reset (as the face's black box next to it).
+; The first open of a boot copies the last boot's log aside: `overlord last`.
+OVL_RAM     equ 0x36F08000
+OVL_PREV    equ 0x36F0A000
+OVL_N       equ 256                      ; entries of 16 B after a 64-byte header
+OVL_BYTES   equ 64 + OVL_N * 16
+OVL_CNT     equ 8                        ; frames obeyed
+OVL_BEATS   equ 12                       ; heartbeats of the wait loop
+OVL_TBEAT   equ 16                       ; time of the last heartbeat (TSC >> 20)
+OVL_TRX     equ 20                       ; time of the last frame
+OVL_IN      equ 24                       ; 0x100 | opcode being served, 0 = waiting
+OVL_REARM   equ 28                       ; receive ring rebuilt after a quiet spell
+OVL_TXBAD   equ 32                       ; replies the NIC never took
+OVL_QUIET   equ 8192                     ; ~2.5 s of TSC >> 20 with no frame
+
 ; ── find and bring up the NIC ───────────────────────────────────────────────
 ; ov_init: eax = 1 if an RTL8168 (10EC:8168) is up
 ov_init:
@@ -357,7 +373,10 @@ ov_send:
     dec  ebx
     jnz  .a
     inc  dword [rel ov_txbad]
-    cmp  dword [rel ov_txbad], 4         ; say so, a few times
+    cmp  byte [rel ov_logon], 0
+    je   .nl
+    inc  dword [OVL_RAM + OVL_TXBAD]
+.nl:cmp  dword [rel ov_txbad], 4         ; say so, a few times
     ja   .q
     push rsi
     lea  rsi, [rel ov_m_txbad]
@@ -523,6 +542,8 @@ ov_cmd:                                  ; rsi = line ("overlord [disk]")
     je   ov_sealcmd
     cmp  dword [rsi], 'disk'
     je   ov_disktest
+    cmp  dword [rsi], 'last'
+    je   ov_lastcmd
     call ov_init
     test eax, eax
     jnz  ov_serve
@@ -626,6 +647,8 @@ ov_serve:
     push rbx
     push r12
     push r13
+    call ov_log_init
+    call ov_stamp
     lea  rsi, [rel ov_m_open]
     call sub_puts
     ; Drain what the shell left behind (the Enter key's release code is
@@ -717,15 +740,17 @@ ov_serve:
     test eax, eax
     jnz  .got
     inc  dword [rel ov_idle]
-    cmp  dword [rel ov_idle], 3000000    ; a few seconds of nothing
-    jb   .wait
-    mov  dword [rel ov_idle], 0
+    test dword [rel ov_idle], 4095       ; a heartbeat every 4096 turns; the
+    jnz  .wait                           ;   quiet test is by time, not turns
+    call ov_beat                         ;   (a turn's length changed with USB)
+    test eax, eax
+    jz   .wait
     call ov_status                       ; say what the NIC sees (first times)
-    mov  rdx, [rel ov_mmio]              ; ack status; RX back on if it stopped
-    HWST 16, [rdx + 0x3E], 0xFFFF
-    HWRMW or, 8, [rdx + 0x37], 0x08
+    call ov_arm_rx                       ; ring rebuilt, status acked, RX on:
+    inc  dword [OVL_RAM + OVL_REARM]     ;   resyncs a ring the NIC stopped on
     jmp  .wait
 .got:
+    call ov_stamp
     mov  dword [rel ov_idle], 0
     mov  dword [rel ov_told], 0          ; after traffic, report idle state again
     inc  dword [rel ov_rxn]
@@ -733,6 +758,7 @@ ov_serve:
     ja   .q
     call ov_show_rx
 .q: call ov_frame
+    mov  dword [OVL_RAM + OVL_IN], 0
     jmp  .wait
 .close:
     lea  rsi, [rel ov_m_closed]
@@ -763,7 +789,12 @@ ov_tick:
     call ov_rx_take
     test eax, eax
     jz   .p
+    call ov_stamp
+    mov  eax, [OVL_RAM + OVL_IN]         ; the line being run stays recorded
+    push rax
     call ov_frame
+    pop  rax
+    mov  [OVL_RAM + OVL_IN], eax
 .p: pop  r13
     pop  r12
     pop  r11
@@ -777,6 +808,172 @@ ov_tick:
     pop  rbx
     pop  rax
 .x: ret
+
+; ── the hatch log (gate8j) ───────────────────────────────────────────────────
+ov_log_init:                             ; once per boot, at the first open
+    cmp  byte [rel ov_logon], 0
+    jne  .r
+    push rax
+    push rcx
+    push rsi
+    push rdi
+    mov  byte [rel ov_logprev], 0
+    mov  rax, [rel ov_logmagic]
+    cmp  [OVL_RAM], rax
+    jne  .n
+    mov  esi, OVL_RAM
+    mov  edi, OVL_PREV
+    mov  ecx, OVL_BYTES / 8
+    rep  movsq
+    mov  byte [rel ov_logprev], 1
+.n: mov  edi, OVL_RAM
+    xor  eax, eax
+    mov  ecx, OVL_BYTES / 8
+    rep  stosq
+    mov  rax, [rel ov_logmagic]
+    mov  [OVL_RAM], rax
+    mov  byte [rel ov_logon], 1
+    pop  rdi
+    pop  rsi
+    pop  rcx
+    pop  rax
+.r: ret
+
+ov_stamp:                                ; a frame came in now
+    push rax
+    push rdx
+    call hw_rdtsc
+    shrd eax, edx, 20
+    mov  [rel ov_rxt], eax
+    mov  [OVL_RAM + OVL_TRX], eax
+    pop  rdx
+    pop  rax
+    ret
+
+ov_beat:                                 ; heartbeat; eax = 1 after a quiet spell
+    push rdx
+    call hw_rdtsc
+    shrd eax, edx, 20
+    inc  dword [OVL_RAM + OVL_BEATS]
+    mov  [OVL_RAM + OVL_TBEAT], eax
+    mov  edx, eax
+    sub  edx, [rel ov_rxt]
+    cmp  edx, OVL_QUIET
+    jb   .q
+    mov  [rel ov_rxt], eax               ; next rebuild after another spell
+    mov  eax, 1
+    pop  rdx
+    ret
+.q: xor  eax, eax
+    pop  rdx
+    ret
+
+ov_logf:                                 ; one entry per frame obeyed
+    cmp  byte [rel ov_logon], 0
+    je   .r
+    push rax
+    push rbx
+    push rdi
+    movzx eax, byte [OV_RXB + 14]
+    or   eax, 0x100
+    mov  [OVL_RAM + OVL_IN], eax
+    mov  ebx, [OVL_RAM + OVL_CNT]
+    and  ebx, OVL_N - 1
+    shl  ebx, 4
+    lea  rdi, [OVL_RAM + 64 + rbx]
+    mov  [rdi], eax
+    mov  eax, [OV_RXB + 15]
+    mov  [rdi + 4], eax
+    mov  eax, [OV_RXB + 19]
+    mov  [rdi + 8], eax
+    mov  eax, [rel ov_rxt]
+    mov  [rdi + 12], eax
+    inc  dword [OVL_RAM + OVL_CNT]
+    pop  rdi
+    pop  rbx
+    pop  rax
+.r: ret
+
+; overlord last: the last boot's hatch log (what the hatch was doing at the reset)
+ov_lastcmd:
+    call ov_log_init
+    cmp  byte [rel ov_logprev], 0
+    jne  .h
+    lea  rsi, [rel ov_m_l0]
+    jmp  sub_puts
+.h: push rbx
+    push r12
+    lea  rsi, [rel ov_m_l1]
+    call sub_puts
+    mov  eax, [OVL_PREV + OVL_CNT]
+    call sub_putdec
+    lea  rsi, [rel ov_m_l2]
+    call sub_puts
+    mov  eax, [OVL_PREV + OVL_BEATS]
+    call sub_putdec
+    lea  rsi, [rel ov_m_l3]
+    call sub_puts
+    mov  eax, [OVL_PREV + OVL_TBEAT]
+    call sub_putdec
+    lea  rsi, [rel ov_m_l4]
+    call sub_puts
+    mov  eax, [OVL_PREV + OVL_TRX]
+    call sub_putdec
+    lea  rsi, [rel ov_m_l5]
+    call sub_puts
+    mov  eax, [OVL_PREV + OVL_REARM]
+    call sub_putdec
+    lea  rsi, [rel ov_m_l6]
+    call sub_puts
+    mov  eax, [OVL_PREV + OVL_TXBAD]
+    call sub_putdec
+    lea  rsi, [rel ov_m_l7]
+    call sub_puts
+    mov  eax, [OVL_PREV + OVL_IN]
+    test eax, eax
+    jnz  .in
+    lea  rsi, [rel ov_m_l8]
+    call sub_puts
+    jmp  .ls
+.in:lea  rsi, [rel ov_m_l9]
+    call sub_puts
+    call ov_hex2
+    lea  rsi, [rel ov_m_nl]
+    call sub_puts
+.ls:mov  r12d, [OVL_PREV + OVL_CNT]      ; the last 16 frames, oldest first
+    xor  ebx, ebx
+    cmp  r12d, 16
+    jb   .e
+    lea  ebx, [r12d - 16]
+.e: cmp  ebx, r12d
+    jae  .d
+    mov  eax, ebx
+    and  eax, OVL_N - 1
+    shl  eax, 4
+    lea  rdi, [OVL_PREV + 64 + rax]
+    lea  rsi, [rel ov_m_la]
+    call sub_puts
+    mov  eax, [rdi + 12]
+    call sub_putdec
+    lea  rsi, [rel ov_m_lb]
+    call sub_puts
+    mov  al, [rdi]
+    call ov_hex2
+    lea  rsi, [rel ov_m_lc]
+    call sub_puts
+    mov  eax, [rdi + 4]
+    call sub_puthex32
+    lea  rsi, [rel ov_m_lc]
+    call sub_puts
+    mov  eax, [rdi + 8]
+    call sub_puthex32
+    lea  rsi, [rel ov_m_nl]
+    call sub_puts
+    inc  ebx
+    jmp  .e
+.d: pop  r12
+    pop  rbx
+    ret
 
 ; ov_show_rx: "[overlord] frame N: type XXXX op XX from MAC" (first frames)
 ov_show_rx:
@@ -868,6 +1065,7 @@ ov_frame:
     inc  dword [rel ov_refused]
     ret
 .open:
+    call ov_logf
     movzx eax, byte [OV_RXB + 14]
     cmp  eax, 0x0A
     ja   .ping
@@ -1342,6 +1540,20 @@ ov_ops:
     dq ov_frame.ping, ov_read32, ov_write32, ov_readblk, ov_pciread
     dq ov_params, ov_stage, ov_dwrite, ov_dread, ov_bootdrv, ov_reboot
 
+ov_logmagic: db "ZROVLOG1"
+ov_m_l0:     db "[overlord] no hatch log from the last boot in RAM",10,0
+ov_m_l1:     db "[overlord] the last boot's hatch: frames obeyed ",0
+ov_m_l2:     db ", heartbeats ",0
+ov_m_l3:     db ", last heartbeat t=",0
+ov_m_l4:     db ", last frame t=",0
+ov_m_l5:     db 10,"[overlord] receive ring rebuilt after quiet ",0
+ov_m_l6:     db ", replies the NIC never took ",0
+ov_m_l7:     db 10,"[overlord] at the reset it was ",0
+ov_m_l8:     db "waiting for a frame",10,0
+ov_m_l9:     db "serving opcode ",0
+ov_m_la:     db "  t=",0
+ov_m_lb:     db " op ",0
+ov_m_lc:     db " ",0
 ov_m_seal1:  db "[overlord] sealed: only frames tagged with the secret and this OS's identity are obeyed (a reboot opens it)",10,0
 ov_m_seal0:  db "[overlord] not sealed: 'overlord seal <secret>' seals it",10,0
 ov_m_sealst: db "[overlord] sealed; frames refused so far: ",0
@@ -1382,6 +1594,9 @@ ov_rxn:        resd 1
 ov_rxi:        resd 1
 ov_idle:       resd 1
 ov_usbt:       resd 1
+ov_rxt:        resd 1
+ov_logon:      resb 1
+ov_logprev:    resb 1
 ov_told:       resd 1
 ov_txbad:      resd 1
 ov_rxlen:      resd 1
