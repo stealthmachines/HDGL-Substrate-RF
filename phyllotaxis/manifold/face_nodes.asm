@@ -648,24 +648,30 @@ at_io:
     cmp  ecx, 6
     je   .dev
     call at_unit1
-    jnz  .none
+    jnz  .u1
     cmp  ecx, 0
     je   .data
     cmp  ecx, 7
     je   .stat
     movzx eax, byte [rdi + rcx]          ; err / cnt / lba0..2
     jmp  .ret
+.u1:cmp  ecx, 7
+    je   .nost
+    jmp  .none
 .dev:
     movzx eax, byte [rel at_dev]
     or   al, 0xA0
     jmp  .ret
 .stat:
     call at_unit1
-    jnz  .none
+    jnz  .nost
     movzx eax, byte [rel at_stat]
     jmp  .ret
-.none:
-    mov  eax, 0xFFFFFFFF
+.nost:                                   ; the slave is not there: the master
+    xor  eax, eax                        ;   answers for it with 0 (ATA), so a BSY
+    jmp  .ret                            ;   poll with the slave selected ends (0xFF
+.none:                                   ;   kept TempleOS polling 0x177 forever
+    mov  eax, 0xFFFFFFFF                 ;   after a CD reset; gate8f did C:'s)
     jmp  .ret
 .data:
     mov  ecx, ebx
