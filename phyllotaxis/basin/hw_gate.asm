@@ -589,6 +589,37 @@ hw_join:
     pop  rbx
     ret
 
+; hw_find: the one way a channel finds its device: by what the device says it
+; is (its class code at configuration offset 8), never by who made it.
+; eax = the class wanted, ecx = 8 (class, subclass, interface) or 16 (class,
+; subclass), edx = the bdf to start at → eax = bdf, or -1 if none is there.
+hw_find:
+    push rbx
+    push rsi
+    push rdi
+    mov  esi, eax
+    mov  edi, ecx
+    mov  ebx, edx
+.l: cmp  ebx, 256 << 16
+    jae  .no
+    mov  eax, ebx
+    mov  ecx, 8
+    call pci_rd32
+    cmp  eax, -1
+    je   .n
+    mov  ecx, edi
+    shr  eax, cl
+    cmp  eax, esi
+    je   .y
+.n: add  ebx, 0x100
+    jmp  .l
+.no:mov  ebx, -1
+.y: mov  eax, ebx
+    pop  rdi
+    pop  rsi
+    pop  rbx
+    ret
+
 ; ── claims ──────────────────────────────────────────────────────────────────
 ; hw_claim: rax = lo key, rdx = hi key, cl = owner, rsi = name (≤ 7 chars)
 hw_claim:

@@ -96,36 +96,30 @@ au_probe:
     push r12
     mov  dword [rel au_hda_bdf], -1
     mov  dword [rel au_ac97_bdf], -1
-    xor  ebx, ebx                        ; bdf
-.l:
-    mov  eax, ebx
+    mov  eax, 0x0403
+    mov  ecx, 16
+    xor  edx, edx
+    call hw_find
+    mov  ebx, eax
+    cmp  eax, -1
+    je   .a97
+    mov  [rel au_hda_bdf], ebx
     xor  ecx, ecx
     call pci_rd32
-    cmp  ax, 0xFFFF
-    je   .next
-    mov  r12d, eax                       ; device:vendor
-    mov  eax, ebx
-    mov  ecx, 8
-    call pci_rd32
-    shr  eax, 16                         ; class:subclass
-    cmp  ax, 0x0403
-    jne  .a97
-    cmp  dword [rel au_hda_bdf], -1
-    jne  .next
-    mov  [rel au_hda_bdf], ebx
-    mov  [rel au_hda_id], r12d
-    jmp  .next
+    mov  [rel au_hda_id], eax
 .a97:
-    cmp  ax, 0x0401
-    jne  .next
-    cmp  dword [rel au_ac97_bdf], -1
-    jne  .next
+    mov  eax, 0x0401
+    mov  ecx, 16
+    xor  edx, edx
+    call hw_find
+    mov  ebx, eax
+    cmp  eax, -1
+    je   .d
     mov  [rel au_ac97_bdf], ebx
-    mov  [rel au_ac97_id], r12d
-.next:
-    add  ebx, 0x100                      ; next function
-    cmp  ebx, 8 << 16                    ; buses 0..7
-    jb   .l
+    xor  ecx, ecx
+    call pci_rd32
+    mov  [rel au_ac97_id], eax
+.d:
     pop  r12
     pop  rbx
     ret

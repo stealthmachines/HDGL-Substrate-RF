@@ -115,16 +115,13 @@ xh_init:
     push r14
     cmp  byte [rel xh_up], 0
     jne  .yes
-    xor  ebx, ebx                        ; class 0C0330 on any bus
-.f: mov  eax, ebx
+    mov  eax, 0x0C0330
     mov  ecx, 8
-    call pci_rd32
-    shr  eax, 8
-    cmp  eax, 0x0C0330
-    je   .found
-    add  ebx, 0x100
-    cmp  ebx, 256 << 16
-    jb   .f
+    xor  edx, edx
+    call hw_find
+    mov  ebx, eax
+    cmp  eax, -1
+    jne  .found
     lea  rsi, [rel xh_m_none]
     call sub_puts
     xor  eax, eax
@@ -1837,16 +1834,13 @@ usb_on:
 usb_boot:
     push rbx
     push rsi
-    xor  ebx, ebx                        ; quietly: is there an xHCI at all?
-.f: mov  eax, ebx
+    mov  eax, 0x0C0330
     mov  ecx, 8
-    call pci_rd32
-    shr  eax, 8
-    cmp  eax, 0x0C0330
-    je   .on
-    add  ebx, 0x100
-    cmp  ebx, 256 << 16
-    jb   .f
+    xor  edx, edx
+    call hw_find
+    mov  ebx, eax
+    cmp  eax, -1
+    jne  .on
     jmp  .x
 .on:call usb_on
     cmp  byte [rel xh_up], 0

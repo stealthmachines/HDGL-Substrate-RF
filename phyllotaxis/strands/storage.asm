@@ -47,16 +47,13 @@ ah_init:
     push rdi
     cmp  byte [rel ah_up], 0
     jne  .yes
-    xor  ebx, ebx
-.f: mov  eax, ebx
+    mov  eax, 0x010601
     mov  ecx, 8
-    call pci_rd32
-    shr  eax, 8
-    cmp  eax, 0x010601
-    je   .found
-    add  ebx, 0x100
-    cmp  ebx, 256 << 16
-    jb   .f
+    xor  edx, edx
+    call hw_find
+    mov  ebx, eax
+    cmp  eax, -1
+    jne  .found
     xor  eax, eax
     jmp  .x
 .found:
@@ -408,16 +405,13 @@ st_boot:
     mov  byte [rdx + rax], 1
 .nu:
     xor  eax, eax                        ; any AHCI at all? (quietly)
-    xor  ebx, ebx
-.q: mov  eax, ebx
+    mov  eax, 0x010601
     mov  ecx, 8
-    call pci_rd32
-    shr  eax, 8
-    cmp  eax, 0x010601
-    je   .ah
-    add  ebx, 0x100
-    cmp  ebx, 256 << 16
-    jb   .q
+    xor  edx, edx
+    call hw_find
+    mov  ebx, eax
+    cmp  eax, -1
+    jne  .ah
     jmp  .x
 .ah:
     ; No firmware call to any disk but the boot disk (on the H81 the BIOS's

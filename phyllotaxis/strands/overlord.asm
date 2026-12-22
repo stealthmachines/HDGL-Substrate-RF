@@ -62,16 +62,20 @@ ov_init:
     push r12
     cmp  byte [rel ov_up], 0
     jne  .yes
-    xor  ebx, ebx                        ; bdf, buses 0..255
-.l:
-    mov  eax, ebx
-    xor  ecx, ecx
-    call pci_rd32
-    cmp  eax, 0x816810EC
+    xor  edx, edx                        ; an Ethernet device (class 02:00)
+.l: mov  eax, 0x0200
+    mov  ecx, 16
+    call hw_find
+    mov  ebx, eax
+    cmp  eax, -1
+    je   .none
+    xor  ecx, ecx                        ; plainly: the ring below is the
+    call pci_rd32                        ;   8168's own layout, so only that
+    cmp  eax, 0x816810EC                 ;   chip speaks it yet
     je   .found
-    add  ebx, 0x100
-    cmp  ebx, 256 << 16
-    jb   .l
+    lea  edx, [rbx + 0x100]
+    jmp  .l
+.none:
     xor  eax, eax
     jmp  .x
 .found:
