@@ -2224,6 +2224,7 @@ section .text
 %define HZ_ARENA    0x1010000
 %define HZ_MEM_END  0x3E00000
 %define HZ_BOUNCE   0x100E000            ; one sector (below the store, above the router's 0x10A000)
+%define HZ_RUN      64                   ; sectors per disk call (32 KB, the USB bounce)
 
 ; .hz_table_alloc  rdi = H, rsi = bytes -> rax, zeroed (from the arena)
 .hz_table_alloc:
@@ -2376,7 +2377,9 @@ section .text
     ret
 
 ; .hz_disk_put  edi = first LBA of the area, rsi = byte offset, rdx = buf, rcx = n
-;   read-modify-write of every sector the bytes touch
+;   whole sectors go straight from buf, HZ_RUN at a time (one disk call each);
+;   only a sector the bytes cover in part is read, changed and written back
+;   (gate8i: it used to read and rewrite every sector, two calls per 512 bytes)
 .hz_disk_put:
     push rbx
     push rbp
@@ -2394,6 +2397,28 @@ section .text
     shr  rax, 9
     add  eax, ebx
     mov  ebp, eax                       ; this sector
+    test r12d, 511                      ; starts on a sector, at least one whole?
+    jnz  .dp_part
+    cmp  r14, 512
+    jb   .dp_part
+    mov  rcx, r14                       ; whole sectors: straight from buf
+    shr  rcx, 9
+    cmp  rcx, HZ_RUN
+    jbe  .dp_w
+    mov  ecx, HZ_RUN
+.dp_w:
+    push rcx
+    push rsi
+    mov  rsi, r13
+    call V_WRITE                        ; eax = LBA, cl = count, rsi = buf
+    pop  rsi
+    pop  rcx
+    shl  rcx, 9
+    add  r12, rcx
+    add  r13, rcx
+    sub  r14, rcx
+    jmp  .dp_l
+.dp_part:
     call .hz_sec_read
     mov  rdi, r12
     and  edi, 511                       ; offset in the sector
@@ -2422,6 +2447,7 @@ section .text
     ret
 
 ; .hz_disk_get  edi = first LBA, rsi = byte offset, rdx = buf, rcx = n
+;   whole sectors straight into buf, HZ_RUN at a time
 .hz_disk_get:
     push rbx
     push rbp
@@ -2438,6 +2464,28 @@ section .text
     mov  rax, r12
     shr  rax, 9
     add  eax, ebx
+    test r12d, 511
+    jnz  .dg_part
+    cmp  r14, 512
+    jb   .dg_part
+    mov  rcx, r14
+    shr  rcx, 9
+    cmp  rcx, HZ_RUN
+    jbe  .dg_r
+    mov  ecx, HZ_RUN
+.dg_r:
+    push rcx
+    push rdi
+    mov  rdi, r13
+    call V_READ                         ; eax = LBA, cl = count, rdi = buf
+    pop  rdi
+    pop  rcx
+    shl  rcx, 9
+    add  r12, rcx
+    add  r13, rcx
+    sub  r14, rcx
+    jmp  .dg_l
+.dg_part:
     call .hz_sec_read
     mov  rsi, r12
     and  esi, 511
