@@ -424,6 +424,12 @@ runtime_entry:
 .vga_row    db 0
 .vga_col    db 0
 .vga_used   db 0
+.vga_cc     dw 24*80            ; the cell the cursor sits on
+; Each face has its own colours, so the screen says which one is in front
+; (Josef 2026-12-22). BDA 0x4F1 = 0xC5 when set, 0x4F2 = text colours, 0x4F3
+; = the cursor's colour, 0x4F8 = a blank cell ×4 in the text colours. Unset
+; (bare metal): immutable rfOS, light green on black, a yellow cursor. A face
+; sets its own in its BDA before it boots (face_firmware.asm).
 .vga_putc:
     push rax
     push rcx
@@ -433,6 +439,23 @@ runtime_entry:
     cmp  byte [.vga_used], 0     ; first character: carry on below the
     jne  .vg_go                  ;   BIOS/boot lines (cursor from the BDA)
     mov  byte [.vga_used], 1
+    cmp  byte [0x4F1], 0xC5
+    je   .vg_pk
+    mov  byte [0x4F1], 0xC5
+    mov  byte [0x4F2], 0x0A
+    mov  byte [0x4F3], 0x0E
+.vg_pk:
+    movzx eax, byte [0x4F2]      ; the blank cell, four times
+    shl  eax, 8
+    mov  al, 0x20
+    mov  edx, eax
+    shl  edx, 16
+    or   eax, edx
+    mov  edx, eax
+    shl  rdx, 32
+    or   rax, rdx
+    mov  [0x4F8], rax
+    mov  rax, [rsp + 32]         ; the character again
     mov  cl, [0x451]
     cmp  cl, 24
     jbe  .vg_r
@@ -468,7 +491,7 @@ runtime_entry:
     imul ecx, ecx, 80
     movzx edx, byte [.vga_col]
     add  ecx, edx
-    mov  ah, 0x0A               ; light green on black
+    mov  ah, [0x4F2]            ; this face's text colours
     mov  [0xB8000 + rcx*2], ax
     inc  byte [.vga_col]
     cmp  byte [.vga_col], 80
@@ -503,7 +526,7 @@ runtime_entry:
     add  ecx, 24
     imul ecx, ecx, 80*2/8
     rep  movsq
-    mov  rax, 0x0A200A200A200A20
+    mov  rax, [0x4F8]           ; a blank in this face's colours
     mov  ecx, 80*2/8
     rep  stosq
 .vg_cur:
@@ -511,6 +534,25 @@ runtime_entry:
     imul ecx, ecx, 80
     movzx eax, byte [.vga_col]
     add  ecx, eax
+    movzx edx, word [.vga_cc]    ; the cell it leaves: back to the text colours
+    movzx eax, byte [0x4F0]      ;   (if it is still one of the console's rows)
+    cmp  eax, 24
+    jb   .vg_ct
+    xor  eax, eax
+.vg_ct:
+    imul eax, eax, 80
+    cmp  edx, eax
+    jb   .vg_cn
+    mov  al, [0x4F2]
+    mov  [0xB8001 + rdx*2], al
+.vg_cn:
+    mov  [.vga_cc], cx           ; the cell it lands on: the text's background,
+    mov  al, [0x4F2]             ;   the cursor's own colour in front (the
+    and  al, 0xF0                ;   hardware cursor is drawn in that colour)
+    mov  dl, [0x4F3]
+    and  dl, 0x0F
+    or   al, dl
+    mov  [0xB8001 + rcx*2], al
     mov  dx, 0x3D4
     mov  al, 0x0F
     out  dx, al
@@ -4487,7 +4529,7 @@ HIST_N    equ 16
     rep  movsq
     jmp  .sbw_n
 .sbw_blank:
-    mov  rax, 0x0A200A200A200A20
+    mov  rax, [0x4F8]           ; a blank in this face's colours
     mov  ecx, 160/8
     rep  stosq
 .sbw_n:
@@ -4583,7 +4625,7 @@ HIST_N    equ 16
     neg  ecx
     add  ecx, 25
     imul ecx, ecx, 160/8
-    mov  rax, 0x0A200A200A200A20
+    mov  rax, [0x4F8]           ; a blank in this face's colours
     rep  stosq
     mov  eax, 1
     ret

@@ -1046,7 +1046,7 @@ tf_view_on:
     je   .x
     mov  byte [0x4F0], TF_VIEW_ROWS
     mov  edi, 0xB8000                    ; clear the face's rows once
-    mov  eax, 0x0A200A20
+    mov  eax, [0x4F8]                    ; blank, in this face's colours
     mov  ecx, TF_VIEW_ROWS * 80 / 2
     rep  stosd
 .x: ret
@@ -1101,7 +1101,7 @@ view_cmd:
     jne  .c1
     call tf_view_off                     ; the face's rows cleared, the console
     mov  edi, 0xB8000                    ;   gets the whole screen
-    mov  eax, 0x07200720
+    mov  eax, [0x4F8]
     mov  ecx, TF_VIEW_ROWS * 80 / 2
     rep  stosd
 .c1:lea  rsi, [rel vw_m_con]

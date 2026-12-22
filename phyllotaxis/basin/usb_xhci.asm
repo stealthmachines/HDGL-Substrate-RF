@@ -1553,14 +1553,83 @@ xh_pointer:
     mov  byte [rel tf_stop], 1           ; clicked the console rows: leave
     jmp  .used
 .con:
-    call xh_draw                         ; on the console: draw the pointer
-    test bl, bl
-    jz   .no
+    ; On the console the whole screen is one picture: the face's rows above,
+    ; ours below. Left button held and moved: select (the cells swap their
+    ; colours); two left clicks: the word. Right click: copy; right click
+    ; twice: paste (cb_clicks).
+    ; A left click without a drag on the face's rows goes back into the face.
+    call xh_undraw
+    push rax
+    mov  eax, [rel xh_py]
+    shr  eax, 4
+    imul eax, eax, 80
+    mov  ecx, [rel xh_px]
+    shr  ecx, 3
+    add  eax, ecx                        ; the cell under the pointer
+    mov  cl, [rdi]
+    and  cl, 2
+    mov  ch, [rel xh_rb]
+    mov  [rel xh_rb], cl
+    test cl, cl
+    jz   .lf
+    test ch, ch
+    jnz  .lf
+    pop  rax
+    inc  byte [rel cb_rc]                ; counted; the pause after says what
+    push rax                             ;   they meant
+    push rdx
+    call hw_rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    mov  [rel cb_rt], rax
+    pop  rdx
+    pop  rax
+    jmp  .du
+.lf:test bl, bl
+    jz   .rl
     test bh, bh
-    jnz  .no
+    jnz  .hd
+    call sel_clear                       ; press: a new anchor
+    mov  byte [rel xh_kb], 0
+    mov  [rel xh_sa], eax
+    mov  [rel xh_se], eax
+    mov  byte [rel xh_drag], 0
+    push rax
+    push rdx
+    call hw_rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    mov  rdx, rax
+    sub  rax, [rel cb_lt]
+    mov  [rel cb_lt], rdx
+    cmp  rax, 1 << 29                    ; the second press soon, same cell:
+    pop  rdx                             ;   the word under it
+    pop  rax
+    jae  .l1
+    cmp  eax, [rel cb_lc]
+    jne  .l1
+    call sel_word
+    mov  byte [rel xh_drag], 1
+.l1:mov  [rel cb_lc], eax
+    pop  rax
+    jmp  .du
+.hd:cmp  eax, [rel xh_se]                ; held: the selection follows
+    je   .hp
+    call sel_unhl
+    mov  [rel xh_se], eax
+    mov  byte [rel xh_drag], 1
+    call sel_hl
+.hp:pop  rax
+    jmp  .du
+.rl:pop  rax
+    test bh, bh                          ; released
+    jz   .dn
+    cmp  byte [rel xh_drag], 0
+    jne  .du
     cmp  eax, TF_VIEW_ROWS
-    jae  .no
-    call xh_undraw                       ; clicked TempleOS's rows: go back in
+    jae  .dn
+    call xh_draw
+    call xh_undraw                       ; clicked the face's rows: go back in
     push rsi
     lea  rsi, [rel xh_golive]
 .t: lodsb
@@ -1570,6 +1639,10 @@ xh_pointer:
     call xh_sc
     jmp  .t
 .td:pop  rsi
+    jmp  .used
+.dn:call xh_draw
+    jmp  .no
+.du:call xh_draw
     jmp  .used
 .no:pop  rdx
     pop  rcx
@@ -1631,6 +1704,306 @@ xh_undraw:
 .x: pop  rcx
     pop  rax
     ret
+
+
+; ── select, copy, paste: one clipboard for every face (Josef 2026-12-22) ────
+; The screen is one picture (the face's rows and the console's), so a
+; selection can take text from any face. A paste is typed, a few keys at a
+; time, into whichever side has the keyboard: the console or the face.
+CB_BUF  equ 0x36B40000                   ; the clipboard, 64 KB
+CB_MAX  equ 0x10000 - 1
+
+sel_range:                               ; → eax = first cell, ecx = last
+    mov  eax, [rel xh_sa]
+    mov  ecx, [rel xh_se]
+    cmp  eax, ecx
+    jbe  .o
+    xchg eax, ecx
+.o: cmp  byte [rel xh_kb], 0             ; from the keyboard: the cursor's own
+    je   .x                              ;   cell is the edge, not selected
+    dec  ecx
+.x: ret
+
+; sel_word: eax = a cell → the word around it selected (the row's
+; characters up to a blank either side)
+sel_word:
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    call sel_unhl
+    mov  byte [rel xh_kb], 0
+    xor  edx, edx
+    mov  ecx, 80
+    push rax
+    div  ecx
+    pop  rax
+    mov  ebx, eax
+    sub  ebx, edx                        ; the row's first cell
+    lea  ecx, [rbx + 79]                 ; its last
+    mov  edx, eax
+.lt:cmp  edx, ebx
+    jbe  .ld
+    push rcx
+    lea  ecx, [rdx*2 + 0xB8000 - 2]
+    HWLDZX 8, ecx, [rcx]
+    cmp  cl, 32
+    pop  rcx
+    jbe  .ld
+    dec  edx
+    jmp  .lt
+.ld:mov  [rel xh_sa], edx
+    mov  edx, eax
+.rt:cmp  edx, ecx
+    jae  .rd
+    push rcx
+    lea  ecx, [rdx*2 + 0xB8000 + 2]
+    HWLDZX 8, ecx, [rcx]
+    cmp  cl, 32
+    pop  rcx
+    jbe  .rd
+    inc  edx
+    jmp  .rt
+.rd:mov  [rel xh_se], edx
+    call sel_hl
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+    ret
+sel_flip:                                ; swap the colours of the range
+    push rax
+    push rcx
+    push rdx
+    call sel_range
+.l: cmp  eax, ecx
+    ja   .x
+    lea  edx, [rax*2 + 0xB8001]
+    push rcx
+    HWLDZX 8, ecx, [rdx]
+    rol  cl, 4
+    HWST 8, [rdx], cl
+    pop  rcx
+    inc  eax
+    jmp  .l
+.x: pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+sel_hl:
+    cmp  byte [rel xh_hl], 0
+    jne  .x
+    call sel_flip
+    mov  byte [rel xh_hl], 1
+.x: ret
+sel_unhl:
+    cmp  byte [rel xh_hl], 0
+    je   .x
+    call sel_flip
+    mov  byte [rel xh_hl], 0
+.x: ret
+sel_clear:
+    jmp  sel_unhl
+
+
+; sel_key: ecx = cells to move the selection's end (Shift+arrow). The first
+; one starts at the cursor (read from the screen's own cursor registers).
+sel_key:
+    push rax
+    push rdx
+    call xh_undraw
+    cmp  byte [rel xh_hl], 0
+    jne  .m
+    mov  byte [rel xh_kb], 1
+    mov  dx, 0x3D4
+    mov  al, 0x0E
+    HWOUT dx, al
+    inc  dx
+    HWIN al, dx
+    mov  ah, al
+    dec  dx
+    mov  al, 0x0F
+    HWOUT dx, al
+    inc  dx
+    HWIN al, dx
+    movzx eax, ax
+    mov  [rel xh_sa], eax
+    mov  [rel xh_se], eax
+.m: call sel_unhl
+    mov  eax, [rel xh_se]
+    add  eax, ecx
+    jns  .p
+    xor  eax, eax
+.p: cmp  eax, 80 * 25 - 1
+    jbe  .q
+    mov  eax, 80 * 25 - 1
+.q: mov  [rel xh_se], eax
+.s: call sel_hl
+    pop  rdx
+    pop  rax
+    ret
+
+; cb_clicks: the right button's clicks, once a pause (2^29 ticks, about a
+; sixth of a second at 3 GHz) follows them: one copies, two paste.
+cb_clicks:
+    cmp  byte [rel cb_rc], 0
+    je   .x
+    push rax
+    push rdx
+    call hw_rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    sub  rax, [rel cb_rt]
+    cmp  rax, 1 << 29
+    jb   .r
+    movzx eax, byte [rel cb_rc]
+    mov  byte [rel cb_rc], 0
+    cmp  eax, 1
+    ja   .v
+    call cb_copy
+    jmp  .r
+.v: call cb_paste
+.r: pop  rdx
+    pop  rax
+.x: ret
+
+; cb_copy: the selected cells' characters into the clipboard, each row's
+; trailing blanks dropped, rows ended by a new line (not after the last).
+cb_copy:
+    cmp  byte [rel xh_hl], 0
+    je   .x
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rdi
+    call xh_undraw
+    call sel_range
+    mov  edi, CB_BUF
+    mov  ebx, edi                        ; where this row's text ends
+.l: cmp  eax, ecx
+    ja   .e
+    lea  edx, [rax*2 + 0xB8000]
+    push rcx
+    HWLDZX 8, ecx, [rdx]
+    cmp  cl, 32
+    jae  .p
+    mov  cl, 32
+.p: mov  [rdi], cl
+    inc  edi
+    cmp  cl, 32
+    je   .sp
+    mov  ebx, edi
+.sp:pop  rcx
+    inc  eax
+    push rax                             ; a row ends here?
+    push rcx
+    push rdx
+    xor  edx, edx
+    mov  ecx, 80
+    div  ecx
+    test edx, edx
+    pop  rdx
+    pop  rcx
+    pop  rax
+    jnz  .l
+    cmp  eax, ecx
+    ja   .e
+    mov  edi, ebx                        ; trailing blanks off, a new line
+    mov  byte [rdi], 10
+    inc  edi
+    mov  ebx, edi
+    jmp  .l
+.e: mov  edi, ebx
+    sub  edi, CB_BUF
+    mov  [rel cb_len], edi
+    call sel_unhl
+    pop  rdi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+.x: ret
+
+; cb_paste: start typing the clipboard (cb_feed does it, a few keys a poll).
+; Ctrl and Shift are let go first, so the text arrives as text.
+cb_paste:
+    cmp  dword [rel cb_len], 0
+    je   .x
+    call xh_undraw
+    call sel_unhl
+    push rax
+    mov  byte [rel cb_inj], 1
+    mov  eax, 0x9D
+    call xh_sc
+    mov  eax, 0xAA
+    call xh_sc
+    mov  eax, 0xB6
+    call xh_sc
+    mov  byte [rel cb_inj], 0
+    mov  byte [rel cb_ctl], 0
+    mov  byte [rel cb_sh], 0
+    mov  dword [rel cb_pos], 0
+    mov  byte [rel cb_on], 1
+    pop  rax
+.x: ret
+
+; cb_feed: one character of a paste, when the side being typed into has room
+cb_feed:
+    cmp  byte [rel cb_on], 0
+    je   .x
+    push rax
+    push rcx
+    push rsi
+    cmp  byte [rel xh_face], 0
+    je   .c
+    cmp  byte [rel kb_n], 8
+    ja   .r
+    jmp  .k
+.c: cmp  byte [rel xh_cn], 56
+    ja   .r
+.k: mov  ecx, [rel cb_pos]
+    cmp  ecx, [rel cb_len]
+    jb   .ch
+    mov  byte [rel cb_on], 0
+    jmp  .r
+.ch:inc  dword [rel cb_pos]
+    movzx eax, byte [CB_BUF + rcx]
+    cmp  eax, 128
+    jae  .r
+    lea  rsi, [rel cb_sc]
+    movzx ecx, byte [rsi + rax]
+    test ecx, ecx
+    jz   .r                              ; no key types it
+    mov  byte [rel cb_inj], 1
+    test ecx, 0x80
+    jz   .u
+    mov  eax, 0x2A
+    call xh_sc
+.u: mov  eax, ecx
+    and  eax, 0x7F
+    call xh_sc
+    or   eax, 0x80
+    call xh_sc
+    test ecx, 0x80
+    jz   .d
+    mov  eax, 0xAA
+    call xh_sc
+.d: mov  byte [rel cb_inj], 0
+.r: pop  rsi
+    pop  rcx
+    pop  rax
+.x: ret
+
+cb_sc:                                   ; character → set-1 key, bit 7 = Shift
+    db 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x0F,0x1C,0x00,0x00,0x00,0x00,0x00
+    db 0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00
+    db 0x39,0x82,0xA8,0x84,0x85,0x86,0x88,0x28,0x8A,0x8B,0x89,0x8D,0x33,0x0C,0x34,0x35
+    db 0x0B,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0A,0xA7,0x27,0xB3,0x0D,0xB4,0xB5
+    db 0x83,0x9E,0xB0,0xAE,0xA0,0x92,0xA1,0xA2,0xA3,0x97,0xA4,0xA5,0xA6,0xB2,0xB1,0x98
+    db 0x99,0x90,0x93,0x9F,0x94,0x96,0xAF,0x91,0xAD,0x95,0xAC,0x1A,0x2B,0x1B,0x87,0x8C
+    db 0x29,0x1E,0x30,0x2E,0x20,0x12,0x21,0x22,0x23,0x17,0x24,0x25,0x26,0x32,0x31,0x18
+    db 0x19,0x10,0x13,0x1F,0x14,0x16,0x2F,0x11,0x2D,0x15,0x2C,0x9A,0xAB,0x9B,0xA9,0x00
 
 ; xh_keys: boot keyboard report at rdi, the last one at rsi+16 → set-1
 ; scancodes: modifiers, keys pressed, keys released
@@ -1737,6 +2110,57 @@ xh_usage:
 xh_sc:
     push rsi
     push rcx
+    cmp  byte [rel cb_inj], 0            ; our own paste: straight through
+    jne  .go
+    mov  ecx, eax                        ; Ctrl and Shift, as they are held
+    and  ecx, 0x7F
+    cmp  ecx, 0x1D
+    jne  .s1
+    test eax, 0x80
+    setz byte [rel cb_ctl]
+    jmp  .go
+.s1:cmp  ecx, 0x2A
+    je   .s2
+    cmp  ecx, 0x36
+    jne  .s3
+.s2:test eax, 0x80
+    setz byte [rel cb_sh]
+    jmp  .go
+.s3:test eax, 0x80                       ; key presses only
+    jnz  .go
+    cmp  byte [rel cb_ctl], 0
+    je   .s4
+    cmp  byte [rel cb_sh], 0
+    jne  .go
+    cmp  eax, 0x2E                       ; Ctrl+C: copy, when something is
+    jne  .s5                             ;   selected (else it goes on, as
+    cmp  byte [rel xh_hl], 0             ;   the break it always was)
+    je   .go
+    call cb_copy
+    jmp  .x
+.s5:cmp  eax, 0x2F                       ; Ctrl+V: paste
+    jne  .go
+    cmp  dword [rel cb_len], 0
+    je   .go
+    call cb_paste
+    jmp  .x
+.s4:cmp  byte [rel cb_sh], 0             ; Shift+arrow: select from the cursor
+    je   .go
+    mov  ecx, -1
+    cmp  eax, 0x14B
+    je   .ar
+    mov  ecx, 1
+    cmp  eax, 0x14D
+    je   .ar
+    mov  ecx, -80
+    cmp  eax, 0x148
+    je   .ar
+    mov  ecx, 80
+    cmp  eax, 0x150
+    jne  .go
+.ar:call sel_key
+    jmp  .x
+.go:
     cmp  byte [rel xh_face], 0
     je   .con
     test eax, 0x100
@@ -1872,6 +2296,8 @@ usb_boot:
 
 ; usb_poll: from long loops: take every waiting event
 usb_poll:
+    call cb_clicks
+    call cb_feed
     cmp  byte [rel xh_up], 0
     je   .x
     push rax
@@ -1982,6 +2408,26 @@ xh_dev:     resb XH_DEVSZ * XH_MAXDEV
 xh_cq:      resb 64                      ; keys for the console
 xh_cn:      resb 1
 xh_lb:      resb 1
+xh_rb:      resb 1
+xh_hl:      resb 1
+xh_drag:    resb 1
+cb_ctl:     resb 1
+cb_sh:      resb 1
+cb_inj:     resb 1
+cb_on:      resb 1
+cb_rc:      resb 1
+xh_kb:      resb 1
+alignb 4
+cb_lc:      resd 1
+alignb 8
+cb_lt:      resq 1
+alignb 8
+cb_rt:      resq 1
+alignb 4
+xh_sa:      resd 1
+xh_se:      resd 1
+cb_len:     resd 1
+cb_pos:     resd 1
 xh_pattr:   resb 1
 xh_pnew:    resb 1
 xh_up:      resb 1

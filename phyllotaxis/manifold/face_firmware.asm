@@ -278,6 +278,12 @@ tf_prepare:
     cmp  ecx, 256
     jb   .iv
     mov  word [TF_GRAM + 0x413], 639     ; BDA: base memory in KB
+    cmp  dword [rel td_name], 'rfos'     ; mutable rfOS gets its own colours:
+    jne  .npal                           ;   bright white on blue, a light cyan
+    mov  byte [TF_GRAM + 0x4F1], 0xC5    ;   cursor (immutable rfOS: light
+    mov  byte [TF_GRAM + 0x4F2], 0x1F    ;   green on black, a yellow cursor)
+    mov  byte [TF_GRAM + 0x4F3], 0x0B
+.npal:
     mov  byte [rel tf_inn_def], 0
     ; our OS inside it: a fresh copy in its reserved top 64 MB (a fresh face =
     ; a fresh sandbox; a kept face keeps the sandbox's state)
