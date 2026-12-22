@@ -527,6 +527,31 @@ ov_serve:
     je   .wait                           ; and its key repeat) never closes it
     jmp  .close
 .nk:
+    ; a USB keyboard is the local console too (the hatch opened at boot
+    ; used to watch only the 8042, so USB keys did nothing until a PS/2 key
+    ; closed it; fixed in gate8i, carried back to every gate since 7n).
+    ; Every 64 turns: take USB events; a key press closes the hatch and stays
+    ; queued for the shell, releases alone are dropped.
+    inc  dword [rel ov_usbt]
+    test dword [rel ov_usbt], 63
+    jnz  .nu
+    cmp  byte [rel xh_up], 0
+    je   .nu
+    call usb_poll
+    movzx ecx, byte [rel xh_cn]
+    test ecx, ecx
+    jz   .nu
+    lea  rsi, [rel xh_cq]
+.uk:lodsb
+    cmp  al, 0xE0
+    jae  .un
+    test al, 0x80
+    jnz  .un
+    cmp  al, 0x46                        ; Scroll Lock never closes it
+    jne  .close
+.un:loop .uk
+    mov  byte [rel xh_cn], 0             ; only releases/prefixes: dropped
+.nu:
     mov  dx, [0x7FEC]
     test dx, dx
     jz   .nc
@@ -1196,6 +1221,7 @@ ov_bdf:        resd 1
 ov_rxn:        resd 1
 ov_rxi:        resd 1
 ov_idle:       resd 1
+ov_usbt:       resd 1
 ov_told:       resd 1
 ov_txbad:      resd 1
 ov_si:         resd 1
