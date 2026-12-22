@@ -365,6 +365,8 @@ runtime_entry:
     je   .kp_su
     test al, 0x80               ; other releases, E0 prefixes
     jnz  .kp_none
+    cmp  al, 0x58               ; F12: the next picture (view)
+    je   .kp_f12
     cmp  al, 0x3A               ; Caps Lock: toggles letters only
     je   .kp_caps
     ja   .kp_none
@@ -394,6 +396,9 @@ runtime_entry:
 .kp_caps:
     xor  byte [.kbd_caps], 1
     jmp  .kp_none
+.kp_f12:
+    mov  eax, 0x84
+    jmp  .kp_x
 .kp_sd:
     mov  byte [.kbd_shift], 1
     jmp  .kp_none
@@ -999,6 +1004,8 @@ runtime_entry:
     je   .sh_pgup
     cmp  al, 0x83
     je   .sh_pgdn
+    cmp  al, 0x84
+    je   .sh_f12
     cmp  qword [.vga_off], 0     ; any other key: back to the live screen
     je   .sh_rk
     call .sb_live
@@ -1040,6 +1047,41 @@ runtime_entry:
 .sh_pgdn:
     call .sb_down
     jmp  .sh_read
+.sh_f12:                        ; F12: the payload's `view` (the next picture),
+    call .sub_present           ;   then the prompt and the half-typed line again
+    jne  .sh_read
+    cmp  qword [SUB_BASE+48], 0 ; a face holds the shell: its keys, not ours
+    jne  .sh_read
+    push rdi
+    push rcx
+    mov  al, 13
+    call .com1_send
+    mov  al, 10
+    call .com1_send
+    mov  rsi, .sh_view_s
+    call [SUB_BASE+16]
+    mov  rsi, .sh_prompt
+    cmp  qword [SUB_BASE+56], 0
+    je   .sh_f12p
+    mov  rsi, [SUB_BASE+56]
+.sh_f12p:
+    call .com1_str
+    pop  rcx
+    pop  rdi
+    push rcx
+    mov  rsi, .sh_buf
+.sh_f12l:
+    test rcx, rcx
+    jz   .sh_f12d
+    mov  al, [rsi]
+    call .com1_send
+    inc  rsi
+    dec  rcx
+    jmp  .sh_f12l
+.sh_f12d:
+    pop  rcx
+    jmp  .sh_read
+.sh_view_s db 'view',0
 .sh_up:
     mov  rax, [.hist_pos]
     cmp  rax, [.hist_n]
@@ -1960,8 +2002,17 @@ runtime_entry:
     call .sh_strcmp_word
     test eax, eax
     jz   .cmd_help_no
+    call .sub_present           ; the payload's help is a tree (help <topic>)
+    jne  .cmd_help_flat
+    push rsi
+    call [SUB_BASE+16]
+    pop  rsi
+    cmp  eax, 1
+    je   .cmd_help_done
+.cmd_help_flat:
     mov  rsi, .sh_help_text
     call .com1_str
+.cmd_help_done:
     mov  eax, 1
     ret
 .cmd_help_no:

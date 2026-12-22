@@ -1063,6 +1063,47 @@ tf_view:                                 ; copy the cells that changed
     jnz  .c
 .x: ret
 
+; view [console|templeos]: which picture the screen shows. With no word, the
+; next one: the console, then each face that has a screen (TempleOS now; the
+; next faces join this list), then the console again. F12 at the console runs
+; `view`. The face keeps running where it was; only the picture changes.
+view_cmd:
+    add  rsi, 4
+.sp:cmp  byte [rsi], ' '
+    jne  .w
+    inc  rsi
+    jmp  .sp
+.w: cmp  dword [rsi], 'cons'
+    je   .con
+    cmp  dword [rsi], 'temp'
+    je   .tem
+    cmp  byte [0x4F0], TF_VIEW_ROWS      ; no word: the next picture
+    je   .con
+.tem:
+    cmp  byte [rel vx_alive], 0
+    je   .none
+    call tf_view_on
+    call tf_view
+    lea  rsi, [rel vw_m_tem]
+    jmp  sub_puts
+.con:
+    cmp  byte [0x4F0], TF_VIEW_ROWS
+    jne  .c1
+    call tf_view_off                     ; the face's rows cleared, the console
+    mov  edi, 0xB8000                    ;   gets the whole screen
+    mov  eax, 0x07200720
+    mov  ecx, TF_VIEW_ROWS * 80 / 2
+    rep  stosd
+.c1:lea  rsi, [rel vw_m_con]
+    jmp  sub_puts
+.none:
+    lea  rsi, [rel vw_m_none]
+    jmp  sub_puts
+
+vw_m_con:  db "[view] the console (F12: the next face)",10,0
+vw_m_tem:  db "[view] TempleOS above, the console below (F12: the console)",10,0
+vw_m_none: db "[view] the console; no face with a screen is running ('moire templeos' starts one)",10,0
+
 ; one status line per command; the whole report only for 'screen'
 tf_status:
     lea  rsi, [rel tf_s_at]

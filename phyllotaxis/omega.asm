@@ -713,6 +713,39 @@ sub_boot:
     pop  rbx
     ret
 
+; help [topic]: the commands as a tree, one branch at a time
+sub_help:
+    push rbx
+    add  rsi, 4
+.sp:cmp  byte [rsi], ' '
+    jne  .w
+    inc  rsi
+    jmp  .sp
+.w: cmp  byte [rsi], 0
+    je   .top
+    lea  rbx, [rel hp_tab]
+.l: mov  rdi, [rbx]
+    test rdi, rdi
+    jz   .unk
+    call sub_word
+    test eax, eax
+    jnz  .hit
+    add  rbx, 16
+    jmp  .l
+.hit:
+    mov  rsi, [rbx + 8]
+    call sub_puts
+    pop  rbx
+    ret
+.unk:
+    lea  rsi, [rel hp_unk]
+    call sub_puts
+.top:
+    lea  rsi, [rel hp_top]
+    call sub_puts
+    pop  rbx
+    ret
+
 ; sub_dispatch: rsi = shell line. eax = 1 if it was a substrate command.
 ;   ring | f4096 | lattice | flash | substrate
 sub_dispatch:
@@ -739,7 +772,21 @@ sub_dispatch:
     mov  eax, 1
     jmp  .done
 .fw:
+    lea  rdi, [rel c_view]
+    call sub_word
+    test eax, eax
+    jz   .fvw
+    call view_cmd
+    jmp  .done
+.fvw:
 %endif
+    lea  rdi, [rel c_help]
+    call sub_word
+    test eax, eax
+    jz   .fhp
+    call sub_help
+    jmp  .done
+.fhp:
     lea  rdi, [rel c_hw]
     call sub_word
     test eax, eax
@@ -1182,6 +1229,85 @@ c_rf:        db "rf",0
 c_say:       db "say",0
 c_tunnel:    db "tunnel",0
 c_hear:      db "hear",0
+c_help:      db "help",0
+c_view:      db "view",0
+    align 8, db 0
+hp_tab:      dq hp_n_faces, hp_faces, hp_n_disks, hp_disks, hp_n_hw, hp_hw
+             dq hp_n_hatch, hp_hatch, hp_n_lat, hp_lat, hp_n_radio, hp_radio
+             dq hp_n_keys, hp_keys, hp_n_con, hp_con, 0, 0
+hp_n_faces:  db "faces",0
+hp_n_disks:  db "disks",0
+hp_n_hw:     db "hardware",0
+hp_n_hatch:  db "hatch",0
+hp_n_lat:    db "lattice",0
+hp_n_radio:  db "radio",0
+hp_n_keys:   db "keys",0
+hp_n_con:    db "console",0
+hp_unk:      db "no such branch",10,0
+hp_top:      db "help <branch> shows one branch:",10
+             db "  faces     moire templeos ..., view (F12), c64, alpine, world, face",10
+             db "  disks     disk, sql, identity, ls, cat, sectors, exec",10
+             db "  hardware  hw, usb, cores, info, dna, nic, uart, audio, vmx",10
+             db "  hatch     overlord: the cable to this machine",10
+             db "  lattice   omega, tick, ring, f4096, field, lattice, flash, genome, substrate",10
+             db "  radio     rf, say, hear, tunnel, zchg://, hdgl://, boot",10
+             db "  keys      seal, unseal, attest, cap, advance",10
+             db "  console   reboot, halt, cls, history, arrows, PgUp/PgDn, F12",10,0
+hp_faces:    db "faces: other operating systems, each a moire of the lattice",10
+             db "  moire templeos [N]            run TempleOS N rounds (it is kept between lines)",10
+             db "  moire templeos new            start it over",10
+             db "  moire templeos type <text>    type to it, then run 600 rounds",10
+             db "  moire templeos screen         its screen and what it is doing",10
+             db "  moire templeos live           this keyboard and mouse are its; Scroll Lock gives them back",10
+             db "  moire templeos off            the whole screen back to the console",10
+             db "  moire templeos save|restore   the session to the stick, and back after a reboot",10
+             db "  moire templeos disk [check|trace [clear]|last|box|reset]   its C: in HDGL-SQL",10
+             db "  moire templeos inner <cmd>    this OS inside TempleOS runs cmd",10
+             db "  view [console|templeos]       which picture the screen shows; F12 = the next one",10
+             db "  c64 | alpine                  enter that face (exit leaves)",10
+             db "  world                         places and their private faces (n s e w look map get inv talk)",10
+             db "  face [settle]                 face status / settle to the LOCK edge",10,0
+hp_disks:    db "disks:",10
+             db "  disk [check N]       every disk one storage transform: USB stick, SATA",10
+             db "  sql open <secret>|put|get|del|begin|end|stat|close|<SQL>   the HDGL-SQL store",10
+             db "  identity             the immutable volume as one string (hdgl://omega)",10
+             db "  ls | sectors         disk layout",10
+             db "  cat S                hex dump of sector S",10
+             db "  exec S               load and run sector S",10,0
+hp_hw:       db "hardware: all of it one lattice",10
+             db "  hw [claim|release kbd]   census, Omega, claims",10
+             db "  usb [watch]              keyboards, mice, the stick",10
+             db "  cores                    every core more steps of the one Omega",10
+             db "  info | dna               cpu/mem/pci and mode | the hardware genome",10
+             db "  nic | uart               router NICs | serial ports",10
+             db "  audio                    the soundcard, its HDA codec walked",10
+             db "  vmx                      VT-x on this CPU",10,0
+hp_hatch:    db "hatch: Overlord, the cable to this machine (EtherType 0x88B5)",10
+             db "  overlord                 open it (any local key closes it)",10
+             db "  overlord last            what it was doing at the last reset",10
+             db "  overlord disk            the disk path it uses, tested here",10
+             db "  overlord seal <secret>   only frames tagged with the secret obeyed (seal off opens it)",10,0
+hp_lat:      db "lattice:",10
+             db "  omega [N] | tick | dn | aphase | ps | uptime | wave | phi",10
+             db "  strand N | glyph N S | tree | b4096 N | xform N",10
+             db "  ring | f4096 | field | lattice | flash   one layer's check",10
+             db "  genome [h|hw]            the L5 basin settled, GENOME64",10
+             db "  substrate                all layer checks",10
+             db "  reset                    run the boot sequence again",10,0
+hp_radio:    db "radio and names:",10
+             db "  rf cal|send|get|loop|regs                 the ladder modem (rf help)",10
+             db "  say <words> | say key <secret> | say loop <words> | hear [secs] [mic]",10
+             db "  tunnel serve [n] | tunnel name <name> <value> | tunnel mic | tunnel loop <url>",10
+             db "  zchg://<name> | hdgl://genome|lattice|field|ring|flash|omega",10
+             db "  boot [N]                                  phi-bridge, then chainload drive N",10,0
+hp_keys:     db "keys:",10
+             db "  seal <msg> | unseal <hex>       seal (AEAD) / open (constant time)",10
+             db "  attest | cap <name> | advance   PCR chain step | capability token | entropy ratchet",10,0
+hp_con:      db "console:",10
+             db "  reboot | halt | cls | history",10
+             db "  arrow up/down     recall commands",10
+             db "  PgUp/PgDn         scroll back",10
+             db "  F12               the next picture: the console, then each face with a screen",10,0
 %ifdef HDGL_INNER
 section .data
 inner_init:  db 0
