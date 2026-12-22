@@ -501,9 +501,9 @@ sn_m_test:   db "[temple] test: both pattern pages came back",10,0
 sn_m_nosnap: db "[temple] no saved session on this stick",10,0
 sn_m_noiso:  db "[temple] restored, but the TempleOS volume could not be read: not run",10,0
 
+sn_map      equ 0x0E460000               ; the page map, out of low memory
+                                         ;   (cleared or read before each use)
 section .bss
-alignb 8
-sn_map:     resb SN_MAPB
 alignb 8
 sn_st:      resq 4                  ; the snapshot keeps its own sponge (bk_name uses zh_st)
 sn_tag:     resb 16

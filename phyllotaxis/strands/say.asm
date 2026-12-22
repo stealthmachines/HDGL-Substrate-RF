@@ -226,6 +226,15 @@ say_rx:
     jmp  .o
 .oe:mov  byte [rdi + rcx], 0
     mov  byte [rel say_got], 1
+%ifdef HDGL_METAL
+%ifndef NO_OVERLORD
+    cmp  word [rel say_plain + 1], 0x5701 ; a world beacon: where someone is
+    jne  .ow
+    call wd_seen
+    jmp  .done
+.ow:
+%endif
+%endif
     cmp  byte [rel say_quiet], 0
     jne  .done
     lea  rsi, [rel say_m_from]

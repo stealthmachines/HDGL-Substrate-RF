@@ -11,6 +11,8 @@ SUB_SECTORS := 288
 SQL_LBA     := 2048
 INNER_LBA   := 1024
 INNER_SECTORS := 128
+WORLD_LBA   := 1152
+WORLD_SECTORS := 64
 IMG_SECTORS := 81920
 
 all: $(B)/hdgl_substrate_rf.img $(B)/substrate_standalone $(B)/substrate_linked
@@ -30,6 +32,13 @@ $(B)/inner.bin: $(PH)/omega.asm $(SRC) | $(B)
 	$(NASM) -f bin -w-other -DHDGL_INNER -DSTRAND_MASK=0x40 $(INC) $< -o $@
 	@sz=$$(stat -c %s $@); max=$$(( $(INNER_SECTORS) * 512 )); \
 	  echo "  inner OS $$sz bytes (room $$max)"; test $$sz -le $$max
+
+# ── the world's Ark (his Monolith VI as data, from tools/world/gen_world_ark.py):
+#    read at `world` from WORLD_LBA into 0x0E400000 (world.asm WORLD_LBA/SEC)
+$(B)/world.bin: $(PH)/manifold/world_ark.asm | $(B)
+	$(NASM) -f bin $< -o $@
+	@sz=$$(stat -c %s $@); max=$$(( $(WORLD_SECTORS) * 512 )); \
+	  echo "  world $$sz bytes (room $$max)"; test $$sz -le $$max
 
 # ── hosted proofs (no libc: ld only) ─────────────────────────────────────
 $(B)/substrate_standalone: $(PH)/omega.asm $(PH)/core/hdgl.asm | $(B)
@@ -59,7 +68,7 @@ $(B)/BOOTX64.EFI: boot/hdgl_uefi_stub.asm | $(B)
 #       | LBA256.. substrate payload | LBA1024.. inner OS (runs inside TempleOS)
 #       | LBA2048.. HDGL-SQL module
 #       | LBA4096..77831 HDGL-SQL strands + signs.hdgl | 40 MB total
-$(B)/hdgl_substrate_rf.img: $(B)/mbr.bin $(B)/stage2.bin $(B)/runtime64.bin $(B)/substrate.bin $(B)/hdgl_store.bin $(B)/BOOTX64.EFI $(B)/inner.bin glyphs/hdgl_firmware.hdgl
+$(B)/hdgl_substrate_rf.img: $(B)/mbr.bin $(B)/stage2.bin $(B)/runtime64.bin $(B)/substrate.bin $(B)/hdgl_store.bin $(B)/BOOTX64.EFI $(B)/inner.bin $(B)/world.bin glyphs/hdgl_firmware.hdgl
 	dd if=/dev/zero bs=512 count=$(IMG_SECTORS) of=$@ 2>/dev/null
 	dd if=$(B)/mbr.bin       bs=512 seek=0  conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/stage2.bin    bs=512 seek=1  conv=notrunc of=$@ 2>/dev/null
@@ -67,6 +76,7 @@ $(B)/hdgl_substrate_rf.img: $(B)/mbr.bin $(B)/stage2.bin $(B)/runtime64.bin $(B)
 	dd if=glyphs/hdgl_firmware.hdgl bs=512 seek=66 conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/substrate.bin bs=512 seek=$(SUB_LBA) conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/inner.bin     bs=512 seek=$(INNER_LBA) conv=notrunc of=$@ 2>/dev/null
+	dd if=$(B)/world.bin     bs=512 seek=$(WORLD_LBA) conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/hdgl_store.bin bs=512 seek=$(SQL_LBA) conv=notrunc of=$@ 2>/dev/null
 	@echo "  image: $@"
 

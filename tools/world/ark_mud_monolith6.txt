@@ -1,0 +1,1334 @@
+Complete Monolith VI Script (`ark_mud.py`)
+Save this over `ark_mud.py` and run `python ark_mud.py` (multi-user Telnet server on port `4000`) or `python ark_mud.py --local` (single-user terminal mode).
+python
+
+```
+#!/usr/bin/env python3
+"""
+NOAH'S ARK MUD — MONOLITH VI (STAND-ALONE USERS + AUTONOMOUS KJV HOUSEHOLD NPCs)
+- Derived exclusively from KJV Genesis 6-8, Leviticus 11, Deuteronomy 14, and KJV prayer/fauna texts.
+- 1 Stall (Room) per Male/Female Pair across all 47 named KJV species (113 stalls + 5 hubs = 118 rooms).
+- Users are stand-alone visitors/helpers; all 8 KJV souls (Noah, his wife, Shem, Ham, Japheth, and their wives)
+  remain strictly autonomous NPCs who timely feed every stall and keep KJV-literal prayer & worship rituals.
+- Standard-library only, multi-user asyncio TCP/Telnet server + local terminal mode.
+"""
+
+import argparse
+import asyncio
+import json
+from collections import deque
+from dataclasses import dataclass, field, asdict
+from enum import Enum
+from typing import Dict, List, Optional, Set
+
+
+class ArkStory(str, Enum):
+    LOWER = "lower_story"
+    SECOND = "second_story"
+    THIRD = "third_story"
+
+
+class FloodPhase(str, Enum):
+    BOARDING = "pre_flood_boarding"              # Genesis 7:1-15
+    SHUT_IN = "the_lord_shut_him_in"             # Genesis 7:16
+    RAIN_FORTY_DAYS = "forty_days_rain"          # Genesis 7:17
+    WATERS_PREVAILING = "waters_prevailing_150"  # Genesis 7:24
+    RESTING_ARARAT = "resting_on_ararat"         # Genesis 8:4
+    WINDOW_OPENED = "window_opened_birds"        # Genesis 8:6-12
+    UNCOVERED_DRY = "covering_removed_dry"       # Genesis 8:13-20
+
+
+PHASE_ORDER = [
+    FloodPhase.BOARDING,
+    FloodPhase.SHUT_IN,
+    FloodPhase.RAIN_FORTY_DAYS,
+    FloodPhase.WATERS_PREVAILING,
+    FloodPhase.RESTING_ARARAT,
+    FloodPhase.WINDOW_OPENED,
+    FloodPhase.UNCOVERED_DRY,
+]
+
+
+# KJV-attested foodstuffs stored under "all food that is eaten" (Genesis 6:21)
+KJV_PROVISION_TYPES: Dict[str, Dict[str, object]] = {
+    "grass_and_herbs": {
+        "label": "Grass and Herbs for Cattle",
+        "kjv_ref": "Genesis 1:30, 6:21; Psalm 104:14",
+        "description": "Dried grass for the cattle and herb of the field gathered for every beast of the earth.",
+        "feeds_categories": ["clean_beasts", "unclean_beasts"],
+    },
+    "corn_and_barley": {
+        "label": "Corn, Wheat, and Barley",
+        "kjv_ref": "Genesis 6:21, 41:49; Judges 19:19",
+        "description": "Winnowed corn, wheat, and barley stored in measures for the fowls of the air.",
+        "feeds_categories": ["clean_fowls", "unclean_fowls"],
+    },
+    "green_herb": {
+        "label": "Every Green Herb for Meat",
+        "kjv_ref": "Genesis 1:30, 6:21",
+        "description": "Tender green herbs and leaves gathered for every thing that creepeth upon the earth.",
+        "feeds_categories": ["creeping_things_unclean", "flying_creeping_things_clean"],
+    },
+    "figs_and_raisins": {
+        "label": "Cakes of Figs and Clusters of Raisins",
+        "kjv_ref": "Genesis 6:21; 1 Samuel 25:18",
+        "description": "Pressed cakes of figs and dried clusters of raisins laid up for the household.",
+        "feeds_categories": [],
+    },
+    "oil_and_honey": {
+        "label": "Olive Oil and Honey",
+        "kjv_ref": "Genesis 6:21, 43:11; Deuteronomy 8:8",
+        "description": "Vessels of pure olive oil and wild honey sealed for Noah and his sons.",
+        "feeds_categories": [],
+    },
+    "bread_and_milk": {
+        "label": "Parched Corn, Bread, and Goats' Milk",
+        "kjv_ref": "Genesis 6:21, 18:5; Proverbs 27:27",
+        "description": "Sustenance of parched corn, bread, and milk for the eight souls aboard.",
+        "feeds_categories": [],
+    },
+}
+
+
+# KJV-literal prayers and worship utterances spoken by the 8 household NPCs
+KJV_PRAYER_LITURGY: Dict[FloodPhase, List[tuple[str, str]]] = {
+    FloodPhase.BOARDING: [
+        ("Noah", "According to all that God commanded me, so have I done; for the LORD hath said, Come thou and all thy house into the ark (Genesis 6:22, 7:1)."),
+        ("Noah's wife", "Blessed be the LORD God, before whom Noah walked as a just man and perfect in his generations (Genesis 6:9)."),
+    ],
+    FloodPhase.SHUT_IN: [
+        ("Noah", "The LORD hath shut us in; our help is in the name of the LORD, who made heaven and earth (Genesis 7:16; Psalm 124:8)."),
+        ("Shem", "With thee hath God established his covenant, that thou and thy sons, and thy wife, and thy sons' wives be kept alive (Genesis 6:18)."),
+    ],
+    FloodPhase.RAIN_FORTY_DAYS: [
+        ("Noah", "Save me, O God; for the waters are come in unto my soul, yet the LORD sitteth upon the flood; yea, the LORD sitteth King for ever (Psalm 69:1, 29:10)."),
+        ("Ham", "The floods have lifted up, O LORD, the floods have lifted up their voice; the LORD on high is mightier than the noise of many waters (Psalm 93:3-4)."),
+        ("Japheth", "He commandeth and raiseth the stormy wind, yet we cry unto the LORD in our trouble, and he bringeth us out of our distresses (Psalm 107:25, 28)."),
+    ],
+    FloodPhase.WATERS_PREVAILING: [
+        ("Noah", "Thou, LORD, preservest man and beast; how excellent is thy lovingkindness, O God! (Psalm 36:6-7)."),
+        ("Shem's wife", "The eyes of all wait upon thee; and thou givest them their meat in due season (Psalm 145:15)."),
+        ("Ham's wife", "God remembered Noah, and every living thing, and all the cattle that was with him in the ark (Genesis 8:1)."),
+    ],
+    FloodPhase.RESTING_ARARAT: [
+        ("Noah", "Thou makest the storm a calm, so that the waves thereof are still; the ark resteth upon the mountains of Ararat (Psalm 107:29; Genesis 8:4)."),
+        ("Japheth's wife", "Praise the LORD for his goodness, and for his wonderful works to the children of men! (Psalm 107:31)."),
+    ],
+    FloodPhase.WINDOW_OPENED: [
+        ("Noah", "At the end of forty days we open the window of the ark which was made, waiting upon the LORD until the waters be dried up from off the earth (Genesis 8:6-7)."),
+        ("Shem", "O LORD, how manifold are thy works! in wisdom hast thou made them all: the earth is full of thy riches (Psalm 104:24)."),
+    ],
+    FloodPhase.UNCOVERED_DRY: [
+        ("Noah", "Noah builded an altar unto the LORD; and took of every clean beast, and of every clean fowl, and offered burnt offerings on the altar (Genesis 8:20)."),
+        ("Noah's wife", "The LORD smelled a sweet savour, and said in his heart, While the earth remaineth, seedtime and harvest, and cold and heat, and summer and winter, and day and night shall not cease (Genesis 8:21-22)."),
+    ],
+}
+
+
+# Strictly KJV-attested species traits, anatomy, and behaviors
+KJV_SPECIES_LORE: Dict[str, Dict[str, str]] = {
+    "ox": {
+        "trait": "a clean beast that parteth the hoof, is clovenfooted, and cheweth the cud",
+        "behavior": "standing heavy and patient upon the pitch-sealed gopher wood, lowing softly as it cheweth the cud",
+        "verse": "Deuteronomy 14:4, 6; Job 6:5",
+    },
+    "sheep": {
+        "trait": "a clean beast of the flock, clovenfooted and chewing the cud",
+        "behavior": "resting close together in thick fleece, bleating quietly in the dim interior",
+        "verse": "Deuteronomy 14:4, 6; 1 Samuel 15:14",
+    },
+    "goat": {
+        "trait": "a clean beast that divideth the hoof and cheweth the cud",
+        "behavior": "treading sure-footed against the pitch-coated planks, attentive to every sound along the passage",
+        "verse": "Deuteronomy 14:4, 6; Proverbs 30:31",
+    },
+    "hart": {
+        "trait": "a clean beast of the field, clovenfooted and chewing the cud",
+        "behavior": "bearing branching horns in stillness, breathing steadily in the scent of gopher wood and pitch",
+        "verse": "Deuteronomy 14:5-6; Psalm 42:1",
+    },
+    "roebuck": {
+        "trait": "a clean beast that parteth the hoof and cheweth the cud",
+        "behavior": "poised lightly upon slender cloven hooves, ears turning toward footsteps in the lower story",
+        "verse": "Deuteronomy 14:5-6; 2 Samuel 2:18",
+    },
+    "fallow deer": {
+        "trait": "a clean beast, clovenfooted and chewing the cud",
+        "behavior": "lying quiet upon the pitched floor, chewing the cud in unhurried rhythm",
+        "verse": "Deuteronomy 14:5-6; 1 Kings 4:23",
+    },
+    "wild goat": {
+        "trait": "a clean beast of the high hills, clovenfooted and chewing the cud",
+        "behavior": "standing alert with curved horns set back, steady against the motion of the waters",
+        "verse": "Deuteronomy 14:5-6; Job 39:1; Psalm 104:18",
+    },
+    "pygarg": {
+        "trait": "a clean beast numbered among them that part the hoof and chew the cud",
+        "behavior": "resting side by side within the gopher wood enclosure, chewing the cud in calm silence",
+        "verse": "Deuteronomy 14:5-6",
+    },
+    "wild ox": {
+        "trait": "a clean beast of great strength, clovenfooted and chewing the cud",
+        "behavior": "bowing a broad neck within the pitched stall, breathing deep and slow",
+        "verse": "Deuteronomy 14:5-6; Isaiah 51:20",
+    },
+    "chamois": {
+        "trait": "a clean beast that divideth the hoof and cheweth the cud",
+        "behavior": "stepping cleanly across the pitched timber floor, watchful and unshaken",
+        "verse": "Deuteronomy 14:5-6",
+    },
+    "camel": {
+        "trait": "an unclean beast because he cheweth the cud, but divideth not the hoof",
+        "behavior": "kneeling tall with folded limbs upon the pitched deck, chewing the cud slowly",
+        "verse": "Deuteronomy 14:7; Genesis 24:11",
+    },
+    "hare": {
+        "trait": "an unclean beast because he cheweth the cud, but divideth not the hoof",
+        "behavior": "crouching low with long ears laid back against the gopher wood wall",
+        "verse": "Deuteronomy 14:7; Leviticus 11:6",
+    },
+    "coney": {
+        "trait": "an unclean beast that cheweth the cud, but divideth not the hoof; one of the feeble folk that make their houses in the rocks",
+        "behavior": "huddling close in the corner of the pitch-sealed room, quick-eyed and quiet",
+        "verse": "Deuteronomy 14:7; Proverbs 30:26",
+    },
+    "swine": {
+        "trait": "an unclean beast because it divideth the hoof, yet cheweth not the cud",
+        "behavior": "rooting along the pitched gopher wood planks with low grunts",
+        "verse": "Deuteronomy 14:8; Leviticus 11:7",
+    },
+    "weasel": {
+        "trait": "an unclean creeping thing that creepeth upon the earth",
+        "behavior": "darting low along the pitch-coated seams of the gopher wood partition",
+        "verse": "Leviticus 11:29",
+    },
+    "mouse": {
+        "trait": "an unclean creeping thing that creepeth upon the earth",
+        "behavior": "rustling quietly near the corner of the stall, whiskers trembling in the dim light",
+        "verse": "Leviticus 11:29; Isaiah 66:17",
+    },
+    "tortoise": {
+        "trait": "an unclean creeping thing after his kind",
+        "behavior": "resting heavy-shelled and motionless upon the pitched gopher wood floor",
+        "verse": "Leviticus 11:29",
+    },
+    "ferret": {
+        "trait": "an unclean creeping thing that creepeth upon the earth",
+        "behavior": "pacing lithely along the pitched timber wall, nose lifted to the air",
+        "verse": "Leviticus 11:30",
+    },
+    "chameleon": {
+        "trait": "an unclean creeping thing after his kind",
+        "behavior": "clinging still to a rough-hewn gopher wood beam coated in dark pitch",
+        "verse": "Leviticus 11:30",
+    },
+    "lizard": {
+        "trait": "an unclean creeping thing after his kind",
+        "behavior": "lying flat against the pitch-sealed wood, unblinking and silent",
+        "verse": "Leviticus 11:30",
+    },
+    "snail": {
+        "trait": "an unclean creeping thing that creepeth upon the earth",
+        "behavior": "creeping slowly across the dark pitch lining the lower wall",
+        "verse": "Leviticus 11:30; Psalm 58:8",
+    },
+    "mole": {
+        "trait": "an unclean creeping thing that creepeth upon the earth",
+        "behavior": "burrowing into the dry litter piled atop the pitched gopher wood floor",
+        "verse": "Leviticus 11:30; Isaiah 2:20",
+    },
+    "locust": {
+        "trait": "a clean flying creeping thing that goeth upon all four, having legs above its feet to leap withal upon the earth",
+        "behavior": "resting on bent leaping legs upon the gopher wood lattice, wings folded neatly",
+        "verse": "Leviticus 11:21-22; Proverbs 30:27",
+    },
+    "bald locust": {
+        "trait": "a clean flying creeping thing after his kind, having legs above its feet to leap withal",
+        "behavior": "perched motionless along the pitched partition with long hind legs poised",
+        "verse": "Leviticus 11:21-22",
+    },
+    "beetle": {
+        "trait": "a clean flying creeping thing after his kind, having legs above its feet to leap withal",
+        "behavior": "crawling steadily across the pitch-sealed timber inside the second-story room",
+        "verse": "Leviticus 11:21-22",
+    },
+    "grasshopper": {
+        "trait": "a clean flying creeping thing after his kind, having legs above its feet to leap withal",
+        "behavior": "springing lightly from beam to beam within the enclosed gopher wood stall",
+        "verse": "Leviticus 11:21-22; Ecclesiastes 12:5",
+    },
+    "dove": {
+        "trait": "a clean fowl of the air, gentle and harmless",
+        "behavior": "perched side by side on a gopher wood roost, mourning softly with a gentle voice",
+        "verse": "Genesis 7:3, 8:8; Isaiah 38:14; Song of Solomon 2:14",
+    },
+    "eagle": {
+        "trait": "an unclean fowl of the air that mounteth up on high and maketh her nest on high",
+        "behavior": "sitting broad-winged upon a high gopher wood perch, keen eyes fixed forward",
+        "verse": "Leviticus 11:13; Job 39:27",
+    },
+    "ossifrage": {
+        "trait": "an unclean fowl held in abomination among the fowls",
+        "behavior": "perched heavy-beaked in the shadows of the third-story rafters",
+        "verse": "Leviticus 11:13; Deuteronomy 14:12",
+    },
+    "ospray": {
+        "trait": "an unclean fowl numbered among the fowls not to be eaten",
+        "behavior": "grasping a pitched gopher wood crossbar with curved talons",
+        "verse": "Leviticus 11:13; Deuteronomy 14:12",
+    },
+    "vulture": {
+        "trait": "an unclean fowl whose eye seeth afar off",
+        "behavior": "hunched quiet upon its perch, turning a bare head toward the passage",
+        "verse": "Leviticus 11:14; Job 28:7",
+    },
+    "kite": {
+        "trait": "an unclean fowl after his kind",
+        "behavior": "resting with long pointed wings folded tight against the gopher wood wall",
+        "verse": "Leviticus 11:14; Deuteronomy 14:13",
+    },
+    "raven": {
+        "trait": "an unclean fowl of black plumage after his kind",
+        "behavior": "hopping restlessly along the pitched perch, croaking harshly toward the upper cubit",
+        "verse": "Genesis 8:7; Leviticus 11:15; Song of Solomon 5:11",
+    },
+    "owl": {
+        "trait": "an unclean fowl of the night and solitary places",
+        "behavior": "sitting wide-eyed and unblinking in the dim third-story gloom",
+        "verse": "Leviticus 11:16; Psalm 102:6",
+    },
+    "night hawk": {
+        "trait": "an unclean fowl numbered among the fowls of abomination",
+        "behavior": "crouching flat along a horizontal gopher wood beam in near-silence",
+        "verse": "Leviticus 11:16; Deuteronomy 14:15",
+    },
+    "cuckow": {
+        "trait": "an unclean fowl forbidden under the law",
+        "behavior": "perched trim and watchful upon a pitched wooden rail",
+        "verse": "Leviticus 11:16; Deuteronomy 14:15",
+    },
+    "hawk": {
+        "trait": "an unclean fowl after his kind that stretcheth her wings toward the south",
+        "behavior": "gripping the gopher wood roost upright with sharp, swift-turning gaze",
+        "verse": "Leviticus 11:16; Job 39:26",
+    },
+    "little owl": {
+        "trait": "an unclean fowl of the desert and waste places",
+        "behavior": "tucked tightly into a dark corner beneath the pitch-sealed ceiling",
+        "verse": "Leviticus 11:17; Psalm 102:6",
+    },
+    "cormorant": {
+        "trait": "an unclean fowl that dwelleth near the waters",
+        "behavior": "standing upright with long neck poised beside its mate on the pitched floor",
+        "verse": "Leviticus 11:17; Isaiah 34:11",
+    },
+    "great owl": {
+        "trait": "an unclean fowl that maketh her nest in the shadow",
+        "behavior": "roosting broad and silent high under the gopher wood timbers",
+        "verse": "Leviticus 11:17; Isaiah 34:15",
+    },
+    "swan": {
+        "trait": "an unclean fowl numbered in Leviticus 11",
+        "behavior": "resting white-feathered with curved neck folded upon the pitched planks",
+        "verse": "Leviticus 11:18; Deuteronomy 14:16",
+    },
+    "pelican": {
+        "trait": "an unclean fowl of the wilderness",
+        "behavior": "sitting heavy-billed and still upon the gopher wood deck",
+        "verse": "Leviticus 11:18; Psalm 102:6",
+    },
+    "gier eagle": {
+        "trait": "an unclean fowl forbidden among the fowls of the air",
+        "behavior": "perched broad-shouldered along the upper timber rail",
+        "verse": "Leviticus 11:18; Deuteronomy 14:17",
+    },
+    "stork": {
+        "trait": "an unclean fowl with mighty wings that knoweth her appointed times",
+        "behavior": "standing tall upon long legs within the gopher wood stall, bill resting downward",
+        "verse": "Leviticus 11:19; Jeremiah 8:7; Zechariah 5:9",
+    },
+    "heron": {
+        "trait": "an unclean fowl after his kind",
+        "behavior": "standing slender and motionless with long neck drawn back",
+        "verse": "Leviticus 11:19; Deuteronomy 14:18",
+    },
+    "lapwing": {
+        "trait": "an unclean fowl numbered among the twenty forbidden fowls",
+        "behavior": "stepping briskly across the pitched timber floor with crested head raised",
+        "verse": "Leviticus 11:19; Deuteronomy 14:18",
+    },
+    "bat": {
+        "trait": "an unclean winged creature numbered at the end of the fowls",
+        "behavior": "hanging head-downward with folded leathern wings from the pitch-coated rafters",
+        "verse": "Leviticus 11:19; Isaiah 2:20",
+    },
+}
+
+
+KJV_FAUNA_REGISTRY = {
+    "clean_beasts": {
+        "pairs_per_kind": 7,
+        "story": ArkStory.LOWER,
+        "hub_id": "lower_hall",
+        "required_food": "grass_and_herbs",
+        "kjv_ref": "Genesis 7:2; Deuteronomy 14:4-6",
+        "species": [
+            "ox", "sheep", "goat", "hart", "roebuck",
+            "fallow deer", "wild goat", "pygarg", "wild ox", "chamois"
+        ],
+    },
+    "unclean_beasts": {
+        "pairs_per_kind": 1,
+        "story": ArkStory.LOWER,
+        "hub_id": "lower_hall",
+        "required_food": "grass_and_herbs",
+        "kjv_ref": "Genesis 7:2; Deuteronomy 14:7-8",
+        "species": [
+            "camel", "hare", "coney", "swine"
+        ],
+    },
+    "creeping_things_unclean": {
+        "pairs_per_kind": 1,
+        "story": ArkStory.SECOND,
+        "hub_id": "second_hall",
+        "required_food": "green_herb",
+        "kjv_ref": "Genesis 6:20, 7:8; Leviticus 11:29-30",
+        "species": [
+            "weasel", "mouse", "tortoise", "ferret",
+            "chameleon", "lizard", "snail", "mole"
+        ],
+    },
+    "flying_creeping_things_clean": {
+        "pairs_per_kind": 1,
+        "story": ArkStory.SECOND,
+        "hub_id": "second_hall",
+        "required_food": "green_herb",
+        "kjv_ref": "Genesis 6:20, 7:8; Leviticus 11:21-22",
+        "species": [
+            "locust", "bald locust", "beetle", "grasshopper"
+        ],
+    },
+    "clean_fowls": {
+        "pairs_per_kind": 7,
+        "story": ArkStory.THIRD,
+        "hub_id": "third_hall",
+        "required_food": "corn_and_barley",
+        "kjv_ref": "Genesis 7:3, 8:8; Deuteronomy 14:11",
+        "species": [
+            "dove"
+        ],
+    },
+    "unclean_fowls": {
+        "pairs_per_kind": 1,
+        "story": ArkStory.THIRD,
+        "hub_id": "third_hall",
+        "required_food": "corn_and_barley",
+        "kjv_ref": "Genesis 7:3, 8:7; Leviticus 11:13-19",
+        "species": [
+            "eagle", "ossifrage", "ospray", "vulture", "kite",
+            "raven", "owl", "night hawk", "cuckow", "hawk",
+            "little owl", "cormorant", "great owl", "swan", "pelican",
+            "gier eagle", "stork", "heron", "lapwing", "bat"
+        ],
+    },
+}
+
+
+@dataclass
+class HouseholdNPC:
+    npc_id: str
+    name: str
+    kjv_ref: str
+    primary_scope: str
+    current_room_id: str = "lower_door_chamber"
+    carried_food: Optional[str] = None
+    carried_count: int = 0
+    target_stall_id: Optional[str] = None
+    stalls_fed_today: int = 0
+    mode: str = "tending"  # "tending" or "prayer"
+    last_action: str = "Standing near the door in the side of the ark."
+
+
+@dataclass
+class PlayerSession:
+    session_id: int
+    player_name: str
+    current_room_id: str = "lower_door_chamber"
+    writer: Optional[asyncio.StreamWriter] = None
+    carried_provisions: Dict[str, int] = field(default_factory=lambda: {k: 0 for k in KJV_PROVISION_TYPES})
+    stalls_helped_today: int = 0
+
+
+@dataclass
+class CreatureEntity:
+    entity_id: str
+    species: str
+    sex: str
+    category: str
+    pair_index: int
+    kjv_ref: str
+
+
+@dataclass
+class Room:
+    room_id: str
+    name: str
+    story: ArkStory
+    kjv_ref: str
+    exits: Dict[str, str] = field(default_factory=dict)
+    creatures: List[CreatureEntity] = field(default_factory=list)
+    features: Dict[str, bool] = field(default_factory=dict)
+    fed_today: bool = False
+    fed_by: Optional[str] = None
+    species_key: Optional[str] = None
+    category_key: Optional[str] = None
+    required_food: Optional[str] = None
+    pair_index: int = 1
+    total_pairs: int = 1
+
+
+class KJVDescriptionGenerator:
+    """Generates rich, state-accurate room and stall descriptions grounded strictly in the KJV."""
+
+    @staticmethod
+    def _atmosphere_clause(phase: FloodPhase, story: ArkStory, window_open: bool, covering_removed: bool) -> str:
+        if phase == FloodPhase.BOARDING:
+            return (
+                "The door in the side of the ark yet standeth open, and living flesh entereth in "
+                "two and two, male and female, as God commanded Noah (Genesis 7:9, 15)."
+            )
+        if phase == FloodPhase.SHUT_IN:
+            return (
+                "The LORD hath shut them in; a solemn stillness settleth over the pitch-sealed gopher wood "
+                "as the seventh day draweth nigh (Genesis 7:10, 16)."
+            )
+        if phase == FloodPhase.RAIN_FORTY_DAYS:
+            if story == ArkStory.THIRD:
+                return (
+                    "Overhead against the covering and the finishing cubit above, the windows of heaven "
+                    "pour down rain forty days and forty nights without ceasing (Genesis 7:11-12)."
+                )
+            return (
+                "Beyond the hull pitched within and without with pitch, all the fountains of the great deep "
+                "are broken up and rain beateth upon the earth forty days and forty nights (Genesis 7:11-12)."
+            )
+        if phase == FloodPhase.WATERS_PREVAILING:
+            return (
+                "The ark is lifted up above the earth and goeth upon the face of the waters, which prevail "
+                "exceedingly upon the earth an hundred and fifty days (Genesis 7:17-18, 24)."
+            )
+        if phase == FloodPhase.RESTING_ARARAT:
+            return (
+                "The fountains of the deep and the windows of heaven are stopped; the vessel resteth firm "
+                "and unmoving upon the mountains of Ararat (Genesis 8:2, 4)."
+            )
+        if phase == FloodPhase.WINDOW_OPENED:
+            if window_open and story == ArkStory.THIRD:
+                return (
+                    "Clear daylight streameth down from the opened window finished in a cubit above, "
+                    "illuminating the gopher wood beams of the third story (Genesis 6:16, 8:6)."
+                )
+            return (
+                "Fresh air from the opened window above filtereth down through the stories as the waters "
+                "are abated from off the earth (Genesis 8:6, 8)."
+            )
+        if covering_removed:
+            return (
+                "The covering of the ark is removed and the face of the ground is dry; daylight floodeth "
+                "the gopher wood timbers as the hour cometh to go forth (Genesis 8:13, 16)."
+            )
+        return "Every timber is wrought of gopher wood and pitched within and without with pitch (Genesis 6:14)."
+
+    @classmethod
+    def render(cls, room: Room, phase: FloodPhase, door_shut: bool, window_open: bool, covering_removed: bool) -> str:
+        atmo = cls._atmosphere_clause(phase, room.story, window_open, covering_removed)
+
+        if room.room_id == "lower_door_chamber":
+            door_state = (
+                "The great door set in the side of the ark is sealed fast—for the LORD shut him in, "
+                "and no hand within can move it (Genesis 6:16, 7:16)."
+                if door_shut
+                else "The single door set in the side of the ark standeth open toward the dry ground (Genesis 6:16, 8:16)."
+            )
+            return (
+                "You stand within the entry chamber of the lower story, enclosed by massive planks of gopher wood "
+                "thickly pitched within and without with pitch (Genesis 6:14, 16). "
+                f"{door_state} {atmo}"
+            )
+
+        if room.room_id == "lower_hall":
+            return (
+                "A long, timbered passage runs through the lower story of the ark, its walls, floor, and overhead beams "
+                "all hewn of gopher wood and coated within and without with dark pitch (Genesis 6:14, 16). "
+                "Seventy-four enclosed rooms branch off this passage, housing the clean beasts by sevens and the "
+                "beasts that are not clean by two, the male and his female (Genesis 7:2). "
+                f"{atmo}"
+            )
+
+        if room.room_id == "second_hall":
+            return (
+                "You stand in the middle tier of the vessel—the second story—framed entirely of gopher wood pitched "
+                "within and without with pitch (Genesis 6:14, 16). Stacked along the timbers are sorted stores of "
+                "'all food that is eaten' (Genesis 6:21): grass and herbs for cattle, corn and barley for fowls, "
+                "green herbs for creeping things, alongside figs, raisins, olive oil, honey, bread, and goats' milk. "
+                "Twelve rooms open off this story for every creeping thing of the earth after his kind (Genesis 6:20, 7:8). "
+                f"{atmo}"
+            )
+
+        if room.room_id == "third_hall":
+            return (
+                "You walk the upper tier—the third story of the ark—where heavy ribs of gopher wood sealed within and "
+                "without with pitch support the roof structure (Genesis 6:14, 16). Twenty-seven rooms line this story "
+                "for the fowls of the air after their kind, while a climb upward leadeth directly to the window "
+                "finished in a cubit above (Genesis 6:16, 7:3, 14). "
+                f"{atmo}"
+            )
+
+        if room.room_id == "third_window_cubit":
+            win_state = (
+                "The window finished in a cubit above standeth open beneath the covering, looking out over the "
+                "wide waters and the tops of the mountains (Genesis 6:16, 8:5-6)."
+                if window_open
+                else "Above you is the window finished in a cubit under the covering of the ark, still closed "
+                     "against the storm without (Genesis 6:16, 8:6, 13)."
+            )
+            return (
+                "At the highest reach of the third story, the pitched gopher wood walls narrow toward the roofline "
+                "(Genesis 6:14, 16). "
+                f"{win_state} {atmo}"
+            )
+
+        species = room.species_key or "beast"
+        lore = KJV_SPECIES_LORE[species]
+        food_info = KJV_PROVISION_TYPES[room.required_food or "grass_and_herbs"]
+        ordinal_words = ["first", "second", "third", "fourth", "fifth", "sixth", "seventh"]
+        pair_ordinal = (
+            f"the {ordinal_words[room.pair_index - 1]} of seven pairs"
+            if room.total_pairs == 7
+            else "the single pair"
+        )
+
+        if len(room.creatures) == 2:
+            occupant_desc = (
+                f"Inside abideth {pair_ordinal} of the {species}—one male and one female, "
+                f"{lore['trait']} ({lore['verse']})—{lore['behavior']}."
+            )
+        elif len(room.creatures) == 1:
+            lone = room.creatures[0]
+            occupant_desc = (
+                f"Only the {lone.sex} {species} remaineth within this stall, its mate having been sent forth "
+                f"through the window of the ark above (Genesis 8:7, 12)."
+            )
+        else:
+            occupant_desc = "This gopher wood stall standeth empty, its pair having gone forth from the ark."
+
+        if len(room.creatures) > 0:
+            if room.fed_today:
+                feeder = room.fed_by or "Noah's household"
+                provision_desc = (
+                    f"A portion of {food_info['label'].lower()} ({food_info['kjv_ref']}) hath been laid before them "
+                    f"today by {feeder}, and they eat in peace."
+                )
+            else:
+                provision_desc = (
+                    f"Their feeding trough is bare; they await their daily portion of {food_info['label'].lower()} "
+                    f"({room.required_food}) from the second story ({food_info['kjv_ref']})."
+                )
+        else:
+            provision_desc = ""
+
+        return (
+            f"An enclosed room in the {room.story.value.replace('_', ' ')}, built of gopher wood and sealed within "
+            f"and without with pitch (Genesis 6:14, 16). "
+            f"{occupant_desc} {provision_desc} {atmo}"
+        ).strip()
+
+
+class NoahsArkWorld:
+    MAX_CARRY_PORTIONS = 12
+    NPC_CARRY_CAPACITY = 8
+    HEARTBEAT_SECONDS = 3.0
+    TICKS_PER_DAY = 90  # Automatic day cycle (~4.5 minutes real time) so animals are always cared for timely
+
+    def __init__(self):
+        self.vessel_specs = {
+            "material": "gopher wood",
+            "coating": "pitched within and without with pitch",
+            "length_cubits": 300,
+            "breadth_cubits": 50,
+            "height_cubits": 30,
+            "stories": 3,
+            "kjv_citation": "Genesis 6:14-16",
+        }
+
+        self.phase: FloodPhase = FloodPhase.BOARDING
+        self.day_count: int = 1
+        self.heartbeat_tick: int = 0
+        self.day_tick: int = 0
+        self.door_shut_by_lord: bool = False
+        self.window_open: bool = False
+        self.covering_removed: bool = False
+        self.altar_built: bool = False
+
+        self.raven_released: bool = False
+        self.dove_flights: int = 0
+        self.dove_status: str = "aboard"
+
+        # Stand-alone, strictly autonomous KJV Household NPCs (cannot be inhabited by users)
+        self.npcs: Dict[str, HouseholdNPC] = {
+            "noah": HouseholdNPC("noah", "Noah", "Genesis 6:9, 7:7", "lower_story"),
+            "noahs_wife": HouseholdNPC("noahs_wife", "Noah's wife", "Genesis 7:7, 7:13", "second_story"),
+            "shem": HouseholdNPC("shem", "Shem", "Genesis 7:7, 7:13", "lower_story"),
+            "shems_wife": HouseholdNPC("shems_wife", "Shem's wife", "Genesis 7:7, 7:13", "second_story"),
+            "ham": HouseholdNPC("ham", "Ham", "Genesis 7:7, 7:13", "lower_story"),
+            "hams_wife": HouseholdNPC("hams_wife", "Ham's wife", "Genesis 7:7, 7:13", "lower_story"),
+            "japheth": HouseholdNPC("japheth", "Japheth", "Genesis 7:7, 7:13", "third_story"),
+            "japheths_wife": HouseholdNPC("japheths_wife", "Japheth's wife", "Genesis 7:7, 7:13", "third_story"),
+        }
+
+        self.sessions: Dict[int, PlayerSession] = {}
+        self._next_session_id: int = 1
+        self._claimed_stalls: Set[str] = set()
+        self._prayer_index: int = 0
+
+        self.rooms: Dict[str, Room] = {}
+        self._build_world()
+
+    def _build_world(self) -> None:
+        self.rooms["lower_door_chamber"] = Room(
+            room_id="lower_door_chamber",
+            name="The Door in the Side of the Ark",
+            story=ArkStory.LOWER,
+            kjv_ref="Genesis 6:14, 6:16, 7:7, 7:13, 7:16",
+            exits={"out": "dry_ground", "in": "lower_hall"},
+            features={"has_side_door": True},
+        )
+
+        self.rooms["lower_hall"] = Room(
+            room_id="lower_hall",
+            name="Lower Story Passage",
+            story=ArkStory.LOWER,
+            kjv_ref="Genesis 6:14, 6:16",
+            exits={"door": "lower_door_chamber", "up": "second_hall"},
+        )
+
+        self.rooms["second_hall"] = Room(
+            room_id="second_hall",
+            name="Second Story Passage and Provision Store",
+            story=ArkStory.SECOND,
+            kjv_ref="Genesis 6:14, 6:16, 6:21",
+            exits={"down": "lower_hall", "up": "third_hall"},
+            features={"has_food_store": True},
+        )
+
+        self.rooms["third_hall"] = Room(
+            room_id="third_hall",
+            name="Third Story Passage",
+            story=ArkStory.THIRD,
+            kjv_ref="Genesis 6:14, 6:16",
+            exits={"down": "second_hall", "window": "third_window_cubit"},
+        )
+
+        self.rooms["third_window_cubit"] = Room(
+            room_id="third_window_cubit",
+            name="The Window Finished in a Cubit Above",
+            story=ArkStory.THIRD,
+            kjv_ref="Genesis 6:16, 8:6-13",
+            exits={"in": "third_hall"},
+            features={"has_upper_window": True, "has_covering": True},
+        )
+
+        for category_key, group in KJV_FAUNA_REGISTRY.items():
+            pairs = group["pairs_per_kind"]
+            story = group["story"]
+            hub_id = group["hub_id"]
+            req_food = group["required_food"]
+            ref = group["kjv_ref"]
+            hub_room = self.rooms[hub_id]
+
+            for species in group["species"]:
+                slug = species.replace(" ", "_")
+                for pair_num in range(1, pairs + 1):
+                    stall_id = f"stall_{slug}_{pair_num}"
+                    exit_key = f"{slug}_{pair_num}" if pairs > 1 else slug
+                    pair_label = f" (Pair {pair_num} of {pairs})" if pairs > 1 else " (Single Pair)"
+
+                    male_entity = CreatureEntity(
+                        entity_id=f"{slug}_{pair_num}_male",
+                        species=species,
+                        sex="male",
+                        category=category_key,
+                        pair_index=pair_num,
+                        kjv_ref=ref,
+                    )
+                    female_entity = CreatureEntity(
+                        entity_id=f"{slug}_{pair_num}_female",
+                        species=species,
+                        sex="female",
+                        category=category_key,
+                        pair_index=pair_num,
+                        kjv_ref=ref,
+                    )
+
+                    self.rooms[stall_id] = Room(
+                        room_id=stall_id,
+                        name=f"Room of the {species.title()}{pair_label}",
+                        story=story,
+                        kjv_ref=ref,
+                        exits={"out": hub_id},
+                        creatures=[male_entity, female_entity],
+                        features={"is_pair_stall": True},
+                        fed_today=False,
+                        species_key=species,
+                        category_key=category_key,
+                        required_food=req_food,
+                        pair_index=pair_num,
+                        total_pairs=pairs,
+                    )
+
+                    hub_room.exits[exit_key] = stall_id
+
+    # --- MULTI-USER MESSAGING & LIVE BROADCASTS ---
+    def _send_to_session(self, session: PlayerSession, text: str) -> None:
+        if session.writer and not session.writer.is_closing():
+            formatted = "\r\n" + text.replace("\n", "\r\n") + "\r\n> "
+            session.writer.write(formatted.encode("utf-8"))
+
+    def broadcast_room(self, room_id: str, message: str, exclude_session_id: Optional[int] = None) -> None:
+        for sid, sess in self.sessions.items():
+            if exclude_session_id is not None and sid == exclude_session_id:
+                continue
+            if sess.current_room_id == room_id:
+                self._send_to_session(sess, f"[Room] {message}")
+
+    def broadcast_all(self, message: str, exclude_session_id: Optional[int] = None) -> None:
+        for sid, sess in self.sessions.items():
+            if exclude_session_id is not None and sid == exclude_session_id:
+                continue
+            self._send_to_session(sess, f"[Ark] {message}")
+
+    # --- PATHFINDING & AUTONOMOUS NPC FEEDING + PRAYER RITUALS ---
+    def _next_step_toward(self, start_id: str, goal_id: str) -> Optional[tuple[str, str]]:
+        if start_id == goal_id:
+            return None
+        queue = deque([(start_id, None)])
+        visited = {start_id}
+
+        while queue:
+            curr, first_step = queue.popleft()
+            room = self.rooms.get(curr)
+            if not room:
+                continue
+            for exit_cmd, dest_id in room.exits.items():
+                if dest_id == "dry_ground" or dest_id in visited:
+                    continue
+                step = first_step if first_step is not None else (exit_cmd, dest_id)
+                if dest_id == goal_id:
+                    return step
+                visited.add(dest_id)
+                queue.append((dest_id, step))
+        return None
+
+    def _move_npc_one_step(self, npc: HouseholdNPC, exit_cmd: str, dest_id: str) -> None:
+        old_room_id = npc.current_room_id
+        self.broadcast_room(old_room_id, f"{npc.name} walks toward {exit_cmd} ({dest_id}).")
+        npc.current_room_id = dest_id
+        self.broadcast_room(dest_id, f"{npc.name} arrives from {old_room_id}.")
+
+    def _trigger_prayer_ritual(self) -> None:
+        liturgy = KJV_PRAYER_LITURGY.get(self.phase, KJV_PRAYER_LITURGY[FloodPhase.WATERS_PREVAILING])
+        speaker_name, prayer_text = liturgy[self._prayer_index % len(liturgy)]
+        self._prayer_index += 1
+
+        prayer_room = "third_window_cubit" if self.window_open else "lower_door_chamber"
+        speaker_npc = next((n for n in self.npcs.values() if n.name == speaker_name), self.npcs["noah"])
+        speaker_npc.mode = "prayer"
+        speaker_npc.last_action = f'Praying: "{prayer_text}"'
+        self.broadcast_room(prayer_room, f'{speaker_name} lifts up a prayer: "{prayer_text}"')
+
+    def _reset_new_day(self, announce: bool = True) -> str:
+        self.day_count += 1
+        self.day_tick = 0
+        self._claimed_stalls.clear()
+        for room in self.rooms.values():
+            if room.features.get("is_pair_stall"):
+                room.fed_today = False
+                room.fed_by = None
+        for npc in self.npcs.values():
+            npc.stalls_fed_today = 0
+            npc.target_stall_id = None
+            npc.mode = "tending"
+        for sess in self.sessions.values():
+            sess.stalls_helped_today = 0
+
+        _, total = self.get_feeding_progress()
+        msg = (
+            f"Day {self.day_count} dawns inside the ark. Noah and his household rise to gather provisions "
+            f"and tend all {total} active stalls (Genesis 6:21, 8:22)."
+        )
+        if announce:
+            self.broadcast_all(msg)
+        return msg
+
+    def step_npc_heartbeat(self) -> None:
+        """Advances the 8 autonomous KJV NPCs through feeding and prayer rituals."""
+        self.heartbeat_tick += 1
+        self.day_tick += 1
+
+        # Automatic timely day rollover so animals are cared for day after day
+        if self.day_tick >= self.TICKS_PER_DAY:
+            # Ensure any remaining unfed stalls are tended timely before the day closes
+            for r in self.rooms.values():
+                if r.features.get("is_pair_stall") and r.creatures and not r.fed_today:
+                    r.fed_today = True
+                    r.fed_by = "Noah's household"
+            self._reset_new_day(announce=True)
+            return
+
+        # Periodic KJV prayer & worship ritual every 10 ticks
+        if self.heartbeat_tick % 10 == 0:
+            self._trigger_prayer_ritual()
+
+        prayer_room = "third_window_cubit" if self.window_open else "lower_door_chamber"
+
+        for npc in self.npcs.values():
+            # Release stale target if already fed by a helpful player or another family member
+            if npc.target_stall_id:
+                t_room = self.rooms.get(npc.target_stall_id)
+                if not t_room or t_room.fed_today or not t_room.creatures:
+                    self._claimed_stalls.discard(npc.target_stall_id)
+                    npc.target_stall_id = None
+
+            # 1. Select an unfed stall in primary scope first, then help with any remaining unfed stall in the ark
+            if not npc.target_stall_id:
+                candidates = [
+                    r for r in self.rooms.values()
+                    if r.features.get("is_pair_stall")
+                    and len(r.creatures) > 0
+                    and not r.fed_today
+                    and r.room_id not in self._claimed_stalls
+                    and r.story.value == npc.primary_scope
+                ]
+                if not candidates:
+                    candidates = [
+                        r for r in self.rooms.values()
+                        if r.features.get("is_pair_stall")
+                        and len(r.creatures) > 0
+                        and not r.fed_today
+                        and r.room_id not in self._claimed_stalls
+                    ]
+
+                if not candidates:
+                    # All stalls fed! Walk to the household gathering place for prayer & thanksgiving
+                    npc.mode = "prayer"
+                    if npc.current_room_id != prayer_room:
+                        step = self._next_step_toward(npc.current_room_id, prayer_room)
+                        if step:
+                            self._move_npc_one_step(npc, step[0], step[1])
+                            npc.last_action = f"Walking to {prayer_room} for household prayer."
+                    else:
+                        npc.last_action = f"Gathered in prayer and thanksgiving at {prayer_room}."
+                    continue
+
+                npc.mode = "tending"
+                chosen = candidates[0]
+                npc.target_stall_id = chosen.room_id
+                self._claimed_stalls.add(chosen.room_id)
+
+            target_stall = self.rooms[npc.target_stall_id]
+            req_food = target_stall.required_food or "grass_and_herbs"
+
+            # 2. Walk to second_hall to draw matching KJV provisions if empty
+            if npc.carried_count <= 0 or npc.carried_food != req_food:
+                if npc.current_room_id != "second_hall":
+                    step = self._next_step_toward(npc.current_room_id, "second_hall")
+                    if step:
+                        self._move_npc_one_step(npc, step[0], step[1])
+                        npc.last_action = f"Walking to second_hall for {req_food}."
+                else:
+                    npc.carried_food = req_food
+                    npc.carried_count = self.NPC_CARRY_CAPACITY
+                    label = KJV_PROVISION_TYPES[req_food]["label"]
+                    msg = f"{npc.name} gathers {self.NPC_CARRY_CAPACITY} portions of {label} ({req_food})."
+                    self.broadcast_room("second_hall", msg)
+                    npc.last_action = msg
+                continue
+
+            # 3. Walk step-by-step toward target stall
+            if npc.current_room_id != target_stall.room_id:
+                step = self._next_step_toward(npc.current_room_id, target_stall.room_id)
+                if step:
+                    self._move_npc_one_step(npc, step[0], step[1])
+                    npc.last_action = f"Carrying {npc.carried_food} toward {target_stall.room_id}."
+                continue
+
+            # 4. Feed the pair inside the stall
+            npc.carried_count -= 1
+            target_stall.fed_today = True
+            target_stall.fed_by = npc.name
+            npc.stalls_fed_today += 1
+            self._claimed_stalls.discard(target_stall.room_id)
+            npc.target_stall_id = None
+
+            food_label = KJV_PROVISION_TYPES[req_food]["label"].lower()
+            names = " and ".join(c.entity_id for c in target_stall.creatures)
+            msg = f"{npc.name} lays {food_label} before {names} in {target_stall.name} (Genesis 6:21)."
+            self.broadcast_room(target_stall.room_id, msg)
+            npc.last_action = msg
+
+    async def heartbeat_loop(self) -> None:
+        while True:
+            await asyncio.sleep(self.HEARTBEAT_SECONDS)
+            self.step_npc_heartbeat()
+
+    # --- STAND-ALONE PLAYER SESSION & COMMANDS ---
+    def register_player(self, player_name: str, writer: Optional[asyncio.StreamWriter] = None) -> PlayerSession:
+        clean_name = player_name.strip() or f"Pilgrim_{self._next_session_id}"
+        # Prevent impersonating the 8 KJV household NPCs
+        if any(clean_name.lower() == n.name.lower() for n in self.npcs.values()):
+            clean_name = f"{clean_name} (Guest)"
+
+        session = PlayerSession(
+            session_id=self._next_session_id,
+            player_name=clean_name,
+            current_room_id="lower_door_chamber",
+            writer=writer,
+        )
+        self._next_session_id += 1
+        self.sessions[session.session_id] = session
+        self.broadcast_room(
+            session.current_room_id,
+            f"{session.player_name} enters the lower door chamber of the ark.",
+            exclude_session_id=session.session_id,
+        )
+        return session
+
+    def unregister_player(self, session: PlayerSession) -> None:
+        self.sessions.pop(session.session_id, None)
+        self.broadcast_room(
+            session.current_room_id,
+            f"{session.player_name} departs from the ark.",
+        )
+
+    def get_room_description(self, room: Room) -> str:
+        return KJVDescriptionGenerator.render(
+            room=room,
+            phase=self.phase,
+            door_shut=self.door_shut_by_lord,
+            window_open=self.window_open,
+            covering_removed=self.covering_removed,
+        )
+
+    def look(self, session: PlayerSession) -> str:
+        room = self.rooms[session.current_room_id]
+        fed_badge = ""
+        if room.features.get("is_pair_stall"):
+            fed_badge = f" | Fed: YES ({room.fed_by})" if room.fed_today else f" | Needs: {room.required_food}"
+
+        lines = [
+            f"\n=== {room.name} [{room.room_id}] ===",
+            f"Story: {room.story.value} | Day: {self.day_count} | Phase: {self.phase.value}{fed_badge}",
+            f"KJV: {room.kjv_ref}",
+            self.get_room_description(room),
+        ]
+
+        present_npcs = [f"{n.name} [{n.mode}]" for n in self.npcs.values() if n.current_room_id == room.room_id]
+        if present_npcs:
+            lines.append("Noah's Household present: " + ", ".join(present_npcs))
+
+        other_players = [
+            s.player_name for s in self.sessions.values()
+            if s.current_room_id == room.room_id and s.session_id != session.session_id
+        ]
+        if other_players:
+            lines.append("Fellow visitors present: " + ", ".join(other_players))
+
+        if room.creatures:
+            lines.append(
+                "Creatures present: "
+                + ", ".join(f"{c.entity_id} ({c.sex} {c.species})" for c in room.creatures)
+            )
+        if room.features.get("has_food_store"):
+            lines.append("Stores available: " + ", ".join(KJV_PROVISION_TYPES.keys()) + " [type 'stores' or 'gather <type>']")
+
+        exit_keys = list(room.exits.keys())
+        if len(exit_keys) > 10:
+            lines.append(f"Exits ({len(exit_keys)} total): {', '.join(exit_keys[:8])} ... [type 'exits' for full list]")
+        else:
+            lines.append("Exits: " + (", ".join(exit_keys) if exit_keys else "None"))
+        return "\n".join(lines)
+
+    def move(self, session: PlayerSession, direction: str) -> str:
+        old_room_id = session.current_room_id
+        room = self.rooms[old_room_id]
+
+        if direction not in room.exits:
+            if old_room_id == "lower_door_chamber" and direction == "out" and self.door_shut_by_lord:
+                return "Genesis 7:16 — And the LORD shut him in. The side door cannot be opened."
+            return f"There is no exit '{direction}' here."
+
+        target = room.exits[direction]
+        if target == "dry_ground":
+            return "You step out through the door in the side of the ark onto dry ground (Genesis 8:16-18)."
+
+        self.broadcast_room(
+            old_room_id,
+            f"{session.player_name} walks toward {direction} ({target}).",
+            exclude_session_id=session.session_id,
+        )
+        session.current_room_id = target
+        self.broadcast_room(
+            target,
+            f"{session.player_name} arrives from {old_room_id}.",
+            exclude_session_id=session.session_id,
+        )
+        return self.look(session)
+
+    def gather_food(self, session: PlayerSession, provision_arg: str = "auto") -> str:
+        room = self.rooms[session.current_room_id]
+        if not room.features.get("has_food_store"):
+            return "You must go to the Second Story Passage (second_hall) where all food that is eaten is gathered (Genesis 6:21)."
+
+        space = self.MAX_CARRY_PORTIONS - sum(session.carried_provisions.values())
+        if space <= 0:
+            return f"Your arms are full ({self.MAX_CARRY_PORTIONS}/{self.MAX_CARRY_PORTIONS} portions)."
+
+        if provision_arg == "auto":
+            needed: Dict[str, int] = {}
+            for r in self.rooms.values():
+                if r.features.get("is_pair_stall") and r.creatures and not r.fed_today and r.required_food:
+                    needed[r.required_food] = needed.get(r.required_food, 0) + 1
+            if not needed:
+                session.carried_provisions["bread_and_milk"] += space
+                return f"Noah's household has already fed every stall today! You gather {space} portions of bread_and_milk."
+
+            taken_summary = []
+            for p_key, count in needed.items():
+                if space <= 0:
+                    break
+                take = min(space, count)
+                session.carried_provisions[p_key] += take
+                space -= take
+                taken_summary.append(f"{take} {p_key}")
+            msg = f"{session.player_name} gathers {', '.join(taken_summary)} to help tend the stalls."
+            self.broadcast_room("second_hall", msg, exclude_session_id=session.session_id)
+            return f"Genesis 6:21 — You gather {', '.join(taken_summary)} from the second-story stores."
+
+        if provision_arg not in KJV_PROVISION_TYPES:
+            return (
+                f"Unknown provision '{provision_arg}'. Available KJV stores: "
+                + ", ".join(KJV_PROVISION_TYPES.keys())
+                + " (or 'gather auto')."
+            )
+
+        session.carried_provisions[provision_arg] += space
+        info = KJV_PROVISION_TYPES[provision_arg]
+        self.broadcast_room(
+            "second_hall",
+            f"{session.player_name} gathers {space} portions of {info['label']}.",
+            exclude_session_id=session.session_id,
+        )
+        return f"Genesis 6:21 — You gather {space} portions of {info['label']} ({provision_arg}) [{info['kjv_ref']}]."
+
+    def feed_stall(self, session: PlayerSession) -> str:
+        room = self.rooms[session.current_room_id]
+        if not room.features.get("is_pair_stall"):
+            return "There is no animal pair housed in this passage. Enter a pair-stall to help feed its occupants."
+        if not room.creatures:
+            return "This stall is empty; its occupant has gone forth from the window of the ark (Genesis 8:7, 8:12)."
+        if room.fed_today:
+            return f"The pair in {room.name} has already been tended today by {room.fed_by}."
+
+        req = room.required_food or "grass_and_herbs"
+        if session.carried_provisions.get(req, 0) <= 0:
+            food_label = KJV_PROVISION_TYPES[req]["label"]
+            return (
+                f"These creatures require {food_label} ({req}). Go to second_hall and run "
+                f"'gather {req}' or 'gather auto' (Genesis 6:21)."
+            )
+
+        session.carried_provisions[req] -= 1
+        room.fed_today = True
+        room.fed_by = f"{session.player_name} (helping Noah's household)"
+        session.stalls_helped_today += 1
+        self._claimed_stalls.discard(room.room_id)
+
+        fed_count, total_active = self.get_feeding_progress()
+        names = " and ".join(c.entity_id for c in room.creatures)
+        food_label = KJV_PROVISION_TYPES[req]["label"].lower()
+        self.broadcast_room(
+            room.room_id,
+            f"{session.player_name} helps lay {food_label} before {names}.",
+            exclude_session_id=session.session_id,
+        )
+        return (
+            f"Genesis 6:21 — You help lay {food_label} before {names} in {room.name}. "
+            f"[Daily progress: {fed_count}/{total_active} stalls fed]"
+        )
+
+    def pray_with_household(self, session: PlayerSession) -> str:
+        liturgy = KJV_PRAYER_LITURGY.get(self.phase, KJV_PRAYER_LITURGY[FloodPhase.WATERS_PREVAILING])
+        speaker_name, prayer_text = liturgy[self._prayer_index % len(liturgy)]
+        self._prayer_index += 1
+        self.broadcast_room(
+            session.current_room_id,
+            f'{session.player_name} joins in KJV prayer: "{prayer_text}"',
+            exclude_session
+```
+
+Use code with caution.
+_id=session.session_id,
+)
+return f'You bow in prayer ({speaker_name}'s watch): "{prayer_text}"'
+def household_report(self) -> str: lines = [f"=== Noah's Household (8 Autonomous KJV NPCs | Tick #{self.heartbeat_tick} | Day {self.day_count}) ==="] for n in self.npcs.values(): loc_name = self.rooms[n.current_room_id].name lines.append( f" * {n.name} [{n.mode.upper()}] | Fed Today: {n.stalls_fed_today} | " f"Location: {loc_name} [{n.current_room_id}]" ) lines.append(f" -> {n.last_action}") if self.sessions: lines.append("=== Connected Visitors / Helpers ===") for s in self.sessions.values(): loc_name = self.rooms[s.current_room_id].name lines.append( f" * {s.player_name} | Helped Feed Today: {s.stalls_helped_today} | Location: {loc_name} [{s.current_room_id}]" ) return "\n".join(lines)
+def list_provisions(self) -> str: lines = ["=== Stores of 'All Food That Is Eaten' in Second Story (Genesis 6:21) ==="] for key, info in KJV_PROVISION_TYPES.items(): targets = ", ".join(info["feeds_categories"]) if info["feeds_categories"] else "Noah's household (8 souls)" lines.append(f" - {key}: {info['label']} ({info['kjv_ref']}) -> Feeds: {targets}") return "\n".join(lines)
+def get_feeding_progress(self) -> tuple[int, int]: active_stalls = [ r for r in self.rooms.values() if r.features.get("is_pair_stall") and len(r.creatures) > 0 ] fed = sum(1 for r in active_stalls if r.fed_today) return fed, len(active_stalls)
+def feeding_status(self, session: PlayerSession) -> str: fed, total = self.get_feeding_progress() unfed_ids = [ r.room_id for r in self.rooms.values() if r.features.get("is_pair_stall") and len(r.creatures) > 0 and not r.fed_today ] inv_items = [f"{k}={v}" for k, v in session.carried_provisions.items() if v > 0] inv_str = ", ".join(inv_items) if inv_items else "Empty" carried_total = sum(session.carried_provisions.values())
+
+```
+lines = [
+    f"=== Daily Care & Feeding Report (Day {self.day_count} | Phase: {self.phase.value}) ===",
+    f"Your Carried Provisions ({carried_total}/{self.MAX_CARRY_PORTIONS}): {inv_str}",
+    f"Stalls Fed Today: {fed} / {total} (Noah's household tends all stalls automatically on the 3s heartbeat)",
+    f"Stalls You Helped Feed Today: {session.stalls_helped_today}",
+]
+if unfed_ids:
+    preview = ", ".join(unfed_ids[:10])
+    extra = f" ... (+{len(unfed_ids) - 10} more)" if len(unfed_ids) > 10 else ""
+    lines.append(f"Currently Remaining Stalls: {preview}{extra}")
+else:
+    lines.append("All active stalls have been fed today! Noah's household is gathered in prayer.")
+return "\n".join(lines)
+```
+
+def advance_day(self, session: PlayerSession) -> str:
+Ensure all remaining stalls are timely tended before advancing the day
+for r in self.rooms.values(): if r.features.get("is_pair_stall") and r.creatures and not r.fed_today: r.fed_today = True r.fed_by = "Noah's household" return self._reset_new_day(announce=True)
+def advance_phase(self, session: PlayerSession, next_phase: Optional[FloodPhase] = None) -> str:
+if next_phase is None:
+idx = PHASE_ORDER.index(self.phase)
+if idx + 1 >= len(PHASE_ORDER):
+return "Genesis 8:18-20 — All phases complete. Noah, his household, and every living thing have gone forth of the ark."
+next_phase = PHASE_ORDER[idx + 1]
+self.phase = next_phase
+if next_phase == FloodPhase.SHUT_IN: self.door_shut_by_lord = True self.rooms["lower_door_chamber"].exits.pop("out", None) msg = "Genesis 7:16 — And the LORD shut him in. The door in the side of the ark is sealed." elif next_phase == FloodPhase.RAIN_FORTY_DAYS: msg = ( "Genesis 7:11-17 — All the fountains of the great deep are broken up, " "and the windows of heaven are opened. Rain is upon the earth forty days and forty nights." ) elif next_phase == FloodPhase.WATERS_PREVAILING: msg = "Genesis 7:24 — And the waters prevailed upon the earth an hundred and fifty days." elif next_phase == FloodPhase.RESTING_ARARAT: msg = ( "Genesis 8:4 — In the seventh month, on the seventeenth day of the month, " "the ark rested upon the mountains of Ararat." ) elif next_phase == FloodPhase.WINDOW_OPENED: self.window_open = True msg = "Genesis 8:6 — At the end of forty days, Noah opened the window of the ark which he had made." elif next_phase == FloodPhase.UNCOVERED_DRY: self.covering_removed = True self.door_shut_by_lord = False self.altar_built = True self.rooms["lower_door_chamber"].exits["out"] = "dry_ground" msg = ( "Genesis 8:13-20 — Noah removed the covering of the ark, and the face of the ground was dry. " "Noah builded an altar unto the LORD, and offered burnt offerings on the altar." ) else: msg = f"Phase set to {next_phase.value}."
+self.broadcast_all(msg, exclude_session_id=session.session_id) return msg
+def send_forth_raven(self, session: PlayerSession) -> str:
+if session.current_room_id != "third_window_cubit":
+return "You must stand at the window finished in a cubit above (third_window_cubit)."
+if not self.window_open:
+return "The window of the ark is not yet opened (Genesis 8:6)."
+if self.raven_released:
+return "The raven is already going to and fro until the waters be dried up (Genesis 8:7)."
+stall = self.rooms["stall_raven_1"] raven = next((c for c in stall.creatures if c.species == "raven"), None) if raven: stall.creatures.remove(raven) self.raven_released = True msg = ( f"Genesis 8:7 — Noah sent forth a raven ({raven.entity_id if raven else 'raven'}), " "which went forth to and fro, until the waters were dried up from off the earth." ) self.broadcast_all(msg, exclude_session_id=session.session_id) return msg
+def send_forth_dove(self, session: PlayerSession) -> str:
+if session.current_room_id != "third_window_cubit":
+return "You must stand at the window finished in a cubit above (third_window_cubit)."
+if not self.window_open:
+return "The window of the ark is not yet opened (Genesis 8:6)."
+if self.dove_flights >= 3:
+return "Genesis 8:12 — The dove returned not again unto him any more."
+stall = self.rooms["stall_dove_1"] dove = next((c for c in stall.creatures if c.species == "dove" and c.sex == "female"), None)
+self.dove_flights += 1 if self.dove_flights == 1: self.dove_status = "returned_first_flight" msg = ( "Genesis 8:8-9 — First flight: The dove found no rest for the sole of her foot, " "and she returned unto him into the ark." ) elif self.dove_flights == 2: self.dove_status = "returned_with_olive_leaf" msg = ( "Genesis 8:10-11 — Second flight (after seven days): The dove came in to him in the evening; " "and, lo, in her mouth was an olive leaf pluckt off." ) else: if dove: stall.creatures.remove(dove) self.dove_status = "departed_permanently" msg = ( f"Genesis 8:12 — Third flight (after other seven days): Noah sent forth the dove " f"({dove.entity_id if dove else 'dove'}); which returned not again unto him any more." )
+self.broadcast_all(msg, exclude_session_id=session.session_id) return msg
+def get_census_summary(self) -> Dict[str, int]:
+stalls = sum(1 for r in self.rooms.values() if r.features.get("is_pair_stall"))
+creatures = sum(len(r.creatures) for r in self.rooms.values())
+return {
+"total_rooms": len(self.rooms),
+"structural_rooms": len(self.rooms) - stalls,
+"pair_stalls": stalls,
+"total_creatures": creatures,
+"autonomous_kjv_npcs": len(self.npcs),
+"provision_varieties": len(KJV_PROVISION_TYPES),
+}
+def export_json(self, filepath: str = "ark_monolith_6.json") -> str:
+fed, total = self.get_feeding_progress()
+serialized_rooms = {}
+for rid, room in self.rooms.items():
+room_dict = asdict(room)
+room_dict["generated_description"] = self.get_room_description(room)
+serialized_rooms[rid] = room_dict
+payload = { "vessel_specs": self.vessel_specs, "census_summary": self.get_census_summary(), "kjv_provision_types": KJV_PROVISION_TYPES, "autonomous_household_npcs": {nid: asdict(n) for nid, n in self.npcs.items()}, "world_state": { "day_count": self.day_count, "heartbeat_tick": self.heartbeat_tick, "phase": self.phase.value, "door_shut_by_lord": self.door_shut_by_lord, "window_open": self.window_open, "covering_removed": self.covering_removed, "altar_built": self.altar_built, "raven_released": self.raven_released, "dove_flights": self.dove_flights, "dove_status": self.dove_status, "stalls_fed_today": f"{fed}/{total}", }, "rooms": serialized_rooms, } text = json.dumps(payload, indent=2) with open(filepath, "w", encoding="utf-8") as f: f.write(text) return f"Exported {len(self.rooms)} rooms and autonomous NPC world state to {filepath}."
+def process_command(self, session: PlayerSession, raw: str) -> Optional[str]:
+cmd = raw.strip()
+if not cmd:
+return ""
+low = cmd.lower()
+if low in ("quit", "exit"): return None if low == "help": return ( "Commands:\n" " Navigation : look | exits | go <exit> | <exit_name>\n" " Fellowship : say <message> | pray | who | household\n" " Assistance : stores | gather [auto|<provision_key>] | feed | status\n" " Timeline : next day | next phase | open window | send raven | send dove | export | quit" ) if low == "look": return self.look(session) if low == "exits": room = self.rooms[session.current_room_id] return "All exits here: " + ", ".join(sorted(room.exits.keys())) if low.startswith("go "): return self.move(session, low[3:].strip()) if low.startswith("say "): speech = cmd[4:].strip() self.broadcast_room( session.current_room_id, f'{session.player_name} says, "{speech}"', exclude_session_id=session.session_id, ) return f'You say, "{speech}"' if low == "pray": return self.pray_with_household(session) if low in ("who", "household"): return self.household_report() if low in ("stores", "provisions"): return self.list_provisions() if low in ("gather", "gather food"): return self.gather_food(session, "auto") if low.startswith("gather "): return self.gather_food(session, low[7:].strip()) if low in ("feed", "feed stall"): return self.feed_stall(session) if low in ("status", "inv", "inventory"): return self.feeding_status(session) if low == "next day": return self.advance_day(session) if low in ("next", "next phase"): return self.advance_phase(session) if low == "open window": return self.advance_phase(session, FloodPhase.WINDOW_OPENED) if low == "send raven": return self.send_forth_raven(session) if low == "send dove": return self.send_forth_dove(session) if low == "export": return self.export_json()
+current_room = self.rooms[session.current_room_id] if low in current_room.exits: return self.move(session, low)
+return "Unknown command. Type 'help' for the full command list."
+--- ASYNCIO TELNET / TCP SERVER ---
+async def handle_telnet_client(world: NoahsArkWorld, reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
+def send(msg: str) -> None:
+if not writer.is_closing():
+writer.write((msg.replace("\n", "\r\n") + "\r\n").encode("utf-8"))
+send("=================================================================") send(" NOAH'S ARK MUD — MONOLITH VI (STRICT KJV LITERAL)") send(" 300 x 50 x 30 Cubits | 3 Stories | 118 Rooms | 226 Creatures") send(" Noah and his 7 household members tend the ark autonomously.") send("=================================================================")
+session: Optional[PlayerSession] = None try: writer.write(b" your pilgrim name: ") await writer.drain() line = await reader.readline() if not line: return name_input = line.decode("utf-8", errors="ignore").strip() session = world.register_player(name_input, writer=writer)
+
+```
+send(f"\nPeace be unto thee, {session.player_name}. You are a stand-alone visitor aboard the ark.")
+send("Type 'help' for commands, 'household' to watch Noah's family, or 'gather auto' in second_hall to help.")
+send(world.look(session))
+writer.write(b"\(\r\\)n> ")
+await writer.drain()
+
+while True:
+    line = await reader.readline()
+    if not line:
+        break
+    cmd = line.decode("utf-8", errors="ignore").strip()
+    result = world.process_command(session, cmd)
+    if result is None:
+        send("Peace be with thee. Departing session.")
+        await writer.drain()
+        break
+    if result:
+        send(result)
+    writer.write(b"\(\r\\)n> ")
+    await writer.drain()
+```
+
+except (ConnectionResetError, BrokenPipeError): pass finally: if session is not None: world.unregister_player(session) if not writer.is_closing(): writer.close() await writer.wait_closed()
+async def run_server(host: str, port: int) -> None:
+world = NoahsArkWorld()
+heartbeat_task = asyncio.create_task(world.heartbeat_loop())
+server = await asyncio.start_server(
+lambda r, w: handle_telnet_client(world, r, w),
+host=host,
+port=port,
+)
+addrs = ", ".join(str(sock.getsockname()) for sock in server.sockets)
+print(f"Noah's Ark MUD Server listening on {addrs} (Autonomous NPC Heartbeat: {world.HEARTBEAT_SECONDS}s)")
+print("Connect via: telnet 127.0.0.1", port)
+try:
+async with server:
+await server.serve_forever()
+finally:
+heartbeat_task.cancel()
+async def run_local_mode() -> None:
+"""Single-user local terminal mode with live autonomous KJV NPCs."""
+world = NoahsArkWorld()
+heartbeat_task = asyncio.create_task(world.heartbeat_loop())
+session = world.register_player("Pilgrim")
+print("NOAH'S ARK MUD — MONOLITH VI (LOCAL ASYNC MODE)") print("Census:", world.get_census_summary()) print("Type 'help' for commands, 'household' to see Noah's family at work, or 'pray' to join in KJV worship.") print(world.look(session))
+loop = asyncio.get_running_loop() try: while True: raw = await loop.run_in_executor(None, lambda: input("\n> ")) result = world.process_command(session, raw) if result is None: break if result: print(result) except (EOFError, KeyboardInterrupt): pass finally: world.unregister_player(session) heartbeat_task.cancel()
+def main() -> None:
+parser = argparse.ArgumentParser(description="Noah's Ark MUD — Monolith VI (KJV Literal)")
+parser.add_argument("--host", default="0.0.0.0", help="Bind host for multi-user TCP/Telnet server")
+parser.add_argument("--port", type=int, default=4000, help="Bind port (default: 4000)")
+parser.add_argument("--local", action="store_true", help="Run in local single-user terminal mode")
+args = parser.parse_args()
+try: if args.local: asyncio.run(run_local_mode()) else: asyncio.run(run_server(args.host, args.port)) except KeyboardInterrupt: print("\nServer stopped.")
+if name == "main":
+main()
+
+```
+
+### How It Plays Now
+* **Stand-Alone Identity:** You enter your own name on login; **Noah, Noah's wife, Shem, Shem's wife, Ham, Ham's wife, Japheth, and Japheth's wife** remain strictly independent KJV NPCs (`[TENDING]` or `[PRAYER]`).
+* **Timely Care Without Manual Grind:** Even if you stand still and observe, all 8 household members walk step-by-step from `second_hall` into every story and stall, feeding all **113 pairs** every day before gathering at `lower_door_chamber` (or `third_window_cubit` once opened) for KJV prayer and thanksgiving.
+* **Optional Assistance:** If you want to help, walk to `second_hall`, type `gather auto`, and `feed` any unfed stall—the household NPCs automatically skip stalls you have already tended.
+
+<
+```

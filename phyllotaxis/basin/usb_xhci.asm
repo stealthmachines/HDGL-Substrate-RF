@@ -2296,6 +2296,9 @@ usb_boot:
 
 ; usb_poll: from long loops: take every waiting event
 usb_poll:
+%ifndef NO_OVERLORD
+    call wd_tick                         ; the world's household keeps its day
+%endif
     call cb_clicks
     call cb_feed
     cmp  byte [rel xh_up], 0
