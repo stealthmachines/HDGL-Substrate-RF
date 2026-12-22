@@ -658,6 +658,18 @@ tf_cmd:
     pop  rbx
     ret
 
+tf_hex2:                                 ; al → two hex digits
+    push rax
+    shr  al, 4
+    call .n
+    pop  rax
+.n: and  al, 15
+    add  al, '0'
+    cmp  al, '9'
+    jbe  .p
+    add  al, 7
+.p: jmp  sub_putc
+
 ; tf_report: where the face is, what it asked for, its own text screen
 tf_report:
     push rbx
@@ -727,6 +739,53 @@ tf_report:
 .pd:mov  al, 10
     call sub_putc
 .np:
+    ; what it exited for since the last report, the last port, the code at RIP
+    lea  rsi, [rel tf_m_why]
+    call sub_puts
+    xor  ebx, ebx
+.wl:lea  rax, [rel tf_why]
+    mov  ecx, [rax + rbx*4]
+    test ecx, ecx
+    jz   .wn
+    mov  dword [rax + rbx*4], 0
+    mov  al, ' '
+    call sub_putc
+    mov  eax, ebx
+    call sub_putdec
+    mov  al, ':'
+    call sub_putc
+    mov  eax, ecx
+    call sub_putdec
+.wn:inc  ebx
+    cmp  ebx, 64
+    jb   .wl
+    lea  rsi, [rel tf_m_lio]
+    call sub_puts
+    mov  eax, [rel tf_lastio]
+    shr  eax, 16
+    call sub_puthex32
+    lea  rsi, [rel tf_m_lin]
+    test byte [rel tf_lastio], 8
+    jnz  .lw
+    lea  rsi, [rel tf_m_lout]
+.lw:call sub_puts
+    lea  rsi, [rel tf_m_code]
+    call sub_puts
+    mov  edx, 0x681E
+    vmread rax, rdx
+    cmp  rax, 0x20000000 - 16            ; inside its RAM (identity paged)
+    jae  .cd
+    lea  rsi, [rax + TF_GRAM]
+    xor  ebx, ebx
+.cb:mov  al, ' '
+    call sub_putc
+    mov  al, [rsi + rbx]
+    call tf_hex2
+    inc  ebx
+    cmp  ebx, 16
+    jb   .cb
+.cd:mov  al, 10
+    call sub_putc
     ; its text screen (guest 0xB8000), non-blank rows
     lea  rsi, [rel tf_m_scr]
     call sub_puts
@@ -773,6 +832,13 @@ tf_report:
 tf_exit:
     cmp  byte [rel tf_mode], 0
     je   .not
+    cmp  eax, 63                         ; what it exits for, counted (screen shows)
+    ja   .cnt
+    push rdx
+    lea  rdx, [rel tf_why]
+    inc  dword [rdx + rax*4]
+    pop  rdx
+.cnt:
     push rax
     call tf_idtv                         ; an event cut short is handed in again
     pop  rax
@@ -1086,6 +1152,7 @@ tf_cr:
 tf_io:
     mov  edx, 0x6400
     vmread rbx, rdx
+    mov  [rel tf_lastio], ebx            ; the last port it used (screen shows)
     push r9                              ; the face's touch: the same transform
     push r10                             ;   on Omega (its own port view, key
     push r11                             ;   bit 47), strand by direction
@@ -1549,6 +1616,11 @@ tf_m_refl:  db "  faults handed to its own handlers ",0
 tf_m_pic:   db "  its PIC bases/masks ",0
 tf_m_irq2:  db "  machine interrupts kept out ",0
 tf_m_isok:  db "[templeos] ISO node already in substrate RAM from this boot",10,0
+tf_m_why:   db "[templeos] exits since the last look, by reason (7 irq window, 10 cpuid, 28 cr, 30 port, 31/32 msr):",0
+tf_m_lio:   db 10,"[templeos] last port ",0
+tf_m_lin:   db " (in)",0
+tf_m_lout:  db " (out)",0
+tf_m_code:  db "  code at RIP:",0
 tf_m_ports: db "[templeos] ports it touched (devices still to give it as nodes): ",0
 tf_m_scr:   db "[templeos] its text screen:",10,0
 tf_m_int:   db "[templeos] firmware call not given yet: INT ",0
@@ -1575,6 +1647,8 @@ tf_inn_ok:  resb 1
 tf_inn_def: resb 1
 tf_vec:     resd 1
 tf_nports:  resd 1
+tf_lastio:  resd 1
+tf_why:     resd 64
 tf_ports:   resw 32
 tf_mode:    resb 1
 tf_p61:     resb 1
