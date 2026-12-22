@@ -278,12 +278,10 @@ tf_prepare:
     cmp  ecx, 256
     jb   .iv
     mov  word [TF_GRAM + 0x413], 639     ; BDA: base memory in KB
-    cmp  dword [rel td_name], 'rfos'     ; mutable rfOS gets its own colours:
-    jne  .npal                           ;   bright white on blue, a light cyan
-    mov  byte [TF_GRAM + 0x4F1], 0xC5    ;   cursor (immutable rfOS: light
-    mov  byte [TF_GRAM + 0x4F2], 0x1F    ;   green on black, a yellow cursor)
-    mov  byte [TF_GRAM + 0x4F3], 0x0B
-.npal:
+    call fc_face                         ; this face's own colours
+    mov  byte [TF_GRAM + 0x4F1], 0xC5
+    mov  [TF_GRAM + 0x4F2], al
+    mov  [TF_GRAM + 0x4F3], ah
     mov  byte [rel tf_inn_def], 0
     ; our OS inside it: a fresh copy in its reserved top 64 MB (a fresh face =
     ; a fresh sandbox; a kept face keeps the sandbox's state)
@@ -355,7 +353,99 @@ tf_ept:
     mov  dword [TF_IOAPIC + 0x10], 0x00170011  ; version 0x11, 24 entries
     ret
 
-; ── moire templeos ──────────────────────────────────────────────────────────
+; ── each face its own colours (Josef 2026-12-22) ────────────────────────────
+; Text, background and cursor, each one of the 16, taken in sequential order
+; as each face is created: face n gets the n-th combination (counting the
+; background fastest, then the text, then the cursor) whose text stands well
+; off its background (luma apart >= 125 of 255) and whose cursor stands off
+; the background too (>= 100) and is neither of the other two. Immutable rfOS
+; is face 0. 388 combinations pass; past them the order starts again. No cap
+; on the faces: each name created gets the next one, for this boot.
+FC_TAB  equ 0x36B50000                   ; 16 bytes a face: its name (8)
+FC_MAX  equ 4096
+
+; fc_face: td_name → al = (background << 4) | text, ah = cursor
+fc_face:
+    push rbx
+    push rcx
+    push rdx
+    mov  rdx, [rel td_name]
+    xor  ebx, ebx
+.f: cmp  ebx, [rel fc_n]
+    jae  .new
+    mov  rcx, rbx
+    shl  rcx, 4
+    cmp  [FC_TAB + rcx], rdx
+    je   .got
+    inc  ebx
+    jmp  .f
+.new:
+    cmp  ebx, FC_MAX
+    jae  .got
+    mov  rcx, rbx
+    shl  rcx, 4
+    mov  [FC_TAB + rcx], rdx
+    inc  dword [rel fc_n]
+.got:
+    lea  ecx, [rbx + 1]                  ; face 0 is immutable rfOS
+    call fc_pal
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
+; fc_pal: ecx = face number → al = (background << 4) | text, ah = cursor
+fc_pal:
+    push rbx
+    push rdx
+    push rsi
+    push rdi
+    lea  rsi, [rel fc_luma]
+    xor  edi, edi                        ; k: background, text, cursor
+.k: mov  ebx, edi
+    and  ebx, 15
+    mov  edx, edi
+    shr  edx, 4
+    and  edx, 15
+    mov  al, [rsi + rdx]
+    sub  al, [rsi + rbx]
+    jnc  .a1
+    neg  al
+.a1:cmp  al, 125
+    jb   .no
+    mov  eax, edi
+    shr  eax, 8
+    and  eax, 15
+    cmp  eax, edx
+    je   .no
+    cmp  eax, ebx
+    je   .no
+    mov  al, [rsi + rax]
+    sub  al, [rsi + rbx]
+    jnc  .a2
+    neg  al
+.a2:cmp  al, 100
+    jb   .no
+    test ecx, ecx                        ; the n-th that passes
+    jz   .yes
+    dec  ecx
+.no:inc  edi
+    and  edi, 0xFFF                      ; all 4096 seen: round again
+    jmp  .k
+.yes:
+    mov  eax, ebx
+    shl  eax, 4
+    or   eax, edx
+    mov  edx, edi
+    shr  edx, 8
+    mov  ah, dl
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rbx
+    ret
+
+fc_luma: db 0, 19, 100, 119, 51, 70, 101, 170, 85, 104, 185, 204, 136, 155, 236, 255; ── moire templeos ──────────────────────────────────────────────────────────
 tf_cmd:
     push rbx
     push r12
@@ -1899,6 +1989,7 @@ tf_m_irq:   db 10,"[templeos] machine interrupts kept out of the face so far: ",
 section .bss
 alignb 8
 tf_rsp_tmp: resq 1
+fc_n:       resd 1
 tf_iso_sec: resd 1
 tf_fp:      resq 2
 tf_sayn:    resd 1

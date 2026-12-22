@@ -428,8 +428,9 @@ runtime_entry:
 ; Each face has its own colours, so the screen says which one is in front
 ; (Josef 2026-12-22). BDA 0x4F1 = 0xC5 when set, 0x4F2 = text colours, 0x4F3
 ; = the cursor's colour, 0x4F8 = a blank cell ×4 in the text colours. Unset
-; (bare metal): immutable rfOS, light green on black, a yellow cursor. A face
-; sets its own in its BDA before it boots (face_firmware.asm).
+; (bare metal): immutable rfOS, face 0 of the sequence (face_firmware.asm,
+; fc_pal): blue on light grey, a black cursor. A face sets its own in its BDA
+; before it boots. Blink is turned off so all 16 backgrounds can be used.
 .vga_putc:
     push rax
     push rcx
@@ -442,9 +443,19 @@ runtime_entry:
     cmp  byte [0x4F1], 0xC5
     je   .vg_pk
     mov  byte [0x4F1], 0xC5
-    mov  byte [0x4F2], 0x0A
-    mov  byte [0x4F3], 0x0E
+    mov  byte [0x4F2], 0x71
+    mov  byte [0x4F3], 0x00
 .vg_pk:
+    mov  dx, 0x3DA               ; attribute controller: bit 3 of mode (0x10)
+    in   al, dx                  ;   off, so bit 7 of a colour is a bright
+    mov  dx, 0x3C0               ;   background, not blinking
+    mov  al, 0x30
+    out  dx, al
+    inc  dx
+    in   al, dx
+    and  al, 0xF7
+    dec  dx
+    out  dx, al
     movzx eax, byte [0x4F2]      ; the blank cell, four times
     shl  eax, 8
     mov  al, 0x20
