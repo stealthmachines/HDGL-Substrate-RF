@@ -35,6 +35,8 @@
 ;                                            RedSea in its ISO; .Z expanded
 ;                                            with TempleOS's own LZW)
 ;   moire templeos holyc T:/Demo/            its names
+;   moire templeos let [steps]               TempleOS's ISO let be: its bytes
+;                                            into the gate as they are
 ;
 ; The HolyC the pass takes (more as TempleOS's own programs need it):
 ;     I64 x;  I64 a = <e>, b;  U64 likewise
@@ -102,6 +104,7 @@ HZ_NTOK     equ 16384
 HZ_NWORD    equ 8192
 HZ_SRCMAX   equ 0x40000                  ; a file of T: up to 256 KB
 HZ_MAXSTEP  equ 200000000                ; a program that never halts stops here
+HZ_LSTEP    equ 3000000                  ; moire templeos let: steps, unless given
 HZ_VSTEP    equ 4000000                  ; the same for a visitor's (exec, run)
 HZ_XMAX     equ 1024                     ; a visitor's program: 128 words at most
 HZ_NVIS     equ 8                        ; visitors sending exec+ lines at once
@@ -183,6 +186,118 @@ hz_cmd:
     ret
 
 %ifdef HDGL_METAL
+; ── moire templeos let [steps]: TempleOS's ISO let be ──────────────────────
+; Its bytes, all of them, from the first, go into the gate as its words just
+; as they are: no CRC check, nothing refused, ORACLE not held; a byte the gate
+; has no op for does nothing. 256 cells, 768-bit. Whatever comes out is shown.
+hz_let:
+    push rbx
+    push r12
+    mov  r12, rsi
+    lea  rsi, [rel hz_m_lhead]
+    call sub_puts
+    cmp  byte [rel tf_iso_ok], 0         ; the ISO, read once per boot
+    jne  .in
+    call tf_load_iso
+    test eax, eax
+    setnz byte [rel tf_iso_ok]
+    jnz  .in
+    lea  rsi, [rel hz_m_noiso]
+    call sub_puts
+    jmp  .x
+.in:cmp  byte [rel ft_on], 0             ; with its field open: as the field
+    je   .rs                             ;   reads out
+    call gx_iso
+.rs:mov  dword [rel hz_maxw], HZ_LSTEP
+    mov  rsi, r12
+    call hz_dec                          ; a step count given: that many
+    jc   .sz
+    test rax, rax
+    jz   .sz
+    mov  [rel hz_maxw], eax
+.sz:mov  eax, [TF_ISO + 16*2048 + 80]    ; its size, from its own PVD
+    shl  rax, 11
+    mov  rbx, rax
+    lea  rsi, [rel hz_m_lb]
+    call sub_puts
+    mov  rax, rbx
+    call sub_putdec
+    lea  rsi, [rel hz_m_lb2]
+    call sub_puts
+    mov  byte [rel hz_keep], 0           ; a fresh lattice
+    mov  byte [rel hz_letb], 1
+    mov  rsi, TF_ISO
+    mov  rcx, rbx
+    shr  rcx, 3
+    call hz_run
+    mov  byte [rel hz_letb], 0
+    xor  ebx, ebx                        ; the cells it moved
+    xor  ecx, ecx
+.c: mov  rdi, rcx
+    imul rdi, rdi, HZ_CELL
+    add  rdi, hz_cells
+    xor  eax, eax
+    xor  edx, edx
+.q: or   rax, [rdi + rdx*8]
+    inc  edx
+    cmp  edx, HZ_CELL / 8
+    jb   .q
+    test rax, rax
+    jz   .n
+    inc  ebx
+    cmp  ebx, 8                          ; the first eight shown
+    ja   .n
+    lea  rsi, [rel hz_m_lcell]
+    call sub_puts
+    mov  eax, ecx
+    call sub_putdec
+    lea  rsi, [rel hz_m_la]
+    call sub_puts
+    mov  rax, [rdi]
+    call sub_puthex64
+    lea  rsi, [rel hz_m_lbv]
+    call sub_puts
+    mov  rax, [rdi + HZ_B]
+    call sub_puthex64
+    lea  rsi, [rel hz_m_nl]
+    call sub_puts
+.n: inc  ecx
+    cmp  ecx, 256
+    jb   .c
+    lea  rsi, [rel hz_m_lmoved]
+    call sub_puts
+    mov  eax, ebx
+    call sub_putdec
+    lea  rsi, [rel hz_m_lmoved2]
+    call sub_puts
+.x: pop  r12
+    pop  rbx
+    ret
+
+; hz_dec: rsi → rax = a decimal number, CF if none
+hz_dec:
+    xor  eax, eax
+.s: cmp  byte [rsi], ' '
+    jne  .d
+    inc  rsi
+    jmp  .s
+.d: movzx edx, byte [rsi]
+    sub  edx, '0'
+    cmp  edx, 9
+    ja   .no
+.l: movzx edx, byte [rsi]
+    sub  edx, '0'
+    cmp  edx, 9
+    ja   .ok
+    imul rax, rax, 10
+    add  rax, rdx
+    inc  rsi
+    jmp  .l
+.ok:clc
+    ret
+.no:stc
+    ret
+
 ; ── T: (TempleOS's disk: RedSea inside its ISO) ────────────────────────────
 ; hz_file: rsi = "/dir/…/name" → rsi = the file's text (0-terminated, at
 ; hz_srcbuf), or 0 with the reason shown (a directory: its names shown)
@@ -2456,6 +2571,8 @@ hz_run:
     mov  rax, [rsi]
     add  rsi, 8
     mov  [rel hz_pc], rsi
+    cmp  byte [rel hz_letb], 0            ; the ISO let be: its words as they are
+    jne  .lt
     mov  rdx, rax                        ; CRC8: bytes 0..6 folded, rotated
     xor  ecx, ecx
     mov  r10d, 7
@@ -2466,7 +2583,7 @@ hz_run:
     rol  cl, 1
     cmp  cl, dl
     jne  .ecrc
-    movzx ebx, al                        ; op
+.lt:movzx ebx, al                        ; op
     mov  rdx, rax
     shr  rdx, 16
     movsx rcx, dx                        ; param (signed)
@@ -2480,7 +2597,16 @@ hz_run:
     shr  rdx, 48
     movzx r13d, dl                       ; flags
     mov  [rel hz_w], rax
-    cmp  ebx, HZ_HALT
+    cmp  byte [rel hz_letb], 0            ; let be: HALT too is only a byte
+    je   .k
+    and  r13d, ~HZ_ORACLE
+    cmp  ebx, HZ_IOREAD
+    je   .f
+    cmp  ebx, HZ_EXPORT
+    je   .f
+    cmp  ebx, HZ_PRINTF                  ; PRINTF, and any byte past the ops
+    jae  .f
+.k: cmp  ebx, HZ_HALT
     je   .halt
     cmp  ebx, HZ_PRINTF + 1
     jae  .ebad
@@ -2499,7 +2625,11 @@ hz_run:
     add  rax, rdx
     call rax                             ; eax = 0 go on, else the reason
     test eax, eax
-    jnz  .stop
+    jz   .ok
+    cmp  byte [rel hz_letb], 0
+    je   .stop
+    jmp  .f
+.ok:
     cmp  ebx, HZ_FIRE
     je   .or
     cmp  ebx, HZ_WATER
@@ -4383,6 +4513,15 @@ hz_m_xlost: db "[holyc] exec: part of your program was dropped (more than 8 visi
 hz_m_xdrop: db "[holyc] exec-: your partial program is dropped", 10, 0
 hz_m_cclr:  db "[holyc] your cells were cleared: another visitor, or this machine, used them since your last line", 10, 0
 hz_m_rhead: db "[holyc] run: the resident program", 10, 0
+hz_m_lhead: db "[templeos let] TempleOS's ISO let be: its bytes into the L_i(z) gate as they are", 10, 0
+hz_m_lb:    db "[templeos let] ", 0
+hz_m_lb2:   db " bytes, from its first, as 8-byte gate words; no CRC check, nothing refused", 10, 0
+hz_m_lcell: db "[templeos let] cell ", 0
+hz_m_la:    db "  a ", 0
+hz_m_lbv:   db "  b ", 0
+hz_m_nl:    db 10, 0
+hz_m_lmoved: db "[templeos let] cells off (0,0): ", 0
+hz_m_lmoved2: db " of 256 (the low 64 bits shown)", 10, 0
 hz_m_nores: db "[holyc] no resident program (moire templeos holyc <program> lowers one)", 10, 0
 hz_m_over:  db "a cell passed 768 bits", 0
 hz_m_wide:  db "a product or comparison past 64 bits (not given yet)", 0
@@ -4409,7 +4548,8 @@ hz_nb:      resd 1
 hz_fstp:    resd 1
 hz_flag:    resb 1
 hz_res:     resb 1                       ; a resident program is in hz_code
-hz_keep:    resb 1                       ; the cells kept (a visitor's run)
+hz_keep:    resb 1
+hz_letb:    resb 1                       ; moire templeos let: the ISO as it is                       ; the cells kept (a visitor's run)
 hz_end:     resq 1                       ; the end of the words running
 hz_work:    resq 1                       ; steps: words and FIRE / WATER turns
 hz_maxw:    resd 1

@@ -273,6 +273,10 @@ moire_cmd:
     call ff_word                         ;   (face_field.asm), nothing run
     cmp  eax, 'holy'                     ; "holyc <program>": HolyC lowered to
     je   .th                             ;   L_i(z) gate words (face_holyc.asm)
+    mov  edx, eax                        ; "let": its ISO let be, into the gate
+    and  edx, 0xFFFFFF
+    cmp  edx, 'let'
+    je   .tl
     cmp  eax, 'fiel'
     pop  rax
     jne  .tc
@@ -281,6 +285,9 @@ moire_cmd:
 .th:pop  rax
     call ff_skip
     jmp  hz_cmd
+.tl:pop  rax
+    call ff_skip
+    jmp  hz_let
 .tc:mov  rsi, rax
     jmp  tf_cmd
 .nt:
