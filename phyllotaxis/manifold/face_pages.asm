@@ -54,6 +54,14 @@ fp_save:
     mov  [rdi + 2], ax
     mov  rax, [rel sub_prompt]
     mov  [rdi + 8], rax
+    mov  ecx, [rel fp_cur]               ; this picture is kept now: only a kept
+    lea  rax, [rel fp_seen]              ;   picture is ever read back (RAM that
+    cmp  byte [rax + rcx], 0             ;   was never written holds anything)
+    jne  .seen
+    mov  byte [rdi + FP_LAY - 4000], 0   ; kept the first time: all 25 rows its
+    mov  dword [rdi + FP_PAR - 4000], 0  ;   own, opened in nothing yet
+.seen:
+    mov  byte [rax + rcx], 1
     pop  rax
     pop  rdi
     pop  rsi
@@ -71,7 +79,18 @@ fp_load:
     jne  .l
     call tf_view_off
 .l: call fp_base
-    mov  rsi, rdi
+    lea  rax, [rel fp_seen]
+    cmp  byte [rax + rcx], 0
+    jne  .k
+    mov  edi, 0xB8000                    ; never kept: a clear screen in
+    mov  eax, 0x71207120                 ;   immutable rfOS's colours, the cursor
+    mov  ecx, 1000                       ;   at the top, its own prompt
+    rep  stosd
+    mov  word [0x450], 0
+    mov  word [0x4F2], 0x0071
+    mov  qword [rel sub_prompt], 0
+    jmp  .lay
+.k: mov  rsi, rdi
     mov  edi, 0xB8000
     mov  ecx, 500
     rep  movsq
@@ -81,6 +100,7 @@ fp_load:
     mov  [0x4F2], ax
     mov  rax, [rsi + 8]
     mov  [rel sub_prompt], rax
+.lay:
     call fp_lay                          ; full screen, or immutable rfOS below
     mov  byte [0x4F4], 0xA5              ; the runtime takes cursor and colours again
     pop  rax
@@ -107,6 +127,7 @@ fp_lay:
     call fp_base
     mov  r9, rdi                         ; this picture
     xor  ebx, ebx                        ; greater shells in fp_chain
+    mov  r8d, FP_MAX + 1                 ; (a chain longer than every face: stop)
     test ecx, ecx
     jz   .cnt
     cmp  byte [rel fp_full], 0
@@ -114,6 +135,8 @@ fp_lay:
 .walk:
     call fp_par                          ; eax = the face ecx was opened in
     test eax, eax
+    jz   .zero
+    dec  r8d
     jz   .zero
     cmp  ebx, FP_SLV - 1                 ; (deeper ones: only the nearest kept)
     jae  .skip
@@ -129,6 +152,10 @@ fp_lay:
     inc  ebx
 .cnt:
     movzx edx, byte [r9 + FP_LAY]        ; rows the face had (0: all 25)
+    cmp  edx, 25                         ; (never more than the screen: the
+    jb   .rows                           ;   clear below counts 25 − rows)
+    xor  edx, edx
+.rows:
     test ebx, ebx
     jnz  .split
     mov  byte [0x4F5], 0                 ; full screen
@@ -345,6 +372,10 @@ fp_new:
     mov  ecx, ebx
     call fp_base
     mov  byte [rdi + FP_LAY], 0          ; (a clear screen: either way)
+    mov  eax, [rel fp_lvlnew]            ; the face it was opened in, before the
+    mov  [rdi + FP_PAR], eax             ;   layout walks the chain of them
+    lea  rax, [rel fp_seen]
+    mov  byte [rax + rbx], 1
     call fp_lay
     mov  byte [0x4F4], 0xA5
     mov  ecx, ebx                        ; its prompt: "rfOS mutable <n>> "
@@ -414,6 +445,11 @@ fp_par:
     xor  eax, eax
     test ecx, ecx
     jz   .x
+    cmp  ecx, FP_MAX
+    ja   .x
+    lea  rdi, [rel fp_seen]              ; a picture never kept was opened in
+    cmp  byte [rdi + rcx], 0             ;   nothing yet
+    je   .x
     call fp_base
     mov  eax, [rdi + FP_PAR]
 .x: pop  rdi
@@ -589,3 +625,4 @@ alignb 8
 fp_t12:    resq 1                        ; when F12 went down
 fp_chain:  resd FP_SLV                   ; the greater shells, nearest first
 section .text
+HIRES fp_seen, FP_MAX + 1                ; 1: picture k was kept (fp_save, fp_new)
