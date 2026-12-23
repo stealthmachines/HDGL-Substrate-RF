@@ -40,6 +40,13 @@
 ;   moire rfos field moire           where mutable rfOS differs from immutable
 ;   moire rfos field save            the cells kept: through a reboot or power-off
 ;
+;   moire templeos field [...]       the same for TempleOS: its released ISO (the
+;                                    immutable T:, 33,888 sectors from LBA 81920)
+;                                    driven into 138,805,248 cells; the face is what
+;                                    they read out, the moire where it differs from
+;                                    the ISO; kept in table temple_templeos_field.
+;                                    No VT-x: nothing of TempleOS is run.
+;
 ; Surviving a reboot uses gate8n's machinery as C: does: the 16 MB of cells
 ; are 4,096 blocks of 4 KB, each kept once in the block store under its Ω
 ; name (strands/blocks.asm); their names fold to one 16-byte root, the one
@@ -62,6 +69,17 @@ FF_NAMES    equ 0x36B00000               ; block → its 16-byte name (64 KB)
 FF_ROOTPG   equ 0x36B10000               ; page of names → its name (one block)
 FF_NBLK     equ 4096                     ; the cells: 16 MB in 4 KB blocks
 FF_NPG      equ FF_NBLK / 256            ; 16 pages of names
+FF_LVLB     equ 0x36B20000               ; names of names (the other level)
+; TempleOS's field (moire templeos field)
+FT_CELLS    equ 0x40000000               ; 138,805,248 cells × 2 B = 277.6 MB
+FT_IMM      equ 0x51000000               ; the ISO, 17,350,656 bytes
+FT_NAMES    equ 0x52100000               ; 67,776 block names (1.06 MB)
+FT_LVLA     equ 0x52300000               ; names of names, two levels
+FT_LVLB     equ 0x52310000
+FT_LBA      equ 81920
+FT_SEC      equ 33888
+FT_END      equ 0x52400000
+FT_PD       equ 0x36B30000               ; page directory for the second GB
 
 section .text
 
@@ -120,34 +138,133 @@ ff_hex:
     jmp  .e
 .x: ret
 
-; ff_open: the immutable image in RAM, mutable rfOS driven from it. eax = 1 ok
-ff_open:
-    cmp  byte [rel ff_on], 0
-    jne  .y
+; ff_sel: eax = 0 rfOS's field, 1 TempleOS's → the face every routine works on
+ff_sel:
+    push rsi
+    push rdi
+    push rcx
+    lea  rsi, [rel ff_faces]
+    imul eax, eax, FF_REC
+    add  rsi, rax
+    lea  rdi, [rel ff_f]
+    mov  ecx, FF_REC / 8
+    rep  movsq
+    pop  rcx
+    pop  rdi
+    pop  rsi
+    ret
+
+; ff_wrap: eax = address → eax inside the face's bytes (once round)
+ff_wrap:
+    cmp  eax, [rel ff_len]
+    jb   .x
+    sub  eax, [rel ff_len]
+    jmp  ff_wrap
+.x: ret
+
+; ff_p: rsi = message → the face's tag, then it
+ff_p:
+    push rsi
+    mov  rsi, [rel ff_tag]
+    call sub_puts
+    pop  rsi
+    jmp  sub_puts
+
+; ft_map: the second GB (TempleOS's field) mapped, if the firmware says it is
+; RAM (its E820 map at 0x500). eax = 1 ok
+ft_map:
     push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    mov  rbx, cr3
+    and  rbx, ~0xFFF
+    mov  rbx, [rbx]                      ; PML4[0] → PDPT
+    and  rbx, ~0xFFF
+    mov  rax, 0x000FFFFFFFFFF000
+    and  rbx, rax
+    test byte [rbx + 8], 1               ; PDPT[1]: the second GB
+    jnz  .ok
+    mov  esi, 0x500                      ; RAM there? (type 1 covers it)
+    mov  ecx, 32
+.e: cmp  dword [rsi + 16], 1
+    jne  .n
+    mov  rax, [rsi]
+    cmp  rax, FT_CELLS
+    ja   .n
+    add  rax, [rsi + 8]
+    cmp  rax, FT_END
+    jae  .ram
+.n: add  esi, 24
+    loop .e
+    xor  eax, eax
+    jmp  .x
+.ram:
+    mov  edi, FT_PD
+    mov  eax, 0x40000000 | 0x83          ; 2 MB pages, written back as RAM is
+    xor  ecx, ecx
+.p: mov  [rdi + rcx*8], rax
+    add  rax, 0x200000
+    inc  ecx
+    cmp  ecx, 512
+    jb   .p
+    mov  qword [rbx + 8], FT_PD | 3
+    mov  rax, cr3
+    mov  cr3, rax
+.ok:mov  eax, 1
+.x: pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
+; ff_open: the immutable image in RAM, the face driven from it. eax = 1 ok
+ff_open:
+    mov  rax, [rel ff_onp]
+    cmp  byte [rax], 0
+    jne  .y
+    cmp  qword [rel ff_cells], FT_CELLS
+    jne  .m
+    call ft_map
+    test eax, eax
+    jnz  .m
+    lea  rsi, [rel ft_m_noram]
+    call ff_p
+    xor  eax, eax
+    ret
+.m: push rbx
     xor  ebx, ebx
-.r: mov  eax, ebx                        ; immutable rfOS: the boot disk's first 1 MB
+.r: mov  eax, [rel ff_lba]               ; the immutable image, from the boot disk
+    add  eax, ebx
+    mov  ecx, [rel ff_sec]
+    sub  ecx, ebx
+    cmp  ecx, 512
+    jbe  .c
     mov  ecx, 512
-    mov  edi, ebx
-    shl  edi, 9
-    add  edi, FF_IMM
+.c: mov  rdi, rbx
+    shl  rdi, 9
+    add  rdi, [rel ff_imm]
     call disk_read
     test eax, eax
     jnz  .f
     add  ebx, 512
-    cmp  ebx, FF_BYTES / 512
+    OVTICK
+    cmp  ebx, [rel ff_sec]
     jb   .r
     pop  rbx
     call ff_load
     test eax, eax
     jnz  .k
     call ff_new
-.k: mov  byte [rel ff_on], 1
+.k: mov  rax, [rel ff_onp]
+    mov  byte [rax], 1
 .y: mov  eax, 1
     ret
 .f: pop  rbx
     lea  rsi, [rel ff_m_nodisk]
-    call sub_puts
+    call ff_p
     xor  eax, eax
     ret
 
@@ -155,9 +272,9 @@ ff_open:
 ; a 0 bit at √φ/φ
 ff_new:
     push rbx
-    mov  esi, FF_IMM
-    mov  edi, FF_CELLS
-    mov  ebx, FF_BYTES
+    mov  rsi, [rel ff_imm]
+    mov  rdi, [rel ff_cells]
+    mov  ebx, [rel ff_len]
 .b: lodsb
     mov  ecx, 8
 .c: mov  dx, FF_LO
@@ -181,9 +298,10 @@ ff_new:
 ff_rd:
     push rcx
     push rsi
-    and  eax, FF_BYTES - 1
-    shl  eax, 4
-    lea  rsi, [rax + FF_CELLS + 14]      ; bit 7 first
+    call ff_wrap
+    shl  rax, 4
+    add  rax, [rel ff_cells]
+    lea  rsi, [rax + 14]                 ; bit 7 first
     xor  eax, eax
     mov  ecx, 8
 .c: shl  eax, 1
@@ -204,9 +322,11 @@ ff_lat:
     push rdx
     push rsi
     push r8
-    and  eax, (FF_BYTES - 1) & ~3
-    shl  eax, 4
-    lea  rsi, [rax + FF_CELLS]           ; 32 cells
+    call ff_wrap
+    and  eax, ~3
+    shl  rax, 4
+    add  rax, [rel ff_cells]
+    mov  rsi, rax                        ; 32 cells
     xor  ebx, ebx
     xor  ecx, ecx
 .m: movsx eax, word [rsi + rcx*2]
@@ -259,9 +379,10 @@ ff_wr:
     push rsi
     push rdi
     mov  edi, eax
-    and  eax, FF_BYTES - 1
-    shl  eax, 4
-    lea  rsi, [rax + FF_CELLS]
+    call ff_wrap
+    shl  rax, 4
+    add  rax, [rel ff_cells]
+    mov  rsi, rax
     mov  ecx, 8
 .c: mov  ebx, FF_LO
     shr  dl, 1
@@ -304,9 +425,10 @@ ff_stepall:
     test ebx, 0x3FFF
     jnz  .n
     OVTICK
-.n: cmp  ebx, FF_BYTES
+.n: cmp  ebx, [rel ff_len]
     jb   .l
-    inc  dword [rel ff_steps]
+    mov  rax, [rel ff_stepp]
+    inc  dword [rax]
     dec  r12d
     jmp  .s
 .x: pop  r12
@@ -329,7 +451,7 @@ ff_store:
     lea  rsi, [rel td_l_open]
     lea  rax, [rel td_null]
     call td_sql
-.t: lea  rsi, [rel ff_l_create]
+.t: mov  rsi, [rel ff_lcreate]
     lea  rax, [rel td_null]
     call td_sql
     call bk_open
@@ -340,23 +462,46 @@ ff_store:
 .n: xor  eax, eax
     ret
 
+; ff_lvl: ecx = level → rdi = where that level's names are (0 the names of
+; the blocks of cells, then the two buffers in turn)
+ff_lvl:
+    mov  rdi, [rel ff_names]
+    test ecx, ecx
+    jz   .x
+    mov  rdi, [rel ff_lvla]
+    test ecx, 1
+    jnz  .x
+    mov  rdi, [rel ff_lvlb]
+.x: ret
+
 ; ff_save: every 4 KB of cells into the block store once, their names as
-; pages of names, those pages' names as the root, the root as the table's row
+; pages of names, those pages' names as pages again, until one name is left:
+; the root, the table's row
 ff_save:
     push rbx
+    push r12
+    push r13
+    push r14
     call ff_store
     test eax, eax
     jz   .no
+    mov  r12, [rel ff_cells]             ; level −1: the cells themselves
+    mov  r13d, [rel ff_nblk]             ; blocks at this level
+    xor  r14d, r14d                      ; the level their names go to
+.lv:mov  ecx, r14d
+    call ff_lvl
+    push rdi                             ; this level's names
     xor  ebx, ebx
-.b: mov  esi, ebx                        ; the cells, block by block
-    shl  esi, 12
-    add  esi, FF_CELLS
+.b: mov  rsi, rbx
+    shl  rsi, 12
+    add  rsi, r12
     call bk_put
     test eax, eax
-    jz   .no
-    mov  edi, ebx
-    shl  edi, 4
-    add  edi, FF_NAMES
+    jz   .no1
+    mov  rdi, [rsp]
+    mov  rax, rbx
+    shl  rax, 4
+    add  rdi, rax
     mov  rax, [rel bk_id]
     mov  [rdi], rax
     mov  rax, [rel bk_id + 8]
@@ -365,42 +510,37 @@ ff_save:
     test ebx, 63
     jnz  .bn
     OVTICK
-.bn:cmp  ebx, FF_NBLK
+.bn:cmp  ebx, r13d
     jb   .b
-    mov  edi, FF_ROOTPG                  ; the pages of names
-    mov  ecx, 512
+    pop  r12                             ; the names just made: the next level's blocks
+    cmp  r13d, 1
+    je   .root                           ; one block, one name: the root
+    mov  eax, r13d                       ; pages of these names, the last one's
+    shl  eax, 4                          ;   tail zero
+    lea  rdi, [r12 + rax]
+    mov  ecx, 4096
+    and  eax, 4095
+    jz   .z0
+    sub  ecx, eax
     xor  eax, eax
-    rep  stosq
-    xor  ebx, ebx
-.p: mov  esi, ebx
-    shl  esi, 12
-    add  esi, FF_NAMES
-    call bk_put
-    test eax, eax
-    jz   .no
-    mov  edi, ebx
-    shl  edi, 4
-    add  edi, FF_ROOTPG
-    mov  rax, [rel bk_id]
-    mov  [rdi], rax
-    mov  rax, [rel bk_id + 8]
-    mov  [rdi + 8], rax
-    inc  ebx
-    cmp  ebx, FF_NPG
-    jb   .p
-    mov  esi, FF_ROOTPG                  ; the root
-    call bk_put
-    test eax, eax
-    jz   .no
+    rep  stosb
+.z0:add  r13d, 255
+    shr  r13d, 8
+    inc  r14d
+    jmp  .lv
+.no1:
+    pop  rdi
+    jmp  .no
+.root:
     lea  rdi, [rel ff_root]
-    lea  rsi, [rel bk_id]
+    mov  rsi, r12
     movsq
     movsq
     call bk_sync                         ; blocks, names, header on the stick
     test eax, eax                        ;   before the row that points at them
     jz   .no
     lea  rdi, [rel ff_lbuf]
-    lea  rsi, [rel ff_l_ins]
+    mov  rsi, [rel ff_lins]
     call td_cpy
     lea  rsi, [rel ff_root]
     mov  ecx, 16
@@ -417,22 +557,31 @@ ff_save:
     lea  rax, [rel td_null]
     call td_sql
     lea  rsi, [rel ff_m_saved]
+    call ff_p
+    mov  eax, [rel ff_nblk]
+    call sub_putdec
+    lea  rsi, [rel ff_m_saved2]
     call sub_puts
     lea  rsi, [rel ff_root]
     call ff_hx16
     mov  al, 10
     call sub_putc
-    pop  rbx
-    ret
+    jmp  .x
 .no:lea  rsi, [rel ff_m_nosave]
-    call sub_puts
+    call ff_p
+.x: pop  r14
+    pop  r13
+    pop  r12
     pop  rbx
     ret
 
-; ff_load: the table's root → pages of names → every block of cells, each
-; folded again on the way in. eax = 1 the field came back
+; ff_load: the table's root → each level of names in turn → every block of
+; cells, each folded again on the way in. eax = 1 the field came back
 ff_load:
     push rbx
+    push r12
+    push r13
+    push r14
     call ff_store
     test eax, eax
     jz   .no
@@ -440,36 +589,62 @@ ff_load:
     mov  dword [rel ff_pst], 0
     mov  dword [rel ff_pnum], 0
     mov  dword [rel ff_pn], 0
-    lea  rsi, [rel ff_l_select]
+    mov  rsi, [rel ff_lselect]
     lea  rax, [rel ff_parse]
     call td_sql
     cmp  byte [rel ff_hasroot], 0
     je   .no
+    lea  rdi, [rel ff_cnt]               ; blocks at each level, to the root
+    mov  eax, [rel ff_nblk]
+    xor  r14d, r14d
+.c: mov  [rdi + r14*4], eax
+    cmp  eax, 1
+    je   .cd
+    add  eax, 255
+    shr  eax, 8
+    inc  r14d
+    jmp  .c
+.cd:mov  ecx, r14d                       ; the top level: the root alone
+    call ff_lvl
     lea  rsi, [rel ff_root]
-    mov  edi, FF_ROOTPG
-    call bk_get
-    test eax, eax
-    jz   .bad
+    movsq
+    movsq
+.lv:test r14d, r14d                      ; level k−1's pages from level k's names
+    jz   .cells
+    mov  ecx, r14d
+    call ff_lvl
+    mov  r12, rdi                        ; names
+    lea  ecx, [r14 - 1]
+    call ff_lvl
+    mov  r13, rdi                        ; where the pages go
+    lea  rax, [rel ff_cnt]
+    mov  r8d, [rax + r14*4]              ; pages = names at level k
     xor  ebx, ebx
-.p: mov  esi, ebx
-    shl  esi, 4
-    add  esi, FF_ROOTPG
-    mov  edi, ebx
-    shl  edi, 12
-    add  edi, FF_NAMES
+.p: mov  rsi, rbx
+    shl  rsi, 4
+    add  rsi, r12
+    mov  rdi, rbx
+    shl  rdi, 12
+    add  rdi, r13
+    push r8
     call bk_get
+    pop  r8
     test eax, eax
     jz   .bad
     inc  ebx
-    cmp  ebx, FF_NPG
+    cmp  ebx, r8d
     jb   .p
+    dec  r14d
+    jmp  .lv
+.cells:
+    mov  r12, [rel ff_names]
     xor  ebx, ebx
-.b: mov  esi, ebx
-    shl  esi, 4
-    add  esi, FF_NAMES
-    mov  edi, ebx
-    shl  edi, 12
-    add  edi, FF_CELLS
+.b: mov  rsi, rbx
+    shl  rsi, 4
+    add  rsi, r12
+    mov  rdi, rbx
+    shl  rdi, 12
+    add  rdi, [rel ff_cells]
     call bk_get
     test eax, eax
     jz   .bad
@@ -477,21 +652,23 @@ ff_load:
     test ebx, 63
     jnz  .bn
     OVTICK
-.bn:cmp  ebx, FF_NBLK
+.bn:cmp  ebx, [rel ff_nblk]
     jb   .b
     lea  rsi, [rel ff_m_loaded]
-    call sub_puts
+    call ff_p
     lea  rsi, [rel ff_root]
     call ff_hx16
     mov  al, 10
     call sub_putc
     mov  eax, 1
-    pop  rbx
-    ret
+    jmp  .x
 .bad:
     lea  rsi, [rel ff_m_bad]
-    call sub_puts
+    call ff_p
 .no:xor  eax, eax
+.x: pop  r14
+    pop  r13
+    pop  r12
     pop  rbx
     ret
 
@@ -635,8 +812,16 @@ ff_q11:
     pop  rbx
     ret
 
-; ff_cmd: rsi after "field"
+; ft_cmd / ff_cmd: rsi after "field" (TempleOS's / rfOS's)
+ft_cmd:
+    push rax
+    mov  eax, 1
+    jmp  ff_cmd.go
 ff_cmd:
+    push rax
+    xor  eax, eax
+.go:call ff_sel
+    pop  rax
     push rbx
     push r12
     push r13
@@ -648,8 +833,8 @@ ff_cmd:
     call ff_word
     test eax, eax
     jnz  .w1
-    lea  rsi, [rel ff_m_open]
-    call sub_puts
+    mov  rsi, [rel ff_mopen]
+    call ff_p
     jmp  .mo
 .w1:cmp  eax, 'new'
     je   .new
@@ -658,7 +843,7 @@ ff_cmd:
 .new:
     call ff_new
     lea  rsi, [rel ff_m_new]
-    call sub_puts
+    call ff_p
     jmp  .x
 .w2:cmp  eax, 'peek'
     jne  .w3
@@ -696,9 +881,10 @@ ff_cmd:
     lea  rsi, [rel ff_m_cells]
     call sub_puts
     mov  eax, r12d
-    and  eax, FF_BYTES - 1
-    shl  eax, 4
-    lea  rbx, [rax + FF_CELLS + 14]
+    call ff_wrap
+    shl  rax, 4
+    add  rax, [rel ff_cells]
+    lea  rbx, [rax + 14]
     mov  r13d, 8
 .cl:mov  al, ' '
     call sub_putc
@@ -731,7 +917,7 @@ ff_cmd:
     inc  r13d
     jmp  .pp
 .pd:lea  rsi, [rel ff_m_drove]
-    call sub_puts
+    call ff_p
     mov  eax, r13d
     call sub_putdec
     lea  rsi, [rel ff_m_bytes]
@@ -747,8 +933,9 @@ ff_cmd:
 .sn:mov  ecx, eax
     call ff_stepall
     lea  rsi, [rel ff_m_step]
-    call sub_puts
-    mov  eax, [rel ff_steps]
+    call ff_p
+    mov  rax, [rel ff_stepp]
+    mov  eax, [rax]
     call sub_putdec
     mov  al, 10
     call sub_putc
@@ -765,7 +952,8 @@ ff_cmd:
     mov  dword [rel ff_first], -1
 .mb:mov  eax, ebx
     call ff_rd
-    xor  al, [FF_IMM + rbx]
+    mov  rdx, [rel ff_imm]
+    xor  al, [rdx + rbx]
     jz   .mn
     inc  r12d
 .pc:test al, al                          ; its differing bits
@@ -782,10 +970,10 @@ ff_cmd:
     test ebx, 0xFFFF
     jnz  .mc
     OVTICK
-.mc:cmp  ebx, FF_BYTES
+.mc:cmp  ebx, [rel ff_len]
     jb   .mb
     lea  rsi, [rel ff_m_mo1]
-    call sub_puts
+    call ff_p
     mov  eax, r12d
     call sub_putdec
     lea  rsi, [rel ff_m_mo2]
@@ -804,38 +992,78 @@ ff_cmd:
     call sub_putc
     jmp  .x
 .use:
-    lea  rsi, [rel ff_m_use]
+    mov  rsi, [rel ff_muse]
     call sub_puts
 .x: pop  r13
     pop  r12
     pop  rbx
     ret
 
-ff_m_nodisk: db "[rfos field] the boot disk would not read: no immutable rfOS",10,0
-ff_m_open:   db "[rfos field] mutable rfOS: 8,388,608 cells, one per bit of immutable rfOS's 1 MB",10,0
-ff_m_new:    db "[rfos field] rebooted: every cell driven again from immutable rfOS",10,0
+ff_m_nodisk: db "the boot disk would not read its immutable image",10,0
+ft_m_noram:  db "this machine has no RAM from 1 GB to 1.3 GB for its field",10,0
+ff_mo_r:     db "mutable rfOS: 8,388,608 cells, one per bit of immutable rfOS's 1 MB",10,0
+ff_mo_t:     db "TempleOS: 138,805,248 cells, one per bit of its released ISO (T:, 17,350,656 bytes); nothing of it is run, no VT-x",10,0
+ff_m_new:    db "rebooted: every cell driven again from the immutable image",10,0
 ff_m_cells:  db " cells (bit 7..0):",0
 ff_m_reads:  db "  reads ",0
-ff_m_drove:  db "[rfos field] drove ",0
+ff_m_drove:  db "drove ",0
 ff_m_bytes:  db " bytes",10,0
-ff_m_step:   db "[rfos field] feedback steps so far: ",0
-ff_m_mo1:    db "[rfos field] moire: mutable rfOS differs from immutable in ",0
+ff_m_step:   db "feedback steps so far: ",0
+ff_m_mo1:    db "moire: the face differs from its immutable image in ",0
 ff_m_mo2:    db " bytes, ",0
 ff_m_mo3:    db " bits",0
 ff_m_mo4:    db "; first at ",0
-ff_m_saved:  db "[rfos field] kept: 4,096 blocks of cells in the block store, root ",0
-ff_m_nosave: db "[rfos field] not kept: the store or the stick refused",10,0
-ff_m_loaded: db "[rfos field] mutable rfOS came back from the block store, root ",0
-ff_m_bad:    db "[rfos field] a kept block did not fold to its name: driven from immutable rfOS instead",10,0
+ff_m_saved:  db "kept: ",0
+ff_m_saved2: db " blocks of cells in the block store, root ",0
+ff_m_nosave: db "not kept: the store or the stick refused",10,0
+ff_m_loaded: db "came back from the block store, root ",0
+ff_m_bad:    db "a kept block did not fold to its name: driven from the immutable image instead",10,0
+ff_tag_r:    db "[rfos field] ",0
+ff_tag_t:    db "[templeos field] ",0
 ff_l_create: db "sql CREATE TABLE IF NOT EXISTS temple_rfos_field (lba INTEGER PRIMARY KEY, d TEXT)",0
 ff_l_select: db "sql SELECT * FROM temple_rfos_field",0
 ff_l_ins:    db "sql INSERT OR REPLACE INTO temple_rfos_field VALUES (0,'",0
+ft_l_create: db "sql CREATE TABLE IF NOT EXISTS temple_templeos_field (lba INTEGER PRIMARY KEY, d TEXT)",0
+ft_l_select: db "sql SELECT * FROM temple_templeos_field",0
+ft_l_ins:    db "sql INSERT OR REPLACE INTO temple_templeos_field VALUES (0,'",0
 ff_m_use:    db "moire rfos field [new | peek <hex> [n] | cells <hex> | poke <hex> <hex bytes> | step [n] | moire | save]",10,0
+ft_m_use:    db "moire templeos field [new | peek <hex> [n] | cells <hex> | poke <hex> <hex bytes> | step [n] | moire | save]",10,0
+
+; the two faces: cells, image, bytes, sectors, LBA, blocks, names, levels,
+; tag, open message, use, the table's three lines, opened flag, steps
+FF_REC      equ 17 * 8
+ff_faces:
+    dq FF_CELLS, FF_IMM, FF_BYTES, FF_BYTES / 512, 0, FF_NBLK, FF_NAMES, FF_ROOTPG, FF_LVLB
+    dq ff_tag_r, ff_mo_r, ff_m_use, ff_l_create, ff_l_select, ff_l_ins, ff_on, ff_steps
+    dq FT_CELLS, FT_IMM, FT_SEC * 512, FT_SEC, FT_LBA, (FT_SEC * 512 + 255) >> 8, FT_NAMES, FT_LVLA, FT_LVLB
+    dq ff_tag_t, ff_mo_t, ft_m_use, ft_l_create, ft_l_select, ft_l_ins, ft_on, ft_steps
 
 section .bss
+alignb 8
+ff_f:                                    ; the face selected (a copy of its record)
+ff_cells:   resq 1
+ff_imm:     resq 1
+ff_len:     resq 1
+ff_sec:     resq 1
+ff_lba:     resq 1
+ff_nblk:    resq 1
+ff_names:   resq 1
+ff_lvla:    resq 1
+ff_lvlb:    resq 1
+ff_tag:     resq 1
+ff_mopen:   resq 1
+ff_muse:    resq 1
+ff_lcreate: resq 1
+ff_lselect: resq 1
+ff_lins:    resq 1
+ff_onp:     resq 1
+ff_stepp:   resq 1
+ff_cnt:     resd 8                       ; blocks at each level of names
 ff_steps:   resd 1
+ft_steps:   resd 1
 ff_first:   resd 1
 ff_on:      resb 1
+ft_on:      resb 1
 ff_hasroot: resb 1
 alignb 8
 ff_root:    resb 16

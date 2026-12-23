@@ -7,7 +7,7 @@ INC  := -I $(PH)/ -I $(PH)/core/ -I $(PH)/basin/ -I $(PH)/strands/ -I $(PH)/mani
 SRC  := $(wildcard $(PH)/*.asm $(PH)/*/*.asm $(PH)/manifold/dialects/*.asm)
 B    := build
 SUB_LBA     := 256
-SUB_SECTORS := 304
+SUB_SECTORS := 320
 SQL_LBA     := 2048
 INNER_LBA   := 1024
 INNER_SECTORS := 128
@@ -23,8 +23,8 @@ $(B):
 # ── layers 0-6 payload (flat 64-bit, ORG 0x60000) ─────────────────────
 $(B)/substrate.bin: $(PH)/omega.asm $(SRC) | $(B)
 	$(NASM) -f bin -w-other -DHDGL_METAL $(if $(NO_OVERLORD),-DNO_OVERLORD -DSTRAND_MASK=0x37,-DSTRAND_MASK=0x3F) $(INC) $< -o $@
-	@sz=$$(stat -c %s $@); max=$$(( $(SUB_SECTORS) * 512 )); \
-	  echo "  payload $$sz bytes (room $$max)"; test $$sz -le $$max
+	@sz=$$(stat -c %s $@); max=$$(( $(SUB_SECTORS) / 32 * 32 * 512 )); \
+	  echo "  payload $$sz bytes (room $$max: the loader reads whole 32-sector runs)"; test $$sz -le $$max
 	@echo "[map all $(B)/substrate.map]" > $(B)/map.inc
 	@$(NASM) -f bin -w-other -DHDGL_METAL $(if $(NO_OVERLORD),-DNO_OVERLORD -DSTRAND_MASK=0x37,-DSTRAND_MASK=0x3F) -P$(B)/map.inc $(INC) $< -o $(B)/substrate.chk
 	@top=$$(awk '$$NF==".bss"{print $$3}' $(B)/substrate.map); \

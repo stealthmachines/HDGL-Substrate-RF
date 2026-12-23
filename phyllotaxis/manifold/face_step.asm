@@ -265,6 +265,14 @@ moire_cmd:
     add  rsi, 8
     pop  r12
     pop  rbx
+    push rsi                             ; "field": TempleOS's ISO as a field
+    call ff_word                         ;   (face_field.asm), nothing run
+    cmp  eax, 'fiel'
+    pop  rax
+    jne  .tc
+    call ff_skip
+    jmp  ft_cmd
+.tc:mov  rsi, rax
     jmp  tf_cmd
 .nt:
 %endif
