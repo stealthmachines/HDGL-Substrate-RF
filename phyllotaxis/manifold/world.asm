@@ -195,6 +195,14 @@ wd_line:
     test eax, eax
     jnz  .quit
 .help:
+    xor  eax, eax                        ; HolyC on the lattice: seed, exec,
+    cmp  byte [rel wd_vis], 0            ;   run (Josef's 07:36 wire commands)
+    je   .hv
+    mov  r8, [rel wd_vrow]
+    mov  eax, [r8]                       ; (whose)
+.hv:call hz_wcmd
+    test eax, eax
+    jnz  .x
     lea  rsi, [rel wd_m_help]
     call sub_puts
     cmp  byte [rel wd_ark], 0
@@ -2990,7 +2998,8 @@ wd_l_schema: db "sql get __schema/temple_",0
 wd_l_count:  db "sql SELECT COUNT(*) FROM temple_",0
 wd_m_in:     db "The lattice's world: 64 rooms, 8 strands across by 8 octaves down. Each room is a place with a human-friendly address and can hold a private mutable face.",10,0
 wd_m_out:    db "You leave the world (back to the shell).",10,0
-wd_m_help:   db "n s e w u d (north south east west up down), look, map (map off / map on), get (this room's face becomes yours), inv, talk <words> (said on every link rfOS has: sound and cable), quit",10,0
+wd_m_help:   db "n s e w u d (north south east west up down), look, map (map off / map on), get (this room's face becomes yours), inv, talk <words> (said on every link rfOS has: sound and cable), quit",10
+             db "HolyC on the lattice: seed <hex a> <hex b>, exec[+] <Ascii85 gate words>, run",10,0
 wd_m_help_ark:db "The Ark: gather [auto|<store>], feed, pray, who, stores, status, next day, next phase, open window, send raven, send dove",10,0
 wd_m_in_ark: db "East of octacube-3 stands the ark of gopher wood (Genesis 6:14), its door open in its side. Up and Down climb its stories.",10,0
 wd_m_xark:   db " E(the ark's door)",0

@@ -19,7 +19,31 @@ _start:
     lea  rsi, [inbuf]
     mov  byte [rsi + rax], 0
     cmp  qword [rsp], 1
+    je   .cmd
+    mov  rax, [rsp + 16]                 ; "world": each line a world command
+    cmp  byte [rax], 'w'
     jne  .dump
+    cmp  byte [rax + 3], 'l'
+    jne  .dump
+    lea  rsi, [inbuf]
+.wl:cmp  byte [rsi], 0
+    je   .exit
+    mov  rdi, rsi                        ; the line's end → 0
+.we:cmp  byte [rdi], 10
+    je   .wz
+    cmp  byte [rdi], 0
+    je   .wz2
+    inc  rdi
+    jmp  .we
+.wz:mov  byte [rdi], 0
+    inc  rdi
+.wz2:
+    push rdi
+    mov  eax, 1                          ; visitor 1
+    call hz_wcmd
+    pop  rsi
+    jmp  .wl
+.cmd:
     call hz_cmd
     jmp  .exit
 .dump:

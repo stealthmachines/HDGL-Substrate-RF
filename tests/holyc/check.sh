@@ -1,7 +1,8 @@
 #!/bin/sh
 # check.sh: rfOS's HolyC lowering pass (face_holyc.asm, built here as a host
 # program) against its host twin tools/holyc_to_lz.py: for every program in
-# this folder the same gate words, the same output, or the same fault.
+# this folder the same gate words, the same output, or the same fault; then
+# the world line's seed / exec / run (world.py).
 cd "$(dirname "$0")"
 B=${TMPDIR:-/tmp}/hz_check.$$
 mkdir -p $B
@@ -20,6 +21,7 @@ for f in *.HC; do
     echo "FAIL  $f"; fail=$((fail + 1))
   fi
 done
+python3 world.py $B/hz || fail=$((fail + 1))
 rm -rf $B
 echo "== HolyC: $pass passed, $fail failed"
 [ $fail -eq 0 ]

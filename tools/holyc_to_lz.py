@@ -20,12 +20,17 @@ pass inside rfOS will make of a program, and to check that the two agree:
     sh tests/holyc/check.sh                       (rfOS's pass against this one)
 
 Gate word, 8 bytes little-endian (Josef's layout):
-    0 op   1 step i (mod 256)   2..3 param (int16)   4 target slot
+    0 op   1 step i (mod 256); a cell-to-cell word (COPY, ADD_CELL,
+           SUB_CELL, MUL, CMP): its source slot, as in Josef's 06:50 script
+    2..3 param (int16)   4 target slot
     5 z mode   6 flags   7 CRC8 (XOR of bytes 0..6, rotated left 1)
 flags: bit 0 ORACLE (check the cell's norm after the step);
        bits 4..6 the relation of a compare (0 < 1 <= 2 > 3 >= 4 == 5 !=)
-param: a count, a 16-bit constant, a second slot (low byte), or a signed
+param: a count, a 16-bit constant, an export's stream tag, or a signed
        jump in words counted from the next word.
+Opcodes 0x00..0x0C and 0xFF are Josef's (0x09 EXPORT, 0x0A COPY, 0x0B
+ADD_CELL, 0x0C SUB_CELL from his 06:50 scripts); 0x0D..0x16 are what exact
+HolyC needed besides. Every script of his this came from: docs/HOLYC_SCRIPTS.md.
 
 The HolyC the pass takes (more as TempleOS's own programs need it):
     I64 x;  I64 a = <e>, b;  U64 likewise
@@ -36,6 +41,8 @@ The HolyC the pass takes (more as TempleOS's own programs need it):
     <body> is { ... } or one statement; rel is < <= > >= == !=
     Print("text %d ...", <e>, ...);   "text %d ...", <e>, ...;   (%% is %)
     Fire(x, n);  Water(x, n);       (multiply / divide by phi^n, n a number)
+    Export(x);  WindExport(x);  DocPrint("%Z", x);   (the cell as a Float4096
+                                     pair: "ZPHI4096:<320 Ascii85 atoms>")
     U0 Main() { ... }  Main;        (no arguments yet: the body runs where it
                                      stands, the call is taken as said)
     <e>: numbers (decimal, 0x), variables, + - * << >> (by a number), unary -,
@@ -51,21 +58,27 @@ import sys
 OPCODES = {
     "NOP": 0x00, "FIRE": 0x01, "WATER": 0x02, "NULL": 0x03, "SCALE": 0x04,
     "BRANCH": 0x05, "LOOP": 0x06, "IO_READ": 0x07, "JMP": 0x08,
-    "LDI": 0x09,   # cell = int16 param (sign-extended)
-    "LDH": 0x0A,   # cell = cell * 65536 + uint16 param (wide constants)
-    "ADDI": 0x0B,  # cell += int16 param
-    "ADD": 0x0C,   # cell += cell[param]
-    "SUB": 0x0D,   # cell -= cell[param]
-    "MUL": 0x0E,   # cell *= cell[param]   (Z[phi] product)
-    "NEG": 0x0F,   # cell = -cell          (z = -2, the pi-flip)
-    "CMP": 0x10,   # gate condition = cell <rel> cell[param]
-    "CMPI": 0x11,  # gate condition = cell <rel> int16 param
-    "PRINT": 0x12, # show cell
-    "MOV": 0x13,   # cell = cell[param]
-    "SHR": 0x14,   # cell >>= param (arithmetic, each of a and b)
-    "TEXT": 0x15,  # show param bytes of text that follow (8 per word)
+    # 0x09..0x0C are Josef's (his 06:50 scripts); a cell-to-cell word carries
+    # its source slot in byte 1, as his pack_gate_word does
+    "EXPORT": 0x09,    # the cell as a Float4096 pair: "ZPHI4096:<320 atoms>"
+    "COPY": 0x0A,      # cell = cell[src]
+    "ADD_CELL": 0x0B,  # cell += cell[src]
+    "SUB_CELL": 0x0C,  # cell -= cell[src]
+    "LDI": 0x0D,   # cell = int16 param (sign-extended)
+    "LDH": 0x0E,   # cell = cell * 65536 + uint16 param (wide constants)
+    "ADDI": 0x0F,  # cell += int16 param
+    "MUL": 0x10,   # cell *= cell[src]     (Z[phi] product)
+    "NEG": 0x11,   # cell = -cell          (z = -2, the pi-flip)
+    "CMP": 0x12,   # gate condition = cell <rel> cell[src]
+    "CMPI": 0x13,  # gate condition = cell <rel> int16 param
+    "PRINT": 0x14, # show cell
+    "SHR": 0x15,   # cell >>= param (arithmetic, each of a and b)
+    "TEXT": 0x16,  # show param bytes of text that follow (8 per word)
     "HALT": 0xFF,
 }
+CELL_TO_CELL = ("COPY", "ADD_CELL", "SUB_CELL", "MUL", "CMP")
+MAXSTEP = 200000000            # rfOS's own limit (a visitor's run: 4,000,000)
+
 Z_MODES = {"0": 0x00, "1": 0x01, "i": 0x02, "1/phi": 0x03, "omega_f": 0x04,
            "-2": 0xFE, "-1": 0xFF}
 RELS = {"<": 0, "<=": 1, ">": 2, ">=": 3, "==": 4, "!=": 5}
@@ -156,6 +169,7 @@ class Lowering:
         self.names = []          # slot -> name ("" a temporary)
         self.blk = []
         self.skip = False
+        self.nexp = 0            # Export()s so far: each one's stream tag
 
     # tokens
     def tok(self):
@@ -238,7 +252,7 @@ class Lowering:
                 self.emit("NEG", 0, slot, 0xFE, 1)
 
     def mov(self, dst, src):
-        self.emit("MOV", src, dst, 0, 1)
+        self.emit("COPY", src, dst, 0, 1)
 
     def fresh(self, v):
         s = self.slot()
@@ -317,7 +331,7 @@ class Lowering:
                 self.emit("ADDI", w[1] if op == "+" else -w[1], r, 0, 1)
             else:
                 ws = w[1] if w[0] else self.fresh(w)
-                self.emit("ADD" if op == "+" else "SUB", ws, r, 0, 1)
+                self.emit("ADD_CELL" if op == "+" else "SUB_CELL", ws, r, 0, 1)
             v = (1, r)
         return v
 
@@ -384,7 +398,7 @@ class Lowering:
                     self.emit("ADDI", d, x, 0, 1)
                     return
             ws = w[1] if w[0] else self.fresh(w)
-            self.emit({"+=": "ADD", "-=": "SUB", "*=": "MUL"}[op], ws, x, 0, 1)
+            self.emit({"+=": "ADD_CELL", "-=": "SUB_CELL", "*=": "MUL"}[op], ws, x, 0, 1)
         else:
             self.bad()
 
@@ -555,6 +569,25 @@ class Lowering:
                 self.emit(v.upper(), n, s, 0 if v == "Fire" else 0xFE, 1)
                 self.want(")")
                 self.want(";")
+            elif v in ("Export", "WindExport", "DocPrint"):
+                # Josef's EXPORT (0x09); DocPrint("%Z", x) is Export(x)
+                self.next()
+                self.want("(")
+                if v == "DocPrint":
+                    kk, vv, _ = self.tok()
+                    if kk != HT_STR or vv != "%Z":
+                        self.bad()
+                    self.next()
+                    self.want(",")
+                kk, vv, _ = self.tok()
+                if kk != HT_ID:
+                    self.bad()
+                s = self.sym(vv)
+                self.next()
+                self.emit("EXPORT", self.nexp & 0x7FFF, s, 0, 1)
+                self.nexp += 1
+                self.want(")")
+                self.want(";")
             elif v in ("U0", "I64", "U64"):
                 self.next()
                 kk, name, _ = self.tok()
@@ -616,7 +649,11 @@ def pack(L):
     out = bytearray()
     n = 0
     for op, param, slot, z, fl, text in L.words:
-        h = struct.pack("<BBhBBB", OPCODES[op], n & 0xFF,
+        if op in CELL_TO_CELL:          # the source slot in byte 1
+            b1, param = param & 0xFF, 0
+        else:                           # the step i
+            b1 = n & 0xFF
+        h = struct.pack("<BBhBBB", OPCODES[op], b1,
                         param if param < 32768 else param - 65536, slot, z, fl)
         out += h + bytes([crc8(h)])
         n += 1
@@ -627,10 +664,29 @@ def pack(L):
 
 
 # ── an exact reference run, to check rfOS against ──────────────────────────
-def run(blob, out=sys.stdout):
-    a = [0] * 256
-    b = [0] * 256
-    pc, cond, steps = 0, False, 0
+def wind_cell(a, b):
+    """Josef's wind_export_cell: a then b, each 768 bits as 64 uint16
+    base-4096 limbs, least first (256 bytes); negatives as rfOS holds them
+    (two's complement in 768 bits)."""
+    out = bytearray()
+    for v in (a, b):
+        v &= (1 << 768) - 1
+        for _ in range(64):
+            out += struct.pack("<H", v & 0xFFF)
+            v >>= 12
+    return bytes(out)
+
+
+def atoms85(data):
+    """Ascii85, standard alphabet '!'..'u', 4 bytes big-endian per group of 5
+    atoms, no 'z' shorthand (as rfOS writes it)."""
+    import base64
+    return base64.a85encode(data).replace(b"z", b"!!!!!").decode("ascii")
+
+
+def run(blob, out=sys.stdout, cells=None, maxstep=MAXSTEP):
+    a, b = cells if cells else ([0] * 256, [0] * 256)
+    pc, cond, steps, work = 0, False, 0, 0
     inv = {v: k for k, v in OPCODES.items()}
 
     def norm(s):
@@ -640,14 +696,21 @@ def run(blob, out=sys.stdout):
         return b[s] + a[s] * 1.6180339887498948 if a[s] else b[s]
 
     while True:
+        if pc < 0 or pc + 8 > len(blob):
+            return "stopped: a word outside the program (a jump left it, or no HALT at its end) after %d steps" % steps
+        steps += 1
+        work += 1
+        if work >= maxstep:
+            return "stopped: the step limit without HALT after %d steps" % steps
         w = blob[pc:pc + 8]
         if crc8(w[:7]) != w[7]:
             return "CRC8 failed at word %d" % (pc // 8)
-        op, _, p, s, z, fl, _ = struct.unpack("<BBhBBBB", w)
+        op, src, p, s, z, fl, _ = struct.unpack("<BBhBBBB", w)
         name = inv.get(op, "??")
         pc += 8
-        steps += 1
         n0 = norm(s)
+        if name in ("FIRE", "WATER") and p > 0:
+            work += p
         if name == "HALT":
             return "HALT after %d steps" % steps
         elif name == "NOP":
@@ -661,33 +724,35 @@ def run(blob, out=sys.stdout):
         elif name == "NULL":
             a[s] = b[s] = 0
         elif name == "SCALE":
-            a[s] <<= p
-            b[s] <<= p
+            a[s] <<= p & 0x3FF
+            b[s] <<= p & 0x3FF
         elif name == "SHR":
-            a[s] >>= p
-            b[s] >>= p
+            a[s] >>= p & 0x3FF
+            b[s] >>= p & 0x3FF
         elif name == "LDI":
             a[s], b[s] = 0, p
         elif name == "LDH":
             b[s] = b[s] * 65536 + (p & 0xFFFF)
         elif name == "ADDI":
             b[s] += p
-        elif name == "ADD":
-            a[s] += a[p & 0xFF]
-            b[s] += b[p & 0xFF]
-        elif name == "SUB":
-            a[s] -= a[p & 0xFF]
-            b[s] -= b[p & 0xFF]
+        elif name == "ADD_CELL":
+            a[s] += a[src]
+            b[s] += b[src]
+        elif name == "SUB_CELL":
+            a[s] -= a[src]
+            b[s] -= b[src]
         elif name == "MUL":
-            c, d = a[p & 0xFF], b[p & 0xFF]
+            c, d = a[src], b[src]
             a[s], b[s] = a[s] * c + a[s] * d + b[s] * c, a[s] * c + b[s] * d
         elif name == "NEG":
             a[s], b[s] = -a[s], -b[s]
-        elif name == "MOV":
-            a[s], b[s] = a[p & 0xFF], b[p & 0xFF]
+        elif name == "COPY":
+            a[s], b[s] = a[src], b[src]
+        elif name == "EXPORT":
+            out.write("ZPHI4096:" + atoms85(wind_cell(a[s], b[s])) + "\n")
         elif name in ("CMP", "CMPI"):
             x = val(s)
-            y = p if name == "CMPI" else val(p & 0xFF)
+            y = p if name == "CMPI" else val(src)
             cond = [x < y, x <= y, x > y, x >= y, x == y, x != y][(fl >> 4) & 7]
         elif name in ("BRANCH", "LOOP"):
             if not cond:
@@ -699,8 +764,11 @@ def run(blob, out=sys.stdout):
             if p:
                 out.write("\n")
         elif name == "TEXT":
-            out.write(blob[pc:pc + p].decode("latin-1"))
-            pc += (p + 7) // 8 * 8
+            n = p & 0xFFFF
+            if pc + (n + 7) // 8 * 8 > len(blob):
+                return "stopped: a word outside the program (a jump left it, or no HALT at its end) after %d steps" % steps
+            out.write(blob[pc:pc + n].decode("latin-1"))
+            pc += (n + 7) // 8 * 8
         else:
             return "unknown op %02X at word %d" % (op, pc // 8 - 1)
         if fl & FLAG_ORACLE and name in ("FIRE", "WATER"):
@@ -719,8 +787,10 @@ def listing(L, blob):
         extra = ""
         if name in ("BRANCH", "LOOP", "JMP"):
             extra = "-> word %d" % (w + 1 + p)
-        elif name in ("ADD", "SUB", "MUL", "MOV", "CMP"):
-            extra = names.get(p & 0xFF, "?")
+        elif name in CELL_TO_CELL:
+            extra = names.get(st, "?")
+        elif name == "EXPORT":
+            extra = "Float4096 #%d" % p
         elif name == "TEXT":
             extra = repr(blob[pc + 8:pc + 8 + p].decode("latin-1"))
         print("%4d  %016X  %-6s %-11s %6d  %s" % (w, struct.unpack("<Q", blob[pc:pc + 8])[0], name,
@@ -730,6 +800,20 @@ def listing(L, blob):
         if name == "TEXT":
             pc += (p + 7) // 8 * 8
             w += (p + 7) // 8
+
+
+# Josef's names (send_holyc_to_ark.py imports them)
+def emit_bytecode(L, out_path=None):
+    blob = pack(L)
+    if out_path:
+        open(out_path, "wb").write(blob)
+    return blob
+
+
+def disasm_bytecode(blob, L=None):
+    if L is None:
+        L = Lowering("")
+    listing(L, blob)
 
 
 if __name__ == "__main__":

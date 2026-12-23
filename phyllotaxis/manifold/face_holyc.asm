@@ -18,7 +18,17 @@
 ; (taken mod 2^64, a ring map, so exact there) to its sign flip per step.
 ; Every word carries its CRC8 and is checked before it runs.
 ;
-; Gate word: 0 op  1 step i  2..3 param (int16)  4 slot  5 z  6 flags  7 CRC8
+; Gate word: 0 op  1 step i (a cell-to-cell word: its source slot)
+;            2..3 param (int16)  4 slot  5 z  6 flags  7 CRC8
+; Export(x) (Josef's EXPORT 0x09) shows the cell as a Float4096 pair:
+; "ZPHI4096:<320 Ascii85 atoms>", 64 base-4096 limbs of a, then of b.
+;
+; A telnet visitor reaches it over the world line (ark telnet → say frame
+; → "Q hdgl://world <visitor> <line>"): seed <hex a> <hex b>, exec+ / exec
+; <Ascii85 gate words>, run. A visitor's words are kept inside their 1024
+; bytes and 4,000,000 steps (see hz_wcmd). tools/send_holyc_to_ark.py sends
+; a HolyC file that way. Every script of Josef's this came from, where it
+; lives now and why it changed: docs/HOLYC_SCRIPTS.md.
 ;
 ;   moire templeos holyc <HolyC text>        lowered and run, on this line
 ;   moire templeos holyc T:/Demo/Print.HC.Z  a file of TempleOS's disk (T:,
@@ -35,6 +45,7 @@
 ;     <body> is { ... } or one statement; rel is < <= > >= == !=
 ;     Print("text %d ...", <e>, ...);   "text %d ...", <e>, ...;   (%% is %)
 ;     Fire(x, n);  Water(x, n);       (multiply / divide by phi^n, n a number)
+;     Export(x);  WindExport(x);  DocPrint("%Z", x);   (the cell, Float4096)
 ;     U0 Main() { ... }  Main;        (no arguments yet: the body runs where it
 ;                                      stands, the call is taken as said)
 ;     <e>: numbers (decimal, 0x), variables, + - * << >> (by a number), unary -,
@@ -53,19 +64,22 @@ HZ_BRANCH   equ 0x05
 HZ_LOOP     equ 0x06
 HZ_IOREAD   equ 0x07
 HZ_JMP      equ 0x08
-HZ_LDI      equ 0x09
-HZ_LDH      equ 0x0A
-HZ_ADDI     equ 0x0B
-HZ_ADD      equ 0x0C
-HZ_SUB      equ 0x0D
-HZ_MUL      equ 0x0E
-HZ_NEG      equ 0x0F
-HZ_CMP      equ 0x10
-HZ_CMPI     equ 0x11
-HZ_PRINT    equ 0x12
-HZ_MOV      equ 0x13
-HZ_SHR      equ 0x14
-HZ_TEXT     equ 0x15
+; 0x09..0x0C are Josef's (his 06:50 scripts): EXPORT, COPY, ADD_CELL,
+; SUB_CELL; a cell-to-cell word carries its source slot in byte 1
+HZ_EXPORT   equ 0x09                     ; the cell as Float4096 (ZPHI4096 line)
+HZ_MOV      equ 0x0A                     ; COPY      dst = src
+HZ_ADD      equ 0x0B                     ; ADD_CELL  dst += src
+HZ_SUB      equ 0x0C                     ; SUB_CELL  dst -= src
+HZ_LDI      equ 0x0D
+HZ_LDH      equ 0x0E
+HZ_ADDI     equ 0x0F
+HZ_MUL      equ 0x10                     ; cell-to-cell (byte 1)
+HZ_NEG      equ 0x11
+HZ_CMP      equ 0x12                     ; cell-to-cell (byte 1)
+HZ_CMPI     equ 0x13
+HZ_PRINT    equ 0x14
+HZ_SHR      equ 0x15
+HZ_TEXT     equ 0x16
 HZ_HALT     equ 0xFF
 
 HZ_Z0       equ 0x00
@@ -83,6 +97,9 @@ HZ_NTOK     equ 16384
 HZ_NWORD    equ 8192
 HZ_SRCMAX   equ 0x40000                  ; a file of T: up to 256 KB
 HZ_MAXSTEP  equ 200000000                ; a program that never halts stops here
+HZ_VSTEP    equ 4000000                  ; the same for a visitor's (exec, run)
+HZ_XMAX     equ 1024                     ; a visitor's program: 128 words at most
+HZ_RING     equ 16                       ; Josef's SAY1 export ring: 16 x 256 B
 
 ; tokens: 16 bytes: kind, len, punct (dword at +4), value or pointer (+8)
 HT_END      equ 0
@@ -115,16 +132,21 @@ hz_cmd:
     jz   .x
 .text:
 %endif
+    mov  byte [rel hz_res], 0
     call hz_lower
     test eax, eax
     jz   .x
+    mov  byte [rel hz_res], 1            ; the resident program (world: run)
     lea  rsi, [rel hz_m_words]
     call sub_puts
     mov  eax, [rel hz_nw]
     call sub_putdec
     lea  rsi, [rel hz_m_words2]
     call sub_puts
+    mov  byte [rel hz_keep], 0           ; a fresh lattice
+    mov  dword [rel hz_maxw], HZ_MAXSTEP
     mov  rsi, hz_code
+    mov  ecx, [rel hz_nw]
     call hz_run
 .x: pop  r12
     pop  rbx
@@ -493,6 +515,7 @@ hz_lower:
     mov  dword [rel hz_nw], 0
     mov  dword [rel hz_ns], 0
     mov  dword [rel hz_nb], 0
+    mov  dword [rel hz_nexp], 0
 .st:mov  ecx, [rel hz_nb]                ; a one-statement body that is done
     test ecx, ecx
     jz   .st0
@@ -645,6 +668,15 @@ hz_lower:
     lea  rsi, [rel hz_k_water]
     call hz_isid
     jz   .water
+    lea  rsi, [rel hz_k_export]
+    call hz_isid
+    jz   .export
+    lea  rsi, [rel hz_k_wexport]
+    call hz_isid
+    jz   .export
+    lea  rsi, [rel hz_k_docprint]
+    call hz_isid
+    jz   .docprint
     lea  rsi, [rel hz_k_u0]
     call hz_isid
     jz   .type
@@ -818,6 +850,44 @@ hz_lower:
     shr  ebx, 8                          ; bl = z
     mov  bh, HZ_ORACLE
     mov  ecx, r12d
+    call hz_emit
+    mov  eax, ')'
+    call hz_want
+    mov  eax, ';'
+    call hz_want
+    jmp  .st
+.docprint:                               ; DocPrint("%Z", x); : Export(x)
+    call hz_next
+    mov  eax, '('
+    call hz_want
+    call hz_tok
+    cmp  byte [rbx], HT_STR
+    jne  hz_bad
+    mov  rsi, [rbx + 8]
+    cmp  byte [rbx + 1], 2
+    jne  hz_bad
+    cmp  word [rsi], '%Z'
+    jne  hz_bad
+    call hz_next
+    mov  eax, ','
+    call hz_want
+    jmp  .exv
+.export:                                 ; Export(x); WindExport(x);
+    call hz_next                         ;   (Josef's EXPORT, 0x09)
+    mov  eax, '('
+    call hz_want
+.exv:
+    call hz_tok
+    cmp  byte [rbx], HT_ID
+    jne  hz_bad
+    call hz_sym
+    mov  ecx, eax
+    call hz_next
+    mov  edx, [rel hz_nexp]              ; the stream tag: exports so far
+    and  edx, 0x7FFF
+    inc  dword [rel hz_nexp]
+    mov  al, HZ_EXPORT
+    mov  bx, HZ_ORACLE << 8
     call hz_emit
     mov  eax, ')'
     call hz_want
@@ -1364,9 +1434,22 @@ hz_emit:
     shl  edi, 3
     add  rdi, hz_code
     mov  [rdi], al
-    mov  eax, [rel hz_nw]
-    mov  [rdi + 1], al                   ; step i
     mov  [rdi + 2], dx
+    cmp  al, HZ_MOV                      ; cell-to-cell: the source in byte 1
+    jb   .i
+    cmp  al, HZ_SUB
+    jbe  .c
+    cmp  al, HZ_MUL
+    je   .c
+    cmp  al, HZ_CMP
+    jne  .i
+.c: mov  [rdi + 1], dl
+    mov  word [rdi + 2], 0
+    mov  eax, [rel hz_nw]
+    jmp  .r
+.i: mov  eax, [rel hz_nw]
+    mov  [rdi + 1], al                   ; step i
+.r:
     mov  [rdi + 4], cl
     mov  [rdi + 5], bl
     mov  [rdi + 6], bh
@@ -1905,7 +1988,11 @@ hz_rel:
     ret
 
 ; ── the gate dispatcher (Josef's lz_gate_step, 768-bit edition) ─────────────
-; hz_run: rsi = gate words → shows how it ended
+; hz_run: rsi = gate words, ecx = how many → shows how it ended. Every word
+; is fetched from inside them: a jump that leaves them, a text word that runs
+; past their end, or a last word that is not HALT stops the run. The steps
+; (words, and each FIRE / WATER turn) stop at hz_maxw. hz_keep: the cells
+; as they are (a visitor's lattice), else every cell (0, 0).
 hz_run:
     push rbx
     push rbp
@@ -1913,17 +2000,32 @@ hz_run:
     push r13
     push r14
     push r15
+    shl  ecx, 3
+    lea  rax, [rsi + rcx]
+    mov  [rel hz_end], rax
+    cmp  byte [rel hz_keep], 0
+    jne  .kp
+    push rsi
     mov  rdi, hz_cells                   ; every cell (0, 0)
     mov  ecx, 256 * HZ_CELL / 8
     xor  eax, eax
     rep  stosq
-    mov  [rel hz_base], rsi
+    pop  rsi
+.kp:mov  [rel hz_base], rsi
     mov  [rel hz_pc], rsi
     mov  byte [rel hz_flag], 0
+    mov  qword [rel hz_work], 0
     xor  r15d, r15d                      ; steps
 .f: mov  rsi, [rel hz_pc]
+    cmp  rsi, [rel hz_base]
+    jb   .out
+    lea  rax, [rsi + 8]
+    cmp  rax, [rel hz_end]
+    ja   .out
     inc  r15
-    cmp  r15, HZ_MAXSTEP
+    inc  qword [rel hz_work]
+    mov  eax, [rel hz_maxw]
+    cmp  [rel hz_work], rax
     jae  .long
     test r15d, 0xFFF                     ; a turn of the lattice now and then
     jnz  .nt
@@ -1960,6 +2062,12 @@ hz_run:
     je   .halt
     cmp  ebx, HZ_TEXT + 1
     jae  .ebad
+    cmp  ebx, HZ_WATER                   ; FIRE / WATER: each turn a step
+    ja   .w
+    test ecx, ecx
+    jle  .w
+    add  [rel hz_work], rcx
+.w:
     test r13d, HZ_ORACLE                 ; the norm before (FIRE / WATER)
     jz   .d
     call hz_norm
@@ -1998,6 +2106,9 @@ hz_run:
     jmp  .say
 .long:
     lea  rsi, [rel hz_m_long]
+    jmp  .say
+.out:
+    lea  rsi, [rel hz_m_out]
     jmp  .say
 .stop:
     mov  rsi, rax
@@ -2181,8 +2292,8 @@ hz_o_addi:                               ; b += sign-extended param
     jo   hz_o_over
     xor  eax, eax
     ret
-hz_src:                                  ; rcx param → rsi = that slot's cell
-    movzx esi, cl
+hz_src:                                  ; byte 1 → rsi = that slot's cell
+    movzx esi, byte [rel hz_w + 1]
     imul rsi, rsi, HZ_CELL
     add  rsi, hz_cells
     ret
@@ -2521,6 +2632,13 @@ hz_o_print:                              ; b, or a*phi+b
 hz_o_text:
     mov  rsi, [rel hz_pc]
     movzx r8d, cx
+    lea  eax, [r8d + 7]                  ; its bytes must be inside the words
+    shr  eax, 3
+    lea  rax, [rsi + rax*8]
+    cmp  rax, [rel hz_end]
+    jbe  .l
+    lea  rax, [rel hz_m_out]
+    ret
 .l: test r8d, r8d
     jz   .e
     lodsb
@@ -2533,6 +2651,295 @@ hz_o_text:
     shl  ecx, 3
     add  [rel hz_pc], rcx
     xor  eax, eax
+    ret
+
+; ── EXPORT: Josef's WIND serializer and SAY1 export ring (06:50) ───────────
+; hz_o_export: the cell as a Float4096 pair (a then b, 64 base-4096 limbs
+; each, uint16 little-endian, least limb first: 256 bytes) into the ring's
+; next slot, and shown as one line "ZPHI4096:<320 Ascii85 atoms>". What is
+; shown goes where the command's text goes: this screen, or back to a
+; visitor over the world line (rfOS's say frames, ark telnet).
+hz_o_export:
+    mov  eax, [rel hz_ringw]
+    and  eax, HZ_RING - 1
+    shl  eax, 8
+    mov  rdi, hz_ring
+    add  rdi, rax
+    push rdi
+    mov  rsi, r12
+    call hz_wind                         ; a
+    lea  rsi, [r12 + HZ_B]
+    call hz_wind                         ; b
+    pop  rsi
+    inc  dword [rel hz_ringw]
+    call hz_zphi
+    xor  eax, eax
+    ret
+; hz_wind (wind_export_4096): rsi = 96 bytes (768 bits) → rdi: 64 x uint16
+; base-4096 limbs, rdi advanced by 128
+hz_wind:
+    mov  r11d, 4
+.c: mov  r8, [rsi]
+    mov  r9, [rsi + 8]
+    mov  r10, [rsi + 16]
+    add  rsi, 24
+    mov  ecx, 16
+.d: mov  eax, r8d
+    and  eax, 0x0FFF
+    stosw
+    shrd r8, r9, 12
+    shrd r9, r10, 12
+    shr  r10, 12
+    dec  ecx
+    jnz  .d
+    dec  r11d
+    jnz  .c
+    ret
+; hz_zphi: rsi = 256 bytes → shown as "ZPHI4096:" + Ascii85 (each 4 bytes,
+; big-endian, as 5 atoms '!'..'u'; no 'z' shorthand: always 320 atoms)
+hz_zphi:
+    push rbx
+    mov  rdi, hz_zbuf
+    mov  rax, 'ZPHI4096'
+    stosq
+    mov  al, ':'
+    stosb
+    mov  ebx, 64
+.g: lodsd
+    bswap eax
+    mov  ecx, 5
+    mov  r8d, 85
+.e: xor  edx, edx
+    div  r8d
+    add  dl, '!'
+    mov  [rdi + rcx - 1], dl
+    dec  ecx
+    jnz  .e
+    add  rdi, 5
+    dec  ebx
+    jnz  .g
+    mov  word [rdi], 10
+    mov  rsi, hz_zbuf
+    call sub_puts
+    pop  rbx
+    ret
+; hz_a85: rsi = Ascii85 atoms (to a space or the end; 'z' is 4 zero bytes),
+; rdi = where, ecx = room → eax = bytes, or -1 (not whole groups of 5, an
+; atom outside '!'..'u', a group past 32 bits, or past the room)
+hz_a85:
+    push rbx
+    xor  ebx, ebx                        ; bytes
+.g: mov  al, [rsi]
+    cmp  al, ' '
+    jbe  .x
+    cmp  al, 'z'
+    jne  .grp
+    inc  rsi
+    xor  eax, eax
+    jmp  .put
+.grp:
+    xor  eax, eax
+    mov  r8d, 5
+.d: movzx edx, byte [rsi]
+    sub  edx, '!'
+    cmp  edx, 84
+    ja   .bad                            ; (also the line's end inside a group)
+    inc  rsi
+    imul rax, rax, 85
+    add  rax, rdx
+    dec  r8d
+    jnz  .d
+    mov  rdx, rax
+    shr  rdx, 32
+    jnz  .bad
+    bswap eax
+.put:
+    lea  edx, [ebx + 4]
+    cmp  edx, ecx
+    ja   .bad
+    mov  [rdi + rbx], eax
+    mov  ebx, edx
+    jmp  .g
+.x: mov  eax, ebx
+    pop  rbx
+    ret
+.bad:
+    mov  eax, -1
+    pop  rbx
+    ret
+
+; ── the world line: seed, exec, run (Josef's 07:36 say1_overlord_rx) ───────
+; A visitor's line comes in as "Q hdgl://world <visitor> <line>" in a say
+; frame (cable 0x88B5 kind 0x5A, or sound), say opens it and the world runs
+; the line as that visitor; what these print is the answer, in "A i/m"
+; parts. A visitor's cells stay as they are between lines (hz_keep), so a
+; seed is there for the exec after it.
+;   seed <hex a> <hex b>    cell 0 = a*phi + b, shown as ZPHI4096
+;   exec+ <atoms>           Ascii85 gate words, more to come (a say frame
+;                           holds 227 bytes: ark telnet cuts a line at 203)
+;   exec <atoms>            the last of them (or all, if they fit): run
+;   run                     the resident program (the last one lowered here)
+; A visitor's program is at most 1024 bytes (128 words) and 4,000,000 steps.
+; hz_wcmd: rsi = a world line, eax = the visitor (0: this machine's player)
+; → eax = 1 if it was seed / exec / exec+ / run (done), else 0
+hz_wcmd:
+    push rsi
+    mov  r9d, eax
+    mov  eax, [rsi]
+    cmp  eax, 'seed'
+    je   .seed
+    cmp  eax, 'exec'
+    je   .exec
+    and  eax, 0xFFFFFF
+    cmp  eax, 'run'
+    jne  .no
+    cmp  byte [rsi + 3], ' '
+    ja   .no
+    call hz_resrun
+    jmp  .yes
+.seed:
+    add  rsi, 4
+    cmp  byte [rsi], ' '
+    ja   .no
+    call hz_seed
+    jmp  .yes
+.exec:
+    add  rsi, 4
+    xor  edx, edx
+    cmp  byte [rsi], '+'
+    jne  .e1
+    inc  rsi
+    inc  edx
+.e1:cmp  byte [rsi], ' '
+    ja   .no
+    mov  eax, r9d
+    call hz_exec
+.yes:
+    pop  rsi
+    mov  eax, 1
+    ret
+.no:pop  rsi
+    xor  eax, eax
+    ret
+hz_seed:                                 ; rsi = "<hex a> <hex b>"
+    push rbx
+    call hz_hex
+    jc   .bad
+    mov  rbx, rax
+    call hz_hex
+    jc   .bad
+    push rax
+    mov  rdi, hz_cells
+    mov  ecx, HZ_CELL / 8
+    xor  eax, eax
+    rep  stosq
+    pop  rax
+    mov  rdi, hz_cells
+    mov  [rdi + HZ_B], rax
+    mov  [rdi], rbx
+    push r12
+    mov  r12, hz_cells
+    call hz_o_export
+    pop  r12
+    pop  rbx
+    ret
+.bad:
+    lea  rsi, [rel hz_m_seed]
+    call sub_puts
+    pop  rbx
+    ret
+hz_hex:                                  ; rsi → rax, CF if no hex digit
+    xor  eax, eax
+.s: cmp  byte [rsi], ' '
+    jne  .h
+    inc  rsi
+    jmp  .s
+.h: xor  r8d, r8d                        ; digits
+.l: movzx edx, byte [rsi]
+    sub  edx, '0'
+    cmp  edx, 9
+    jbe  .ok
+    movzx edx, byte [rsi]
+    or   edx, 0x20
+    sub  edx, 'a'
+    cmp  edx, 5
+    ja   .e
+    add  edx, 10
+.ok:shl  rax, 4
+    or   rax, rdx
+    inc  rsi
+    inc  r8d
+    jmp  .l
+.e: cmp  r8d, 1
+    jb   .no
+    cmp  r8d, 16
+    ja   .no
+    clc
+    ret
+.no:stc
+    ret
+; hz_exec: rsi = atoms, eax = the visitor, edx = 1 if more lines follow
+hz_exec:
+    push rbx
+    mov  ebx, edx
+    cmp  eax, [rel hz_xvis]              ; another visitor's half program: gone
+    je   .s
+    mov  [rel hz_xvis], eax
+    mov  dword [rel hz_xn], 0
+.s: cmp  byte [rsi], ' '
+    jne  .d
+    inc  rsi
+    jmp  .s
+.d: mov  edi, [rel hz_xn]
+    mov  ecx, HZ_XMAX
+    sub  ecx, edi
+    add  rdi, hz_xcode
+    call hz_a85
+    test eax, eax
+    js   .bad
+    add  [rel hz_xn], eax
+    test ebx, ebx
+    jz   .go
+    lea  rsi, [rel hz_m_xmore]
+    call sub_puts
+    mov  eax, [rel hz_xn]
+    call sub_putdec
+    lea  rsi, [rel hz_m_xmore2]
+    call sub_puts
+    pop  rbx
+    ret
+.go:mov  ecx, [rel hz_xn]
+    mov  dword [rel hz_xn], 0
+    test ecx, ecx
+    jz   .bad
+    test ecx, 7
+    jnz  .bad
+    shr  ecx, 3
+    lea  rsi, [rel hz_m_xhead]
+    call sub_puts
+    mov  rsi, hz_xcode
+    pop  rbx
+    jmp  hz_xrun
+.bad:
+    mov  dword [rel hz_xn], 0
+    lea  rsi, [rel hz_m_xbad]
+    call sub_puts
+    pop  rbx
+    ret
+hz_resrun:                               ; run: the resident program
+    cmp  byte [rel hz_res], 0
+    jne  .r
+    lea  rsi, [rel hz_m_nores]
+    jmp  sub_puts
+.r: lea  rsi, [rel hz_m_rhead]
+    call sub_puts
+    mov  rsi, hz_code
+    mov  ecx, [rel hz_nw]
+hz_xrun:                                 ; a visitor's run: rsi, ecx words
+    mov  byte [rel hz_keep], 1
+    mov  dword [rel hz_maxw], HZ_VSTEP
+    call hz_run
+    mov  byte [rel hz_keep], 0
     ret
 
 ; hz_pdec: rdi = a 768-bit signed number, shown in decimal
@@ -2607,10 +3014,10 @@ align 4
 hz_ops:
     dd hz_o_nop - hz_ops, hz_o_fire - hz_ops, hz_o_water - hz_ops, hz_o_null - hz_ops
     dd hz_o_scale - hz_ops, hz_o_branch - hz_ops, hz_o_branch - hz_ops, hz_o_ioread - hz_ops
-    dd hz_o_jmp - hz_ops, hz_o_ldi - hz_ops, hz_o_ldh - hz_ops, hz_o_addi - hz_ops
-    dd hz_o_add - hz_ops, hz_o_sub - hz_ops, hz_o_mul - hz_ops, hz_o_neg - hz_ops
-    dd hz_o_cmp - hz_ops, hz_o_cmpi - hz_ops, hz_o_print - hz_ops, hz_o_mov - hz_ops
-    dd hz_o_shr - hz_ops, hz_o_text - hz_ops
+    dd hz_o_jmp - hz_ops, hz_o_export - hz_ops, hz_o_mov - hz_ops, hz_o_add - hz_ops
+    dd hz_o_sub - hz_ops, hz_o_ldi - hz_ops, hz_o_ldh - hz_ops, hz_o_addi - hz_ops
+    dd hz_o_mul - hz_ops, hz_o_neg - hz_ops, hz_o_cmp - hz_ops, hz_o_cmpi - hz_ops
+    dd hz_o_print - hz_ops, hz_o_shr - hz_ops, hz_o_text - hz_ops
 hz_rels:    dd '<', '<=', '>', '>=', '==', '!='
 hz_p2:      dw '<<', '>>', '<=', '>=', '==', '!=', '++', '--', '+=', '-=', '*=', 0
 hz_k_if:    db "if", 0
@@ -2620,6 +3027,9 @@ hz_k_for:   db "for", 0
 hz_k_print: db "Print", 0
 hz_k_fire:  db "Fire", 0
 hz_k_water: db "Water", 0
+hz_k_export: db "Export", 0
+hz_k_wexport: db "WindExport", 0
+hz_k_docprint: db "DocPrint", 0
 hz_k_u0:    db "U0", 0
 hz_k_i64:   db "I64", 0
 hz_k_u64:   db "U64", 0
@@ -2641,7 +3051,15 @@ hz_m_halt:  db "HALT", 0
 hz_m_crc:   db "a gate word failed its CRC8", 0
 hz_m_oracle: db "ORACLE: a cell's norm broke", 0
 hz_m_badop: db "an unknown gate word", 0
-hz_m_long:  db "stopped: 200,000,000 steps without HALT", 0
+hz_m_long:  db "stopped: the step limit without HALT", 0
+hz_m_out:   db "stopped: a word outside the program (a jump left it, or no HALT at its end)", 0
+hz_m_seed:  db "[holyc] seed <hex a> <hex b>: cell 0 = a*phi + b", 10, 0
+hz_m_xbad:  db "[holyc] exec <atoms>: Ascii85 gate words (groups of 5 atoms), whole 8-byte words, 1024 bytes at most; exec+ <atoms> when more lines follow", 10, 0
+hz_m_xmore: db "[holyc] exec: ", 0
+hz_m_xmore2: db " bytes so far", 10, 0
+hz_m_xhead: db "[holyc] exec: a visitor's gate words, run on the lattice", 10, 0
+hz_m_rhead: db "[holyc] run: the resident program", 10, 0
+hz_m_nores: db "[holyc] no resident program (moire templeos holyc <program> lowers one)", 10, 0
 hz_m_over:  db "a cell passed 768 bits", 0
 hz_m_wide:  db "a product or comparison past 64 bits (not given yet)", 0
 hz_m_io:    db "IO_READ is not given yet", 0
@@ -2664,6 +3082,15 @@ hz_ns:      resd 1
 hz_nb:      resd 1
 hz_fstp:    resd 1
 hz_flag:    resb 1
+hz_res:     resb 1                       ; a resident program is in hz_code
+hz_keep:    resb 1                       ; the cells kept (a visitor's run)
+hz_end:     resq 1                       ; the end of the words running
+hz_work:    resq 1                       ; steps: words and FIRE / WATER turns
+hz_maxw:    resd 1
+hz_nexp:    resd 1                       ; Export()s lowered so far
+hz_ringw:   resd 1                       ; the export ring's producer index
+hz_xvis:    resd 1                       ; whose exec+ lines hz_xcode holds
+hz_xn:      resd 1
 hz_cut:     resb 1
 hz_fbuf:    resb 264
 alignb 4
@@ -2682,6 +3109,9 @@ HIRES hz_syms, 16 * 256
 HIRES hz_blk, 16 * 64
 HIRES hz_code, 8 * HZ_NWORD
 HIRES hz_cells, HZ_CELL * 256
+HIRES hz_ring, 256 * HZ_RING
+HIRES hz_xcode, HZ_XMAX + 8
+HIRES hz_zbuf, 336
 HIRES hz_ta, 96
 HIRES hz_tb, 96
 HIRES hz_tn, 96
