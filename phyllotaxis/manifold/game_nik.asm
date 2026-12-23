@@ -2462,8 +2462,8 @@ nk_m_won2:  db " won the match)",0
 
 section .bss
 alignb 16
-nk_scr:     resw 80 * 25
-nk_pix:     resb NK_W * NK_H
+HIRES nk_scr, 2 * 80 * 25
+HIRES nk_pix, NK_W * NK_H
 nk_f1:      resb F_SZ
 nk_f2:      resb F_SZ
 nk_down:    resb 128

@@ -1,0 +1,2697 @@
+; ════════════════════════════════════════════════════════════════════════════
+; face_holyc.asm: HolyC on the lattice. `moire templeos holyc <program>`
+;
+; Josef 2026-12-23 06:43Z: "It's not either/or, it is and ... write a thin
+; HolyC-to-L_i(z) lowering pass (mapping HolyC expressions directly to
+; lattice steps) instead of an x86 CPU emulator."
+;
+; Two pieces, both from Josef's scripts (holyc_to_lz.py, lz_gate_step.asm):
+;   hz_lower  HolyC text -> 8-byte gate words (the host twin is
+;             tools/holyc_to_lz.py; the two make the same words)
+;   hz_run    the gate dispatcher: each word one step on the lattice cells
+;
+; A variable is a cell (a, b) of Z[phi], value a*phi + b, a and b 768 bits
+; each (Josef's hdgl_zphi_4096 edition: 12 qwords). A plain integer v is
+; (0, v). FIRE (a, b) -> (a + b, a) multiplies by phi; WATER (a, b) ->
+; (b, a - b) divides by it; HolyC reaches them as Fire(x, n), Water(x, n).
+; After FIRE and WATER the ORACLE check holds the norm N = b*b + a*b - a*a
+; (taken mod 2^64, a ring map, so exact there) to its sign flip per step.
+; Every word carries its CRC8 and is checked before it runs.
+;
+; Gate word: 0 op  1 step i  2..3 param (int16)  4 slot  5 z  6 flags  7 CRC8
+;
+;   moire templeos holyc <HolyC text>        lowered and run, on this line
+;   moire templeos holyc T:/Demo/Print.HC.Z  a file of TempleOS's disk (T:,
+;                                            RedSea in its ISO; .Z expanded
+;                                            with TempleOS's own LZW)
+;   moire templeos holyc T:/Demo/            its names
+;
+; The HolyC the pass takes (more as TempleOS's own programs need it):
+;     I64 x;  I64 a = <e>, b;  U64 likewise
+;     x = <e>;  x += <e>;  x -= <e>;  x *= <e>;  x++;  x--;  x <<= n;  x >>= n;
+;     if (<a> <rel> <b>) <body> [else <body>]
+;     while (<a> <rel> <b>) <body>
+;     for (<x = e>; <a> <rel> <b>; <x++ / x += e / ...>) <body>
+;     <body> is { ... } or one statement; rel is < <= > >= == !=
+;     Print("text %d ...", <e>, ...);   "text %d ...", <e>, ...;   (%% is %)
+;     Fire(x, n);  Water(x, n);       (multiply / divide by phi^n, n a number)
+;     U0 Main() { ... }  Main;        (no arguments yet: the body runs where it
+;                                      stands, the call is taken as said)
+;     <e>: numbers (decimal, 0x), variables, + - * << >> (by a number), unary -,
+;     ( ); // and /* */ comments.
+; Anything else stops it with "not given yet: line N: <the text there>".
+; Values are exact integers in Z[phi] (768-bit a and b); a product or a
+; comparison whose parts pass 64 bits stops with its reason.
+; ════════════════════════════════════════════════════════════════════════════
+
+HZ_NOP      equ 0x00
+HZ_FIRE     equ 0x01
+HZ_WATER    equ 0x02
+HZ_NULL     equ 0x03
+HZ_SCALE    equ 0x04
+HZ_BRANCH   equ 0x05
+HZ_LOOP     equ 0x06
+HZ_IOREAD   equ 0x07
+HZ_JMP      equ 0x08
+HZ_LDI      equ 0x09
+HZ_LDH      equ 0x0A
+HZ_ADDI     equ 0x0B
+HZ_ADD      equ 0x0C
+HZ_SUB      equ 0x0D
+HZ_MUL      equ 0x0E
+HZ_NEG      equ 0x0F
+HZ_CMP      equ 0x10
+HZ_CMPI     equ 0x11
+HZ_PRINT    equ 0x12
+HZ_MOV      equ 0x13
+HZ_SHR      equ 0x14
+HZ_TEXT     equ 0x15
+HZ_HALT     equ 0xFF
+
+HZ_Z0       equ 0x00
+HZ_Z1       equ 0x01
+HZ_ZI       equ 0x02
+HZ_ZPHI     equ 0x03                     ; 1/phi
+HZ_ZM2      equ 0xFE
+HZ_ZM1      equ 0xFF
+HZ_ORACLE   equ 0x01
+HZ_GATE     equ 253                      ; ORACLE_GATE: the slot of control words
+
+HZ_CELL     equ 192                      ; 96 bytes a, 96 bytes b
+HZ_B        equ 96
+HZ_NTOK     equ 16384
+HZ_NWORD    equ 8192
+HZ_SRCMAX   equ 0x40000                  ; a file of T: up to 256 KB
+HZ_MAXSTEP  equ 200000000                ; a program that never halts stops here
+
+; tokens: 16 bytes: kind, len, punct (dword at +4), value or pointer (+8)
+HT_END      equ 0
+HT_NUM      equ 1
+HT_ID       equ 2
+HT_STR      equ 3
+HT_P        equ 4
+
+section .text
+
+; ── the command ─────────────────────────────────────────────────────────────
+; hz_cmd: rsi = the program's text (the rest of the line), or a file on
+; TempleOS's disk: "T:/Demo/Print.HC.Z" or "/Demo/Print.HC.Z" (a directory
+; is listed). .Z files are expanded as TempleOS expands them (its LZW).
+hz_cmd:
+    push rbx
+    push r12
+    mov  r12, rsi
+    lea  rsi, [rel hz_m_head]
+    call sub_puts
+    mov  rsi, r12
+%ifdef HDGL_METAL
+    cmp  word [rsi], 'T:'
+    jne  .np
+    add  rsi, 2
+.np:cmp  byte [rsi], '/'
+    jne  .text
+    call hz_file                         ; rsi = the file's text, or 0
+    test rsi, rsi
+    jz   .x
+.text:
+%endif
+    call hz_lower
+    test eax, eax
+    jz   .x
+    lea  rsi, [rel hz_m_words]
+    call sub_puts
+    mov  eax, [rel hz_nw]
+    call sub_putdec
+    lea  rsi, [rel hz_m_words2]
+    call sub_puts
+    mov  rsi, hz_code
+    call hz_run
+.x: pop  r12
+    pop  rbx
+    ret
+
+%ifdef HDGL_METAL
+; ── T: (TempleOS's disk: RedSea inside its ISO) ────────────────────────────
+; hz_file: rsi = "/dir/…/name" → rsi = the file's text (0-terminated, at
+; hz_srcbuf), or 0 with the reason shown (a directory: its names shown)
+hz_file:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  r12, rsi
+    cmp  byte [rel tf_iso_ok], 0         ; the ISO, read once per boot
+    jne  .in
+    call tf_load_iso
+    test eax, eax
+    setnz byte [rel tf_iso_ok]
+    jnz  .in
+    lea  rsi, [rel hz_m_noiso]
+    jmp  .fail
+.in:cmp  byte [rel ft_on], 0             ; with its field open: T: is what
+    je   .rs                             ;   the field reads out
+    call gx_iso
+.rs:mov  ebx, TF_ISO                     ; the RedSea boot block (88 on the
+    xor  ecx, ecx                        ;   released ISO): signature 0x88, AA55
+.fb:cmp  byte [rbx + 3], 0x88
+    jne  .fn
+    cmp  word [rbx + 510], 0xAA55
+    je   .fo
+.fn:add  ebx, 512
+    inc  ecx
+    cmp  ecx, 512
+    jb   .fb
+    lea  rsi, [rel hz_m_nors]
+    jmp  .fail
+.fo:mov  r13, [rbx + 24]                 ; root block
+    mov  rax, r13
+    shl  rax, 9
+    mov  r14, [TF_ISO + rax + 40 + 8]    ; its "." entry: the directory's size
+.comp:
+    cmp  byte [r12], '/'
+    jne  .c0
+    inc  r12
+    jmp  .comp
+.c0:cmp  byte [r12], ' '
+    jbe  .dir                            ; the path ended on a directory
+    mov  r15, r13                        ; walk this directory's 64-byte entries
+    shl  r15, 9
+    add  r15, TF_ISO
+    lea  r9, [r15 + r14]
+.e: cmp  r15, r9
+    jae  .nf
+    lea  rsi, [r15 + 2]                  ; its name
+    mov  rdi, r12
+.cm:mov  al, [rsi]
+    mov  dl, [rdi]
+    cmp  dl, '/'
+    je   .ce
+    cmp  dl, ' '
+    jbe  .ce
+    test al, al
+    jz   .nx
+    or   al, 0x20                        ; (case as TempleOS ignores it)
+    or   dl, 0x20
+    cmp  al, dl
+    jne  .nx
+    inc  rsi
+    inc  rdi
+    jmp  .cm
+.ce:cmp  byte [rsi], 0
+    jne  .nx
+    mov  r12, rdi                        ; found
+    mov  r13, [r15 + 40]
+    mov  r14, [r15 + 48]
+    test word [r15], 0x10                ; a directory: go on into it
+    jnz  .comp
+    cmp  byte [r12], ' '
+    ja   .nf
+    jmp  .filef
+.nx:add  r15, 64
+    jmp  .e
+.nf:lea  rsi, [rel hz_m_nf]
+    jmp  .fail
+.dir:                                    ; list it
+    mov  r15, r13
+    shl  r15, 9
+    add  r15, TF_ISO
+    lea  r9, [r15 + r14]
+.dl:cmp  r15, r9
+    jae  .dle
+    cmp  byte [r15 + 2], 0
+    je   .dln
+    cmp  byte [r15 + 2], '.'
+    je   .dln
+    lea  rsi, [r15 + 2]
+    call sub_puts
+    test word [r15], 0x10
+    jz   .dls
+    mov  al, '/'
+    call sub_putc
+.dls:
+    mov  al, ' '
+    call sub_putc
+.dln:
+    add  r15, 64
+    jmp  .dl
+.dle:
+    mov  al, 10
+    call sub_putc
+    xor  esi, esi
+    jmp  .x
+.filef:
+    mov  rsi, r13                        ; the file's bytes
+    shl  rsi, 9
+    add  rsi, TF_ISO
+    mov  rdi, hz_srcbuf
+    lea  rax, [r12 - 2]                  ; name ends ".Z": TempleOS's LZW
+    cmp  word [rax], '.Z'
+    jne  .raw
+    call hz_expand
+    jmp  .term
+.raw:
+    mov  rcx, r14
+    cmp  rcx, HZ_SRCMAX
+    jbe  .rc
+    mov  ecx, HZ_SRCMAX
+.rc:mov  rax, rcx
+    rep  movsb
+.term:
+    mov  rdi, hz_srcbuf
+    mov  byte [rdi + rax], 0
+    push rax
+    lea  rsi, [rel hz_m_file]
+    call sub_puts
+    pop  rax
+    call sub_putdec
+    lea  rsi, [rel hz_m_file2]
+    call sub_puts
+    mov  rsi, hz_srcbuf
+    jmp  .x
+.fail:
+    call sub_puts
+    xor  esi, esi
+.x: pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; hz_expand: rsi = TempleOS CArcCompress (I64 compressed_size,
+; expanded_size; U8 type; body), rdi = out → rax = bytes out.
+; TempleOS's own LZW (Kernel/Compress.HC, ArcExpandBuf): codes from 9 bits
+; (8-bit text; 8 for 7-bit) to 12, the table's entries recycled at 12 bits.
+HX_NONE equ 0xFFFF
+hz_expand:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  r12, rsi                        ; arc
+    mov  r13, rdi                        ; out
+    mov  r14, [rsi + 8]                  ; expanded size
+    cmp  r14, HZ_SRCMAX
+    jbe  .sz
+    mov  r14d, HZ_SRCMAX
+.sz:movzx eax, byte [rsi + 16]
+    cmp  al, 1                           ; CT_NONE: as it is
+    jne  .lzw
+    lea  rsi, [r12 + 17]
+    mov  rcx, r14
+    rep  movsb
+    mov  rax, r14
+    jmp  .x
+.lzw:
+    mov  ecx, 8
+    cmp  al, 2
+    jne  .b8
+    mov  ecx, 7
+.b8:mov  eax, 1
+    shl  eax, cl
+    mov  [rel hx_min], eax
+    mov  [rel hx_free], eax
+    inc  ecx
+    mov  [rel hx_nbits], ecx
+    mov  eax, 1
+    shl  eax, cl
+    mov  [rel hx_limit], eax
+    mov  rdi, hx_hash                    ; every list empty
+    mov  ecx, 4096
+    mov  ax, HX_NONE
+    rep  stosw
+    mov  rdi, hx_nxt
+    mov  ecx, 4096
+    rep  stosw
+    mov  dword [rel hx_cur], HX_NONE
+    mov  dword [rel hx_nxte], HX_NONE
+    mov  byte [rel hx_used], 1
+    call hx_get
+    mov  byte [rel hx_used], 1
+    mov  r15, [r12]                      ; compressed size, in bits
+    shl  r15, 3
+    mov  ebp, 17 * 8                     ; bit position
+    xor  ebx, ebx                        ; bytes out
+    call hx_bits                         ; the first code: a byte
+    mov  [r13], al
+    inc  ebx
+    mov  [rel hx_last], eax
+    call hx_get
+    mov  eax, [rel hx_last]
+    mov  [rel hx_lch], eax
+.l: cmp  rbx, r14
+    jae  .done
+    mov  eax, [rel hx_nbits]
+    add  rax, rbp
+    cmp  rax, r15
+    ja   .done
+    call hx_bits                         ; b
+    mov  r8d, eax
+    mov  r9, hx_stk                      ; the stack, bytes pushed
+    xor  r10d, r10d
+    mov  edx, eax                        ; code
+    cmp  eax, [rel hx_cur]
+    jne  .w
+    mov  eax, [rel hx_lch]
+    mov  [r9 + r10], al
+    inc  r10d
+    mov  edx, [rel hx_last]
+.w: cmp  edx, [rel hx_min]
+    jb   .we
+    mov  rax, hx_ch
+    mov  al, [rax + rdx]
+    mov  [r9 + r10], al
+    inc  r10d
+    mov  rax, hx_base
+    movzx edx, word [rax + rdx*2]
+    cmp  r10d, 4095
+    jb   .w
+.we:mov  [r9 + r10], dl
+    inc  r10d
+    mov  [rel hx_lch], edx
+    mov  byte [rel hx_used], 1           ; the entry: (last, last_ch)
+    mov  ecx, [rel hx_cur]
+    cmp  ecx, 4096
+    jae  .ng
+    mov  eax, [rel hx_last]
+    mov  rdi, hx_base
+    mov  [rdi + rcx*2], ax
+    mov  rdi, hx_ch
+    mov  [rdi + rcx], dl
+    mov  rdi, hx_hash
+    mov  si, [rdi + rax*2]
+    mov  [rdi + rax*2], cx
+    mov  rdi, hx_nxt
+    mov  [rdi + rcx*2], si
+.ng:call hx_get
+.o: test r10d, r10d                      ; the stack out, last in first
+    jz   .on
+    cmp  rbx, r14
+    jae  .on
+    dec  r10d
+    mov  al, [r9 + r10]
+    mov  [r13 + rbx], al
+    inc  ebx
+    jmp  .o
+.on:mov  [rel hx_last], r8d
+    jmp  .l
+.done:
+    mov  rax, rbx
+.x: pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbp
+    pop  rbx
+    ret
+; hx_bits: the next code (hx_nbits wide) at bit rbp of r12; rbp past it
+hx_bits:
+    mov  rax, rbp
+    shr  rax, 3
+    mov  eax, [r12 + rax]
+    mov  ecx, ebp
+    and  ecx, 7
+    shr  eax, cl
+    mov  ecx, [rel hx_nbits]
+    mov  edx, 1
+    shl  edx, cl
+    dec  edx
+    and  eax, edx
+    add  rbp, rcx
+    ret
+; hx_get: ArcEntryGet: the next free entry (recycled at 12 bits)
+hx_get:
+    cmp  byte [rel hx_used], 0
+    je   .x
+    mov  byte [rel hx_used], 0
+    mov  ecx, [rel hx_free]
+    mov  eax, [rel hx_nxte]
+    mov  [rel hx_cur], eax
+    cmp  dword [rel hx_nbits], 12
+    jae  .full
+    mov  [rel hx_nxte], ecx
+    inc  ecx
+    cmp  ecx, [rel hx_limit]
+    jne  .s
+    inc  dword [rel hx_nbits]
+    shl  dword [rel hx_limit], 1
+    jmp  .s
+.full:
+    inc  ecx
+    cmp  ecx, [rel hx_limit]
+    jne  .f1
+    mov  ecx, [rel hx_min]
+.f1:mov  rax, hx_hash
+    cmp  word [rax + rcx*2], HX_NONE
+    jne  .full
+    mov  [rel hx_nxte], ecx
+    mov  rax, hx_base                    ; out of its parent's list
+    movzx edx, word [rax + rcx*2]
+    mov  rax, hx_hash
+    movzx r11d, word [rax + rdx*2]
+    mov  rsi, hx_nxt
+    cmp  r11d, ecx
+    jne  .u
+    mov  r11w, [rsi + rcx*2]
+    mov  [rax + rdx*2], r11w
+    jmp  .s
+.u: cmp  r11d, HX_NONE
+    je   .s
+    cmp  [rsi + r11*2], cx
+    je   .uu
+    movzx r11d, word [rsi + r11*2]
+    jmp  .u
+.uu:mov  ax, [rsi + rcx*2]
+    mov  [rsi + r11*2], ax
+.s: mov  [rel hx_free], ecx
+.x: ret
+%endif
+
+; ── the lowering pass ───────────────────────────────────────────────────────
+; hz_lower: rsi = HolyC text (0-terminated) → eax = 1 and words at hz_code,
+; or 0 with the reason shown (its line)
+;
+; Blocks: 1 if, 2 else, 3 while, 4 plain / a function's body, 5 for.
+; HZ_B1 marks a body of one statement (no braces), HZ_B2 that it has begun:
+; at the next statement's start such a block closes by itself.
+HZ_B1       equ 0x100
+HZ_B2       equ 0x200
+hz_lower:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  [rel hz_esp], rsp
+    mov  [rel hz_txt0], rsi
+    call hz_tokenize
+    mov  dword [rel hz_tp], 0
+    mov  dword [rel hz_nw], 0
+    mov  dword [rel hz_ns], 0
+    mov  dword [rel hz_nb], 0
+.st:mov  ecx, [rel hz_nb]                ; a one-statement body that is done
+    test ecx, ecx
+    jz   .st0
+    dec  ecx
+    shl  ecx, 4
+    mov  rdi, hz_blk
+    add  rdi, rcx
+    test dword [rdi], HZ_B1
+    jz   .st0
+    test dword [rdi], HZ_B2
+    jnz  .auto
+    or   dword [rdi], HZ_B2
+.st0:
+    call hz_tok                          ; rbx = the token now
+    movzx eax, byte [rbx]
+    cmp  al, HT_END
+    je   .end
+    cmp  al, HT_STR
+    je   .str
+    cmp  al, HT_ID
+    je   .id
+    cmp  al, HT_P
+    jne  hz_bad
+    mov  eax, [rbx + 4]
+    cmp  eax, '{'
+    je   .open
+    cmp  eax, '}'
+    je   .close
+    cmp  eax, ';'
+    jne  hz_bad
+    call hz_next
+    jmp  .st
+.open:
+    call hz_next
+    mov  eax, 4                          ; a plain block
+    xor  edx, edx
+    xor  ecx, ecx
+    xor  r8d, r8d
+    call hz_push
+    jmp  .st
+.auto:
+    call hz_pop
+    jmp  .closek
+.close:
+    call hz_next
+    call hz_pop                          ; eax kind, edx first, ecx second, r8d
+    test eax, HZ_B1
+    jnz  hz_bad                          ; (a } where a statement was owed)
+.closek:
+    and  eax, 0xFF
+    cmp  eax, 1
+    je   .cif
+    cmp  eax, 2
+    je   .celse
+    cmp  eax, 3
+    je   .cwhile
+    cmp  eax, 5
+    je   .cfor
+    jmp  .st
+.cif:
+    mov  r12d, edx                       ; the BRANCH word
+    call hz_tok
+    lea  rsi, [rel hz_k_else]
+    call hz_isid
+    jnz  .cif1
+    mov  al, HZ_JMP                      ; else: the if body jumps past it
+    xor  edx, edx
+    mov  ecx, HZ_GATE
+    mov  bx, HZ_ZPHI
+    call hz_emit
+    mov  r13d, eax
+    mov  edx, r12d
+    call hz_patch_here
+    call hz_next
+    mov  eax, 2
+    mov  edx, r13d
+    xor  ecx, ecx
+    xor  r8d, r8d
+    jmp  .body
+.cif1:
+    mov  edx, r12d
+    call hz_patch_here
+    jmp  .st
+.celse:
+    call hz_patch_here                   ; edx = the JMP word
+    jmp  .st
+.cfor:                                   ; the step, then back to the condition
+    mov  r12d, edx
+    mov  r13d, ecx
+    mov  r14d, [rel hz_tp]
+    mov  [rel hz_tp], r8d
+    call hz_simple
+    mov  eax, ')'
+    call hz_want
+    mov  [rel hz_tp], r14d
+    mov  edx, r12d
+    mov  ecx, r13d
+.cwhile:
+    mov  r12d, edx                       ; top
+    mov  r13d, ecx                       ; the LOOP word
+    mov  al, HZ_JMP
+    xor  edx, edx
+    mov  ecx, HZ_GATE
+    mov  bx, HZ_ZPHI
+    call hz_emit                         ; eax = its word
+    mov  edx, r12d
+    sub  edx, eax
+    dec  edx                             ; back to the condition
+    call hz_setp
+    mov  edx, r13d
+    call hz_patch_here
+    jmp  .st
+; .body: a block's body: { … } or one statement. eax kind, edx, ecx, r8d
+.body:
+    push rax
+    call hz_tok
+    cmp  byte [rbx], HT_P
+    jne  .b1
+    cmp  dword [rbx + 4], '{'
+    jne  .b1
+    call hz_next
+    pop  rax
+    call hz_push
+    jmp  .st
+.b1:pop  rax
+    or   eax, HZ_B1 | HZ_B2
+    call hz_push
+    jmp  .st0                            ; (begun: its statement now)
+.str:                                    ; "text %d…", values;
+    call hz_fmt
+    mov  eax, ';'
+    call hz_want
+    jmp  .st
+.id:
+    lea  rsi, [rel hz_k_if]
+    call hz_isid
+    jz   .if
+    lea  rsi, [rel hz_k_while]
+    call hz_isid
+    jz   .while
+    lea  rsi, [rel hz_k_for]
+    call hz_isid
+    jz   .for
+    lea  rsi, [rel hz_k_print]
+    call hz_isid
+    jz   .print
+    lea  rsi, [rel hz_k_fire]
+    call hz_isid
+    jz   .fire
+    lea  rsi, [rel hz_k_water]
+    call hz_isid
+    jz   .water
+    lea  rsi, [rel hz_k_u0]
+    call hz_isid
+    jz   .type
+    lea  rsi, [rel hz_k_i64]
+    call hz_isid
+    jz   .type
+    lea  rsi, [rel hz_k_u64]
+    call hz_isid
+    jz   .type
+    jmp  .stmt
+.if:
+    call hz_next
+    call hz_cond
+    mov  al, HZ_BRANCH
+    xor  edx, edx
+    mov  ecx, HZ_GATE
+    mov  bx, HZ_ZI
+    call hz_emit
+    mov  edx, eax
+    mov  eax, 1
+    xor  ecx, ecx
+    xor  r8d, r8d
+    jmp  .body
+.while:
+    call hz_next
+    mov  r12d, [rel hz_nw]               ; the condition is the loop's top
+    call hz_cond
+    mov  al, HZ_LOOP
+    xor  edx, edx
+    mov  ecx, HZ_GATE
+    mov  bx, HZ_ZPHI
+    call hz_emit
+    mov  ecx, eax
+    mov  eax, 3
+    mov  edx, r12d
+    xor  r8d, r8d
+    jmp  .body
+.for:                                    ; for (init; cond; step) body
+    call hz_next
+    mov  eax, '('
+    call hz_want
+    call hz_simple
+    mov  eax, ';'
+    call hz_want
+    mov  r12d, [rel hz_nw]               ; top: the condition
+    call hz_rel
+    mov  eax, ';'
+    call hz_want
+    mov  al, HZ_LOOP
+    xor  edx, edx
+    mov  ecx, HZ_GATE
+    mov  bx, HZ_ZPHI
+    call hz_emit
+    mov  r13d, eax
+    mov  r14d, [rel hz_tp]               ; the step: lowered after the body
+    xor  ecx, ecx                        ; past it to its ")"
+.fs:call hz_tok
+    cmp  byte [rbx], HT_END
+    je   hz_bad
+    cmp  byte [rbx], HT_P
+    jne  .fn1
+    cmp  dword [rbx + 4], '('
+    jne  .fs1
+    inc  ecx
+    jmp  .fn1
+.fs1:
+    cmp  dword [rbx + 4], ')'
+    jne  .fn1
+    test ecx, ecx
+    jz   .fe
+    dec  ecx
+.fn1:
+    call hz_next
+    jmp  .fs
+.fe:call hz_next
+    mov  eax, 5
+    mov  edx, r12d
+    mov  ecx, r13d
+    mov  r8d, r14d
+    jmp  .body
+.type:                                   ; U0 F() { / I64 a = 1, b;
+    call hz_next
+    call hz_tok
+    cmp  byte [rbx], HT_ID
+    jne  hz_bad
+    mov  r12, rbx
+    call hz_next
+    call hz_tok
+    cmp  byte [rbx], HT_P
+    jne  .decl
+    cmp  dword [rbx + 4], '('
+    jne  .decl
+    call hz_next                         ; a function: no arguments yet; its
+    mov  eax, ')'                        ;   body runs where it stands
+    call hz_want
+    mov  eax, '{'
+    call hz_want
+    mov  eax, 4
+    xor  edx, edx
+    xor  ecx, ecx
+    xor  r8d, r8d
+    call hz_push
+    jmp  .st
+.decl:
+    mov  rbx, r12                        ; the name
+    call hz_sym
+    mov  r13d, eax
+    call hz_tok
+    cmp  byte [rbx], HT_P
+    jne  hz_bad
+    cmp  dword [rbx + 4], '='
+    jne  .d0
+    call hz_next
+    mov  edx, r13d
+    call hz_assign
+    jmp  .d1
+.d0:xor  edx, edx                        ; no value: 0
+    mov  ecx, r13d
+    call hz_const
+.d1:call hz_tok
+    cmp  byte [rbx], HT_P
+    jne  hz_bad
+    cmp  dword [rbx + 4], ','
+    jne  .d2
+    call hz_next
+    call hz_tok
+    cmp  byte [rbx], HT_ID
+    jne  hz_bad
+    mov  r12, rbx
+    call hz_next
+    jmp  .decl
+.d2:mov  eax, ';'
+    call hz_want
+    jmp  .st
+.print:                                  ; Print("text %d…", values);
+    call hz_next
+    mov  eax, '('
+    call hz_want
+    call hz_tok
+    cmp  byte [rbx], HT_STR
+    jne  hz_bad
+    call hz_fmt
+    mov  eax, ')'
+    call hz_want
+    mov  eax, ';'
+    call hz_want
+    jmp  .st
+.fire:
+    mov  r14d, HZ_FIRE | (HZ_Z0 << 8)
+    jmp  .fw
+.water:
+    mov  r14d, HZ_WATER | (HZ_ZM2 << 8)
+.fw:call hz_next
+    mov  eax, '('
+    call hz_want
+    call hz_tok
+    cmp  byte [rbx], HT_ID
+    jne  hz_bad
+    call hz_sym
+    mov  r12d, eax
+    call hz_next
+    mov  eax, ','
+    call hz_want
+    call hz_tok
+    cmp  byte [rbx], HT_NUM
+    jne  hz_bad
+    mov  edx, [rbx + 8]
+    call hz_next
+    mov  eax, r14d                       ; al = op
+    mov  ebx, r14d
+    shr  ebx, 8                          ; bl = z
+    mov  bh, HZ_ORACLE
+    mov  ecx, r12d
+    call hz_emit
+    mov  eax, ')'
+    call hz_want
+    mov  eax, ';'
+    call hz_want
+    jmp  .st
+.stmt:                                   ; Name; / Name(); : the function above
+    mov  rdi, [rel hz_tokp]              ;   (its body ran where it stands)
+    mov  ecx, [rel hz_tp]
+    shl  ecx, 4
+    cmp  byte [rdi + rcx + 16], HT_P
+    jne  .s1
+    cmp  dword [rdi + rcx + 16 + 4], ';'
+    je   .call
+    cmp  dword [rdi + rcx + 16 + 4], '('
+    jne  .s1
+    cmp  byte [rdi + rcx + 32], HT_P
+    jne  .s1
+    cmp  dword [rdi + rcx + 32 + 4], ')'
+    jne  .s1
+    call hz_next
+    call hz_next
+.call:
+    call hz_next
+    jmp  .semi
+.s1:call hz_simple                       ; x = e; x += e; x++; x <<= n; …
+.semi:
+    mov  eax, ';'
+    call hz_want
+    jmp  .st
+.end:
+    cmp  byte [rel hz_cut], 0
+    jne  .cut
+    mov  ecx, [rel hz_nb]                ; one-statement bodies left: closed
+    test ecx, ecx
+    jz   .e1
+    dec  ecx
+    shl  ecx, 4
+    mov  rdi, hz_blk
+    add  rdi, rcx
+    test dword [rdi], HZ_B2
+    jnz  .auto
+.e1:cmp  dword [rel hz_nb], 0
+    jne  hz_bad
+    mov  al, HZ_HALT
+    xor  edx, edx
+    mov  ecx, HZ_GATE
+    xor  ebx, ebx
+    call hz_emit
+    call hz_seal                         ; every word's CRC8
+    mov  eax, 1
+    jmp  hz_out
+.cut:
+    lea  rsi, [rel hz_m_cut]
+    call sub_puts
+    xor  eax, eax
+    jmp  hz_out
+
+; hz_simple: an assignment statement, its terminator left: x = e, x += e,
+; x -= e, x *= e, x++, x--, x <<= n, x >>= n
+hz_simple:
+    push r12
+    push r13
+    push r14
+    call hz_tok
+    cmp  byte [rbx], HT_ID
+    jne  hz_bad
+    call hz_sym
+    mov  r12d, eax
+    call hz_next
+    call hz_tok
+    cmp  byte [rbx], HT_P
+    jne  hz_bad
+    mov  r13d, [rbx + 4]
+    call hz_next
+    cmp  r13d, '='
+    je   .as
+    cmp  r13d, '++'
+    je   .inc
+    cmp  r13d, '--'
+    je   .dec
+    cmp  r13d, '<<='
+    je   .shl
+    cmp  r13d, '>>='
+    je   .shr
+    cmp  r13d, '+='
+    je   .opa
+    cmp  r13d, '-='
+    je   .opa
+    cmp  r13d, '*='
+    je   .opa
+    jmp  hz_bad
+.as:mov  edx, r12d
+    call hz_assign
+    jmp  .x
+.inc:
+    mov  edx, 1
+    jmp  .addi
+.dec:
+    mov  edx, -1
+.addi:
+    mov  al, HZ_ADDI
+    mov  ecx, r12d
+    mov  bx, HZ_ORACLE << 8
+    call hz_emit
+    jmp  .x
+.shl:
+    mov  r14d, HZ_SCALE
+    jmp  .sh
+.shr:
+    mov  r14d, HZ_SHR
+.sh:call hz_tok
+    cmp  byte [rbx], HT_NUM
+    jne  hz_bad
+    mov  edx, [rbx + 8]
+    call hz_next
+    mov  eax, r14d
+    mov  ecx, r12d
+    mov  bx, (HZ_ORACLE << 8) | HZ_Z1
+    call hz_emit
+    jmp  .x
+.opa:
+    call hz_eshift                       ; a small number: ADDI (+= and -=)
+    test eax, eax
+    jnz  .slot
+    cmp  r13d, '*='
+    je   .wide
+    cmp  r13d, '-='
+    jne  .p
+    neg  rdx
+.p: cmp  rdx, -32768
+    jl   .wide0
+    cmp  rdx, 32767
+    jg   .wide0
+    jmp  .addi
+.wide0:
+    cmp  r13d, '-='                      ; (back to the number as written)
+    jne  .wide
+    neg  rdx
+.wide:
+    xor  eax, eax
+    call hz_fresh
+    mov  edx, eax
+.slot:
+    mov  ecx, r12d
+    mov  al, HZ_ADD
+    cmp  r13d, '+='
+    je   .op2
+    mov  al, HZ_SUB
+    cmp  r13d, '-='
+    je   .op2
+    mov  al, HZ_MUL
+.op2:
+    mov  bx, HZ_ORACLE << 8
+    call hz_emit
+.x: pop  r14
+    pop  r13
+    pop  r12
+    ret
+
+; a token the pass doesn't take: say which, and on which line
+hz_bad:
+    mov  rsp, [rel hz_esp]
+    lea  rsi, [rel hz_m_bad]
+    call sub_puts
+    call hz_tok
+    cmp  byte [rbx], HT_END
+    je   .e
+    mov  rdx, [rbx + 8]                  ; where it is in the text
+    cmp  byte [rbx], HT_P
+    je   .w
+    mov  edx, [rbx + 4]
+    add  rdx, [rel hz_txt0]
+.w: mov  rsi, [rel hz_txt0]              ; its line
+    mov  eax, 1
+.ln:cmp  rsi, rdx
+    jae  .lnx
+    cmp  byte [rsi], 10
+    jne  .ln1
+    inc  eax
+.ln1:
+    inc  rsi
+    jmp  .ln
+.lnx:
+    push rdx
+    push rax
+    lea  rsi, [rel hz_m_line]
+    call sub_puts
+    pop  rax
+    call sub_putdec
+    lea  rsi, [rel hz_m_line2]
+    call sub_puts
+    pop  rsi
+    mov  ecx, 40
+.l: lodsb
+    test al, al
+    jz   .q
+    cmp  al, 10
+    je   .q
+    cmp  al, 13
+    je   .q
+    call sub_putc
+    dec  ecx
+    jnz  .l
+    jmp  .q
+.e: lea  rsi, [rel hz_m_eof]
+    call sub_puts
+.q: mov  al, 10
+    call sub_putc
+    xor  eax, eax
+hz_out:
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbp
+    pop  rbx
+    ret
+
+; ── tokens ──────────────────────────────────────────────────────────────────
+hz_tok:                                  ; rbx = the token now
+    mov  rbx, [rel hz_tokp]
+    push rax
+    mov  eax, [rel hz_tp]
+    shl  eax, 4
+    add  rbx, rax
+    pop  rax
+    ret
+hz_next:
+    inc  dword [rel hz_tp]
+    ret
+hz_want:                                 ; eax = the punctuation that must come
+    push rbx
+    call hz_tok
+    cmp  byte [rbx], HT_P
+    jne  hz_bad
+    cmp  [rbx + 4], eax
+    jne  hz_bad
+    call hz_next
+    pop  rbx
+    ret
+; hz_isid: rbx = token, rsi = a word (0-terminated) → ZF = 1 if the token is it
+hz_isid:
+    push rcx
+    push rdi
+    push rsi
+    cmp  byte [rbx], HT_ID
+    jne  .no
+    mov  rdi, [rbx + 8]
+    movzx ecx, byte [rbx + 1]
+.l: lodsb
+    test ecx, ecx
+    jz   .e
+    cmp  al, [rdi]
+    jne  .no
+    inc  rdi
+    dec  ecx
+    jmp  .l
+.e: test al, al                          ; both ended
+    jmp  .x
+.no:or   ecx, 1                          ; ZF = 0
+    test esp, esp
+.x: pop  rsi
+    pop  rdi
+    pop  rcx
+    ret
+
+; hz_tokenize: rsi = text → tokens at hz_tok_buf. A token: kind, length,
+; [+4] its punctuation (P) or where it starts in the text (others), [+8] the
+; value (NUM) or where it starts (ID, STR, P)
+hz_tokenize:
+    mov  rdi, hz_tok_buf
+    mov  [rel hz_tokp], rdi
+    mov  byte [rel hz_cut], 0
+    xor  r8d, r8d                        ; count
+.l: lodsb
+    test al, al
+    jz   .end
+    cmp  al, ' '
+    jbe  .l
+    cmp  al, '/'
+    jne  .nc
+    cmp  byte [rsi], '/'                 ; // to the line's end
+    jne  .c2
+.c1:lodsb
+    test al, al
+    jz   .end
+    cmp  al, 10
+    jne  .c1
+    jmp  .l
+.c2:cmp  byte [rsi], '*'                 ; /* */
+    jne  .nc
+    inc  rsi
+.c3:lodsb
+    test al, al
+    jz   .end
+    cmp  al, '*'
+    jne  .c3
+    cmp  byte [rsi], '/'
+    jne  .c3
+    inc  rsi
+    jmp  .l
+.nc:cmp  r8d, HZ_NTOK - 1
+    jb   .room
+    mov  byte [rel hz_cut], 1            ; longer than the pass holds
+    jmp  .end
+.room:
+    mov  qword [rdi], 0
+    mov  qword [rdi + 8], 0
+    lea  rdx, [rsi - 1]                  ; where it starts
+    sub  rdx, [rel hz_txt0]
+    mov  [rdi + 4], edx
+    cmp  al, '"'
+    je   .str
+    cmp  al, '0'
+    jb   .np
+    cmp  al, '9'
+    jbe  .num
+.np:cmp  al, '_'
+    je   .id
+    mov  ah, al
+    or   ah, 0x20
+    cmp  ah, 'a'
+    jb   .p
+    cmp  ah, 'z'
+    jbe  .id
+.p:                                      ; punctuation: 3, 2 or 1 characters
+    mov  byte [rdi], HT_P
+    lea  rdx, [rsi - 1]
+    mov  [rdi + 8], rdx                  ; where it is
+    movzx edx, al
+    movzx ecx, byte [rsi]
+    shl  ecx, 8
+    or   ecx, edx                        ; two
+    movzx eax, byte [rsi + 1]
+    shl  eax, 16
+    or   eax, ecx                        ; three
+    cmp  eax, '<<='
+    je   .p3
+    cmp  eax, '>>='
+    je   .p3
+    lea  rbx, [rel hz_p2]
+.p2l:
+    cmp  word [rbx], 0
+    je   .p1
+    cmp  [rbx], cx
+    je   .p2
+    add  rbx, 2
+    jmp  .p2l
+.p2:mov  [rdi + 4], ecx
+    inc  rsi
+    jmp  .nx
+.p3:mov  [rdi + 4], eax
+    add  rsi, 2
+    jmp  .nx
+.p1:mov  [rdi + 4], edx                  ; one (any other character: the
+    jmp  .nx                             ;   parser says it isn't given yet)
+.id:mov  byte [rdi], HT_ID
+    lea  rax, [rsi - 1]
+    mov  [rdi + 8], rax
+    mov  ecx, 1
+.il:mov  al, [rsi]
+    cmp  al, '_'
+    je   .ic
+    cmp  al, '0'
+    jb   .ie
+    cmp  al, '9'
+    jbe  .ic
+    or   al, 0x20
+    cmp  al, 'a'
+    jb   .ie
+    cmp  al, 'z'
+    ja   .ie
+.ic:inc  rsi
+    inc  ecx
+    cmp  ecx, 255
+    jb   .il
+.ie:mov  [rdi + 1], cl
+    jmp  .nx
+.num:
+    mov  byte [rdi], HT_NUM
+    xor  edx, edx
+    cmp  al, '0'
+    jne  .dl
+    mov  cl, [rsi]
+    or   cl, 0x20
+    cmp  cl, 'x'
+    jne  .dl
+    inc  rsi
+.hl:movzx eax, byte [rsi]                ; 0x...
+    sub  al, '0'
+    cmp  al, 9
+    jbe  .hd
+    movzx eax, byte [rsi]
+    or   al, 0x20
+    sub  al, 'a'
+    cmp  al, 5
+    ja   .nd
+    add  al, 10
+.hd:shl  rdx, 4
+    add  rdx, rax
+    inc  rsi
+    jmp  .hl
+.dl:sub  al, '0'                         ; decimal
+    movzx eax, al
+    imul rdx, rdx, 10
+    add  rdx, rax
+    movzx eax, byte [rsi]
+    cmp  al, '0'
+    jb   .nd
+    cmp  al, '9'
+    ja   .nd
+    inc  rsi
+    jmp  .dl
+.nd:mov  [rdi + 8], rdx
+    jmp  .nx
+.str:
+    mov  byte [rdi], HT_STR
+    mov  [rdi + 8], rsi                  ; the raw text, escapes kept
+    xor  ecx, ecx
+.sl:lodsb
+    test al, al
+    jz   .sbad
+    cmp  al, '"'
+    je   .se
+    inc  ecx
+    cmp  al, '\'
+    jne  .sl
+    lodsb
+    inc  ecx
+    test al, al
+    jz   .sbad
+    jmp  .sl
+.se:cmp  ecx, 255
+    ja   .sbad
+    mov  [rdi + 1], cl
+.nx:add  rdi, 16
+    inc  r8d
+    jmp  .l
+.sbad:                                   ; a string without its end (or over
+    mov  edx, [rdi + 4]                  ;   255 bytes): shown as not given
+    add  rdx, [rel hz_txt0]
+    mov  [rdi + 8], rdx
+    mov  byte [rdi], HT_P
+    mov  dword [rdi + 4], '"'
+    add  rdi, 16
+.end:
+    mov  byte [rdi], HT_END
+    mov  [rdi + 8], rsi
+    ret
+
+; ── symbols ─────────────────────────────────────────────────────────────────
+; hz_sym: rbx = an ID token → eax = its slot (a new one at first use)
+hz_sym:
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    xor  edx, edx
+.l: cmp  edx, [rel hz_ns]
+    jae  .new
+    mov  rsi, hz_syms
+    mov  eax, edx
+    shl  eax, 4
+    add  rsi, rax
+    movzx ecx, byte [rsi + 8]
+    cmp  cl, [rbx + 1]
+    jne  .n
+    test ecx, ecx
+    jz   .n                              ; (a temporary)
+    mov  rdi, [rsi]
+    mov  rsi, [rbx + 8]
+    repe cmpsb
+    je   .y
+.n: inc  edx
+    jmp  .l
+.new:
+    call hz_slot
+    mov  rsi, hz_syms
+    shl  eax, 4
+    add  rsi, rax
+    shr  eax, 4
+    mov  rcx, [rbx + 8]
+    mov  [rsi], rcx
+    mov  cl, [rbx + 1]
+    mov  [rsi + 8], cl
+    jmp  .x
+.y: mov  eax, edx
+.x: pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    ret
+hz_slot:                                 ; eax = a new slot (no name: a temporary)
+    mov  eax, [rel hz_ns]
+    cmp  eax, HZ_GATE
+    jae  hz_bad
+    push rsi
+    mov  rsi, hz_syms
+    shl  eax, 4
+    mov  qword [rsi + rax], 0
+    mov  qword [rsi + rax + 8], 0
+    pop  rsi
+    mov  eax, [rel hz_ns]
+    inc  dword [rel hz_ns]
+    ret
+
+; ── blocks ──────────────────────────────────────────────────────────────────
+hz_push:                                 ; eax kind, edx, ecx, r8d
+    push rsi
+    mov  esi, [rel hz_nb]
+    cmp  esi, 64
+    jae  hz_bad
+    shl  esi, 4
+    add  rsi, hz_blk
+    mov  [rsi], eax
+    mov  [rsi + 4], edx
+    mov  [rsi + 8], ecx
+    mov  [rsi + 12], r8d
+    inc  dword [rel hz_nb]
+    pop  rsi
+    ret
+hz_pop:
+    mov  esi, [rel hz_nb]
+    test esi, esi
+    jz   hz_bad
+    dec  esi
+    mov  [rel hz_nb], esi
+    shl  esi, 4
+    add  rsi, hz_blk
+    mov  eax, [rsi]
+    mov  edx, [rsi + 4]
+    mov  ecx, [rsi + 8]
+    mov  r8d, [rsi + 12]
+    ret
+
+; ── words ───────────────────────────────────────────────────────────────────
+; hz_emit: al = op, edx = param, ecx = slot, bl = z, bh = flags → eax = its word
+hz_emit:
+    push rdi
+    mov  edi, [rel hz_nw]
+    cmp  edi, HZ_NWORD - 2
+    jae  hz_bad
+    shl  edi, 3
+    add  rdi, hz_code
+    mov  [rdi], al
+    mov  eax, [rel hz_nw]
+    mov  [rdi + 1], al                   ; step i
+    mov  [rdi + 2], dx
+    mov  [rdi + 4], cl
+    mov  [rdi + 5], bl
+    mov  [rdi + 6], bh
+    mov  byte [rdi + 7], 0
+    inc  dword [rel hz_nw]
+    pop  rdi
+    ret
+hz_setp:                                 ; eax = word, edx = param
+    push rdi
+    mov  edi, eax
+    shl  edi, 3
+    add  rdi, hz_code
+    mov  [rdi + 2], dx
+    pop  rdi
+    ret
+hz_patch_here:                           ; edx = a jump word: to the next word now
+    mov  eax, edx
+    neg  edx
+    add  edx, [rel hz_nw]
+    dec  edx
+    jmp  hz_setp
+; hz_seal: every word's CRC8 (text words skipped)
+hz_seal:
+    mov  rsi, hz_code
+    mov  ecx, [rel hz_nw]
+.l: test ecx, ecx
+    jz   .x
+    xor  eax, eax
+    mov  edx, 7
+    mov  rdi, rsi
+.c: xor  al, [rdi]
+    inc  rdi
+    dec  edx
+    jnz  .c
+    rol  al, 1
+    mov  [rsi + 7], al
+    dec  ecx
+    cmp  byte [rsi], HZ_TEXT
+    jne  .n
+    movzx eax, word [rsi + 2]
+    add  eax, 7
+    shr  eax, 3
+    sub  ecx, eax
+    lea  rsi, [rsi + rax*8]
+.n: add  rsi, 8
+    jmp  .l
+.x: ret
+; hz_fmt: rbx = a string token: its text, and at each %d the next value
+; (", e" after the string) shown. The string token and its values are used.
+hz_fmt:
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  r12, [rbx + 8]                  ; the raw text
+    movzx r13d, byte [rbx + 1]
+    mov  eax, [rel hz_tp]
+    mov  [rel hz_fstp], eax              ; (a fault in it is shown at it)
+    call hz_next
+    xor  r14d, r14d                      ; bytes waiting in hz_fbuf
+.l: test r13d, r13d
+    jz   .end
+    movzx eax, byte [r12]
+    inc  r12
+    dec  r13d
+    cmp  al, '%'
+    je   .pct
+    cmp  al, '\'
+    jne  .put
+    test r13d, r13d
+    jz   .put
+    movzx eax, byte [r12]
+    inc  r12
+    dec  r13d
+    cmp  al, 'n'
+    jne  .t
+    mov  al, 10
+    jmp  .put
+.t: cmp  al, 't'
+    jne  .put
+    mov  al, 9
+.put:
+    mov  rdi, hz_fbuf
+    mov  [rdi + r14], al
+    inc  r14d
+    jmp  .l
+.pct:
+    test r13d, r13d
+    jz   .put
+    cmp  byte [r12], '%'                 ; %% is a %
+    jne  .pd
+    inc  r12
+    dec  r13d
+    jmp  .put
+.pd:cmp  byte [r12], 'd'
+    je   .pd1
+    mov  eax, [rel hz_fstp]              ; other formats: not given yet
+    mov  [rel hz_tp], eax
+    jmp  hz_bad
+.pd1:
+    inc  r12
+    dec  r13d
+    call .flush
+    mov  eax, ','
+    call hz_want
+    call hz_operand
+    mov  ecx, eax
+    xor  edx, edx
+    mov  al, HZ_PRINT
+    xor  ebx, ebx
+    call hz_emit
+    jmp  .l
+.end:
+    call .flush
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    ret
+.flush:                                  ; the text so far: a TEXT word
+    test r14d, r14d
+    jz   .fx
+    mov  al, HZ_TEXT
+    mov  edx, r14d
+    mov  ecx, HZ_GATE
+    xor  ebx, ebx
+    call hz_emit
+    mov  edi, [rel hz_nw]                ; its bytes follow it, whole words
+    shl  edi, 3
+    add  rdi, hz_code
+    mov  rsi, hz_fbuf
+    mov  ecx, r14d
+    rep  movsb
+    mov  eax, r14d
+.z: test eax, 7
+    jz   .zz
+    mov  byte [rdi], 0
+    inc  rdi
+    inc  eax
+    jmp  .z
+.zz:shr  eax, 3
+    add  [rel hz_nw], eax
+    mov  eax, [rel hz_nw]
+    cmp  eax, HZ_NWORD - 2
+    jae  hz_bad
+    xor  r14d, r14d
+.fx:ret
+
+; ── constants, moves, expressions ───────────────────────────────────────────
+; hz_const: ecx = slot, rdx = value
+hz_const:
+    push rbx
+    push r8
+    push r9
+    test rdx, rdx
+    jnz  .nz
+    mov  al, HZ_NULL
+    mov  bx, (HZ_ORACLE << 8) | HZ_ZM1
+    call hz_emit
+    jmp  .x
+.nz:cmp  rdx, -32768
+    jl   .big
+    cmp  rdx, 32767
+    jg   .big
+    mov  al, HZ_LDI
+    mov  bx, HZ_ORACLE << 8
+    call hz_emit
+    jmp  .x
+.big:                                    ; NULL, then 16 bits at a time from the top
+    mov  r8, rdx
+    mov  r9, rdx
+    test r8, r8
+    jns  .p
+    neg  r8
+.p: push rdx
+    xor  edx, edx
+    mov  al, HZ_NULL
+    mov  bx, (HZ_ORACLE << 8) | HZ_ZM1
+    call hz_emit
+    pop  rdx
+    mov  ebx, 48                         ; the first part that isn't 0
+.f: mov  rax, r8
+    push rcx
+    mov  ecx, ebx
+    shr  rax, cl
+    pop  rcx
+    test ax, ax
+    jnz  .g
+    sub  ebx, 16
+    jmp  .f
+.g: mov  rax, r8
+    push rcx
+    mov  ecx, ebx
+    shr  rax, cl
+    pop  rcx
+    movzx edx, ax
+    push rbx
+    mov  al, HZ_LDH
+    mov  bx, HZ_ORACLE << 8
+    call hz_emit
+    pop  rbx
+    sub  ebx, 16
+    jns  .g
+    test r9, r9
+    jns  .x
+    xor  edx, edx
+    mov  al, HZ_NEG
+    mov  bx, (HZ_ORACLE << 8) | HZ_ZM2
+    call hz_emit
+.x: pop  r9
+    pop  r8
+    pop  rbx
+    ret
+; hz_mov: ecx = dst, edx = src
+hz_mov:
+    push rbx
+    mov  al, HZ_MOV
+    mov  bx, HZ_ORACLE << 8
+    call hz_emit
+    pop  rbx
+    ret
+; hz_fresh: eax = kind (0 const, 1 slot), rdx = value/slot → eax = a new slot
+hz_fresh:
+    push rcx
+    push rdx
+    push rax
+    call hz_slot
+    mov  ecx, eax
+    pop  rax
+    pop  rdx
+    push rcx
+    test eax, eax
+    jnz  .s
+    call hz_const
+    jmp  .x
+.s: call hz_mov
+.x: pop  rax
+    pop  rcx
+    ret
+; hz_assign: edx = dst; the expression from the tokens
+hz_assign:
+    push r12
+    mov  r12d, edx
+    call hz_eshift
+    test eax, eax
+    jnz  .s
+    mov  ecx, r12d
+    call hz_const
+    jmp  .x
+.s: cmp  edx, r12d
+    je   .x
+    mov  ecx, r12d
+    call hz_mov
+.x: pop  r12
+    ret
+; hz_operand: the expression from the tokens → eax = a slot holding it
+hz_operand:
+    call hz_eshift
+    test eax, eax
+    jnz  .s
+    jmp  hz_fresh
+.s: mov  eax, edx
+    ret
+
+; expressions: eax = 0 const (rdx value) / 1 slot (edx)
+hz_eatom:
+    call hz_tok
+    cmp  byte [rbx], HT_NUM
+    je   .num
+    cmp  byte [rbx], HT_ID
+    je   .id
+    cmp  byte [rbx], HT_P
+    jne  hz_bad
+    cmp  dword [rbx + 4], '('
+    je   .par
+    cmp  dword [rbx + 4], '-'
+    jne  hz_bad
+    call hz_next
+    call hz_eatom
+    test eax, eax
+    jnz  .ns
+    neg  rdx
+    ret
+.ns:call hz_fresh
+    mov  ecx, eax
+    push rax
+    xor  edx, edx
+    push rbx
+    mov  al, HZ_NEG
+    mov  bx, (HZ_ORACLE << 8) | HZ_ZM2
+    call hz_emit
+    pop  rbx
+    pop  rdx
+    mov  eax, 1
+    ret
+.par:
+    call hz_next
+    call hz_eshift
+    push rax
+    push rdx
+    mov  eax, ')'
+    call hz_want
+    pop  rdx
+    pop  rax
+    ret
+.num:
+    mov  rdx, [rbx + 8]
+    call hz_next
+    xor  eax, eax
+    ret
+.id:call hz_sym
+    mov  edx, eax
+    call hz_next
+    mov  eax, 1
+    ret
+
+hz_emul:
+    call hz_eatom
+.l: call hz_tok
+    cmp  byte [rbx], HT_P
+    jne  .x
+    cmp  dword [rbx + 4], '*'
+    jne  .x
+    call hz_next
+    push rax
+    push rdx
+    call hz_eatom                        ; w
+    mov  r8d, eax
+    mov  r9, rdx
+    pop  rdx
+    pop  rax
+    test eax, eax
+    jnz  .v
+    test r8d, r8d
+    jnz  .v
+    imul rdx, r9                         ; both numbers: folded
+    jmp  .l
+.v: call hz_fresh                        ; r = v
+    push rax
+    mov  eax, r8d
+    mov  rdx, r9
+    test eax, eax
+    jnz  .ws
+    call hz_fresh
+    mov  edx, eax
+.ws:pop  rcx                             ; r
+    push rcx
+    mov  al, HZ_MUL
+    push rbx
+    mov  bx, HZ_ORACLE << 8
+    call hz_emit
+    pop  rbx
+    pop  rdx
+    mov  eax, 1
+    jmp  .l
+.x: ret
+
+hz_eadd:
+    call hz_emul
+.l: call hz_tok
+    cmp  byte [rbx], HT_P
+    jne  .x
+    mov  r10d, [rbx + 4]
+    cmp  r10d, '+'
+    je   .go
+    cmp  r10d, '-'
+    jne  .x
+.go:call hz_next
+    push r10
+    push rax
+    push rdx
+    call hz_emul                         ; w
+    mov  r8d, eax
+    mov  r9, rdx
+    pop  rdx
+    pop  rax
+    pop  r10
+    test eax, eax
+    jnz  .v
+    test r8d, r8d
+    jnz  .v
+    cmp  r10d, '+'                       ; both numbers: folded
+    jne  .fs
+    add  rdx, r9
+    jmp  .l
+.fs:sub  rdx, r9
+    jmp  .l
+.v: push r10
+    call hz_fresh                        ; r = v
+    pop  r10
+    mov  ecx, eax
+    test r8d, r8d                        ; a small number: ADDI
+    jnz  .slot
+    cmp  r9, -32768
+    jl   .wide
+    cmp  r9, 32767
+    jg   .wide
+    mov  rdx, r9
+    cmp  r10d, '+'
+    je   .ai
+    neg  rdx
+.ai:push rcx
+    mov  al, HZ_ADDI
+    push rbx
+    mov  bx, HZ_ORACLE << 8
+    call hz_emit
+    pop  rbx
+    pop  rdx
+    mov  eax, 1
+    jmp  .l
+.wide:
+    push rcx
+    push r10
+    xor  eax, eax
+    mov  rdx, r9
+    call hz_fresh
+    pop  r10
+    pop  rcx
+    mov  r9d, eax
+.slot:
+    mov  edx, r9d
+    push rcx
+    mov  al, HZ_ADD
+    cmp  r10d, '+'
+    je   .e
+    mov  al, HZ_SUB
+.e: push rbx
+    mov  bx, HZ_ORACLE << 8
+    call hz_emit
+    pop  rbx
+    pop  rdx
+    mov  eax, 1
+    jmp  .l
+.x: ret
+
+hz_eshift:
+    call hz_eadd
+.l: call hz_tok
+    cmp  byte [rbx], HT_P
+    jne  .x
+    mov  r10d, [rbx + 4]
+    cmp  r10d, '<<'
+    je   .go
+    cmp  r10d, '>>'
+    jne  .x
+.go:call hz_next
+    push r10
+    push rax
+    push rdx
+    call hz_eadd
+    mov  r8d, eax
+    mov  r9, rdx
+    pop  rdx
+    pop  rax
+    pop  r10
+    test r8d, r8d
+    jnz  hz_bad                          ; (a shift by a variable: not given yet)
+    test eax, eax
+    jnz  .v
+    mov  ecx, r9d
+    cmp  r10d, '<<'
+    jne  .fr
+    shl  rdx, cl
+    jmp  .l
+.fr:sar  rdx, cl
+    jmp  .l
+.v: push r10
+    call hz_fresh
+    pop  r10
+    mov  ecx, eax
+    push rcx
+    mov  edx, r9d
+    mov  al, HZ_SCALE
+    cmp  r10d, '<<'
+    je   .e
+    mov  al, HZ_SHR
+.e: push rbx
+    mov  bx, (HZ_ORACLE << 8) | HZ_Z1
+    call hz_emit
+    pop  rbx
+    pop  rdx
+    mov  eax, 1
+    jmp  .l
+.x: ret
+
+; hz_cond: ( a rel b ) → CMP or CMPI; hz_rel: the same without ( )
+hz_cond:
+    mov  eax, '('
+    call hz_want
+    call hz_rel
+    mov  eax, ')'
+    jmp  hz_want
+hz_rel:
+    push r12
+    push r13
+    call hz_operand
+    mov  r12d, eax
+    call hz_tok
+    cmp  byte [rbx], HT_P
+    jne  hz_bad
+    mov  eax, [rbx + 4]
+    lea  rsi, [rel hz_rels]
+    xor  ecx, ecx
+.r: cmp  [rsi + rcx*4], eax
+    je   .rf
+    inc  ecx
+    cmp  ecx, 6
+    jb   .r
+    jmp  hz_bad
+.rf:shl  ecx, 4
+    mov  r13d, ecx                       ; the relation, in the flags' bits 4..6
+    call hz_next
+    call hz_eshift
+    test eax, eax
+    jnz  .slot
+    cmp  rdx, -32768
+    jl   .wide
+    cmp  rdx, 32767
+    jg   .wide
+    mov  al, HZ_CMPI
+    jmp  .e
+.wide:
+    call hz_fresh
+    mov  edx, eax
+.slot:
+    mov  al, HZ_CMP
+.e: mov  ecx, r12d
+    mov  bl, HZ_ZI
+    push rax
+    mov  eax, r13d
+    mov  bh, al
+    pop  rax
+    call hz_emit
+    pop  r13
+    pop  r12
+    ret
+
+; ── the gate dispatcher (Josef's lz_gate_step, 768-bit edition) ─────────────
+; hz_run: rsi = gate words → shows how it ended
+hz_run:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  rdi, hz_cells                   ; every cell (0, 0)
+    mov  ecx, 256 * HZ_CELL / 8
+    xor  eax, eax
+    rep  stosq
+    mov  [rel hz_base], rsi
+    mov  [rel hz_pc], rsi
+    mov  byte [rel hz_flag], 0
+    xor  r15d, r15d                      ; steps
+.f: mov  rsi, [rel hz_pc]
+    inc  r15
+    cmp  r15, HZ_MAXSTEP
+    jae  .long
+    test r15d, 0xFFF                     ; a turn of the lattice now and then
+    jnz  .nt
+    OVTICK
+.nt:mov  rsi, [rel hz_pc]
+    mov  rax, [rsi]
+    add  rsi, 8
+    mov  [rel hz_pc], rsi
+    mov  rdx, rax                        ; CRC8: bytes 0..6 folded, rotated
+    xor  ecx, ecx
+    mov  r10d, 7
+.cr:xor  cl, dl
+    shr  rdx, 8
+    dec  r10d
+    jnz  .cr
+    rol  cl, 1
+    cmp  cl, dl
+    jne  .ecrc
+    movzx ebx, al                        ; op
+    mov  rdx, rax
+    shr  rdx, 16
+    movsx rcx, dx                        ; param (signed)
+    mov  rdx, rax
+    shr  rdx, 32
+    movzx r11d, dl                       ; slot
+    imul r11, r11, HZ_CELL
+    mov  r12, hz_cells
+    add  r12, r11                        ; the cell
+    mov  rdx, rax
+    shr  rdx, 48
+    movzx r13d, dl                       ; flags
+    mov  [rel hz_w], rax
+    cmp  ebx, HZ_HALT
+    je   .halt
+    cmp  ebx, HZ_TEXT + 1
+    jae  .ebad
+    test r13d, HZ_ORACLE                 ; the norm before (FIRE / WATER)
+    jz   .d
+    call hz_norm
+    mov  [rel hz_n0], rax
+.d: lea  rdx, [rel hz_ops]
+    movsxd rax, dword [rdx + rbx*4]
+    add  rax, rdx
+    call rax                             ; eax = 0 go on, else the reason
+    test eax, eax
+    jnz  .stop
+    cmp  ebx, HZ_FIRE
+    je   .or
+    cmp  ebx, HZ_WATER
+    jne  .f
+.or:test r13d, HZ_ORACLE                 ; ORACLE: N flips per step
+    jz   .f
+    call hz_norm
+    mov  rdx, [rel hz_n0]
+    test byte [rel hz_w + 2], 1
+    jz   .oe
+    neg  rdx
+.oe:cmp  rax, rdx
+    jne  .eor
+    jmp  .f
+.halt:
+    lea  rsi, [rel hz_m_halt]
+    jmp  .say
+.ecrc:
+    lea  rsi, [rel hz_m_crc]
+    jmp  .say
+.eor:
+    lea  rsi, [rel hz_m_oracle]
+    jmp  .say
+.ebad:
+    lea  rsi, [rel hz_m_badop]
+    jmp  .say
+.long:
+    lea  rsi, [rel hz_m_long]
+    jmp  .say
+.stop:
+    mov  rsi, rax
+.say:
+    push rsi
+    lea  rsi, [rel hz_m_end]
+    call sub_puts
+    pop  rsi
+    call sub_puts
+    lea  rsi, [rel hz_m_after]
+    call sub_puts
+    mov  rax, r15
+    call sub_putdec
+    lea  rsi, [rel hz_m_steps]
+    call sub_puts
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbp
+    pop  rbx
+    ret
+
+; hz_norm: r12 = cell → rax = b*b + a*b - a*a (mod 2^64, from limb 0)
+hz_norm:
+    mov  r8, [r12]                       ; a
+    mov  r9, [r12 + HZ_B]                ; b
+    mov  rax, r9
+    imul rax, r9
+    mov  rdx, r8
+    imul rdx, r9
+    add  rax, rdx
+    mov  rdx, r8
+    imul rdx, r8
+    sub  rax, rdx
+    ret
+
+; the operations: r12 = cell, rcx = param; → eax = 0, or a reason
+hz_o_nop:
+    xor  eax, eax
+    ret
+hz_o_fire:
+    test ecx, ecx
+    jle  hz_o_nop
+.s: mov  rax, [r12]
+    mov  rdx, [r12 + HZ_B]
+    mov  [r12 + HZ_B], rax               ; b = a
+    add  rax, rdx                        ; a = a + b
+    mov  [r12], rax
+%assign i 1
+%rep 11
+    mov  rax, [r12 + i*8]
+    mov  rdx, [r12 + HZ_B + i*8]
+    mov  [r12 + HZ_B + i*8], rax
+    adc  rax, rdx
+    mov  [r12 + i*8], rax
+%assign i i+1
+%endrep
+    jo   hz_o_over
+    dec  ecx
+    jnz  .s
+    xor  eax, eax
+    ret
+hz_o_water:
+    test ecx, ecx
+    jle  hz_o_nop
+.s: mov  rax, [r12]
+    mov  rdx, [r12 + HZ_B]
+    mov  [r12], rdx                      ; a = b
+    sub  rax, rdx                        ; b = a - b
+    mov  [r12 + HZ_B], rax
+%assign i 1
+%rep 11
+    mov  rax, [r12 + i*8]
+    mov  rdx, [r12 + HZ_B + i*8]
+    mov  [r12 + i*8], rdx
+    sbb  rax, rdx
+    mov  [r12 + HZ_B + i*8], rax
+%assign i i+1
+%endrep
+    jo   hz_o_over
+    dec  ecx
+    jnz  .s
+    xor  eax, eax
+    ret
+hz_o_over:
+    lea  rax, [rel hz_m_over]
+    ret
+hz_o_null:
+    mov  rdi, r12
+    push rcx
+    mov  ecx, HZ_CELL / 8
+    xor  eax, eax
+    rep  stosq
+    pop  rcx
+    ret
+; a 768-bit number at rdi: shifted left by cl (< 64)
+hz_shl1:
+%assign i 11
+%rep 11
+    mov  rax, [rdi + i*8]
+    mov  rdx, [rdi + (i-1)*8]
+    shld rax, rdx, cl
+    mov  [rdi + i*8], rax
+%assign i i-1
+%endrep
+    shl  qword [rdi], cl
+    ret
+hz_shr1:                                 ; arithmetic, right by cl (< 64)
+%assign i 0
+%rep 11
+    mov  rax, [rdi + i*8]
+    mov  rdx, [rdi + (i+1)*8]
+    shrd rax, rdx, cl
+    mov  [rdi + i*8], rax
+%assign i i+1
+%endrep
+    sar  qword [rdi + 88], cl
+    ret
+hz_o_scale:
+    mov  r8, hz_shl1
+    jmp  hz_shift
+hz_o_shr:
+    mov  r8, hz_shr1
+hz_shift:
+    mov  r9, rcx
+    and  r9d, 0x3FF
+.l: test r9d, r9d
+    jz   .x
+    mov  ecx, r9d
+    cmp  ecx, 63
+    jbe  .k
+    mov  ecx, 63
+.k: sub  r9d, ecx
+    mov  rdi, r12
+    call r8
+    lea  rdi, [r12 + HZ_B]
+    call r8
+    jmp  .l
+.x: xor  eax, eax
+    ret
+; b = sign-extended rcx, a = 0
+hz_o_ldi:
+    push rcx
+    call hz_o_null
+    pop  rax
+    lea  rdi, [r12 + HZ_B]
+    jmp  hz_setw
+hz_setw:                                 ; the 768-bit number at rdi = rax
+    mov  [rdi], rax
+    sar  rax, 63
+%assign i 1
+%rep 11
+    mov  [rdi + i*8], rax
+%assign i i+1
+%endrep
+    xor  eax, eax
+    ret
+hz_o_ldh:                                ; b = b * 65536 + uint16
+    movzx r9d, cx
+    lea  rdi, [r12 + HZ_B]
+    mov  ecx, 16
+    call hz_shl1
+    add  [rdi], r9
+%assign i 1
+%rep 11
+    adc  qword [rdi + i*8], 0
+%assign i i+1
+%endrep
+    xor  eax, eax
+    ret
+hz_o_addi:                               ; b += sign-extended param
+    mov  rax, rcx
+    sar  rax, 63
+    add  [r12 + HZ_B], rcx
+%assign i 1
+%rep 11
+    adc  [r12 + HZ_B + i*8], rax
+%assign i i+1
+%endrep
+    jo   hz_o_over
+    xor  eax, eax
+    ret
+hz_src:                                  ; rcx param → rsi = that slot's cell
+    movzx esi, cl
+    imul rsi, rsi, HZ_CELL
+    add  rsi, hz_cells
+    ret
+hz_o_add:
+    call hz_src
+    mov  rax, [rsi]
+    add  [r12], rax
+%assign i 1
+%rep 11
+    mov  rax, [rsi + i*8]
+    adc  [r12 + i*8], rax
+%assign i i+1
+%endrep
+    jo   hz_o_over
+    mov  rax, [rsi + HZ_B]
+    add  [r12 + HZ_B], rax
+%assign i 1
+%rep 11
+    mov  rax, [rsi + HZ_B + i*8]
+    adc  [r12 + HZ_B + i*8], rax
+%assign i i+1
+%endrep
+    jo   hz_o_over
+    xor  eax, eax
+    ret
+hz_o_sub:
+    call hz_src
+    mov  rax, [rsi]
+    sub  [r12], rax
+%assign i 1
+%rep 11
+    mov  rax, [rsi + i*8]
+    sbb  [r12 + i*8], rax
+%assign i i+1
+%endrep
+    jo   hz_o_over
+    mov  rax, [rsi + HZ_B]
+    sub  [r12 + HZ_B], rax
+%assign i 1
+%rep 11
+    mov  rax, [rsi + HZ_B + i*8]
+    sbb  [r12 + HZ_B + i*8], rax
+%assign i i+1
+%endrep
+    jo   hz_o_over
+    xor  eax, eax
+    ret
+hz_neg768:                               ; rdi: the 768-bit number negated
+%assign i 0
+%rep 12
+    not  qword [rdi + i*8]
+%assign i i+1
+%endrep
+    add  qword [rdi], 1
+%assign i 1
+%rep 11
+    adc  qword [rdi + i*8], 0
+%assign i i+1
+%endrep
+    ret
+hz_o_neg:
+    mov  rdi, r12
+    call hz_neg768
+    lea  rdi, [r12 + HZ_B]
+    call hz_neg768
+    xor  eax, eax
+    ret
+hz_o_mov:
+    call hz_src
+    mov  rdi, r12
+    push rcx
+    mov  ecx, HZ_CELL / 8
+    rep  movsq
+    pop  rcx
+    xor  eax, eax
+    ret
+; hz_fit: rdi = a 768-bit number → CF = 0 if it fits in a signed qword (rax = it)
+hz_fit:
+    mov  rax, [rdi]
+    mov  rdx, rax
+    sar  rdx, 63
+%assign i 1
+%rep 11
+    cmp  [rdi + i*8], rdx
+    jne  .no
+%assign i i+1
+%endrep
+    clc
+    ret
+.no:stc
+    ret
+; hz_acc: rdi = 768-bit sum += rdx:rax (signed 128-bit)
+hz_acc:
+    push r10
+    mov  r10, rdx
+    sar  r10, 63
+    add  [rdi], rax
+    adc  [rdi + 8], rdx
+%assign i 2
+%rep 10
+    adc  [rdi + i*8], r10
+%assign i i+1
+%endrep
+    pop  r10
+    ret
+hz_o_mul:                                ; (a phi + b)(c phi + d) =
+    call hz_src                          ;   (ac + ad + bc) phi + (ac + bd)
+    mov  rdi, rsi
+    call hz_fit
+    jc   .wide
+    mov  r8, rax                         ; c
+    lea  rdi, [rsi + HZ_B]
+    call hz_fit
+    jc   .wide
+    mov  r9, rax                         ; d
+    mov  rdi, r12
+    call hz_fit
+    jc   .wide
+    mov  r14, rax                        ; a
+    lea  rdi, [r12 + HZ_B]
+    call hz_fit
+    jc   .wide
+    mov  rbp, rax                        ; b
+    mov  rdi, r12                        ; the cell cleared, then summed into
+    push rcx
+    mov  ecx, HZ_CELL / 8
+    xor  eax, eax
+    rep  stosq
+    pop  rcx
+    mov  rdi, r12
+    mov  rax, r14
+    imul r8                              ; ac
+    call hz_acc
+    mov  rax, r14
+    imul r9                              ; ad
+    call hz_acc
+    mov  rax, rbp
+    imul r8                              ; bc
+    call hz_acc
+    lea  rdi, [r12 + HZ_B]
+    mov  rax, r14
+    imul r8                              ; ac
+    call hz_acc
+    mov  rax, rbp
+    imul r9                              ; bd
+    call hz_acc
+    xor  eax, eax
+    ret
+.wide:
+    lea  rax, [rel hz_m_wide]
+    ret
+; hz_sign: rdi = 768-bit → eax = -1, 0, 1
+hz_sign:
+    cmp  qword [rdi + 88], 0
+    jl   .n
+    xor  eax, eax
+%assign i 0
+%rep 12
+    or   rax, [rdi + i*8]
+%assign i i+1
+%endrep
+    test rax, rax
+    setnz al
+    movzx eax, al
+    ret
+.n: mov  eax, -1
+    ret
+; compare: the cell against hz_ta/hz_tb (the other value), relation in flags
+hz_o_cmpi:
+    mov  rdi, hz_ta                      ; the other: (0, param)
+    xor  eax, eax
+    call hz_setw
+    mov  rdi, hz_tb
+    mov  rax, rcx
+    call hz_setw
+    jmp  hz_cmp
+hz_o_cmp:
+    call hz_src
+    mov  rdi, hz_ta
+    push rcx
+    mov  ecx, 12
+    rep  movsq
+    mov  ecx, 12
+    rep  movsq                           ; (hz_tb follows hz_ta)
+    pop  rcx
+hz_cmp:                                  ; A = a - a', B = b - b' (in hz_ta, hz_tb)
+    mov  rsi, r12
+    mov  rdi, hz_ta
+    call .sub
+    lea  rsi, [r12 + HZ_B]
+    mov  rdi, hz_tb
+    call .sub
+    mov  rdi, hz_ta
+    call hz_sign
+    mov  r8d, eax                        ; sign A
+    mov  rdi, hz_tb
+    call hz_sign
+    mov  r9d, eax                        ; sign B
+    mov  eax, r9d
+    test r8d, r8d
+    jz   .s                              ; A = 0: B decides
+    mov  eax, r8d
+    test r9d, r9d
+    jz   .s                              ; B = 0: A decides
+    cmp  r8d, r9d
+    je   .s                              ; same signs
+    ; A phi + B with opposite signs: the norm N = B*B + A*B - A*A decides
+    ; (A > 0 > B: sign is -sign N; A < 0 < B: sign N)
+    mov  rdi, hz_ta
+    call hz_fit
+    jc   .wide
+    mov  r10, rax                        ; A
+    mov  rdi, hz_tb
+    call hz_fit
+    jc   .wide
+    mov  r11, rax                        ; B
+    mov  rdi, hz_tn
+    xor  eax, eax
+    mov  ecx, 12
+    rep  stosq
+    mov  rdi, hz_tn
+    mov  rax, r11
+    imul r11
+    call hz_acc
+    mov  rax, r10
+    imul r11
+    call hz_acc
+    mov  rax, r10
+    imul r10
+    not  rax                             ; - A*A
+    not  rdx
+    add  rax, 1
+    adc  rdx, 0
+    call hz_acc
+    mov  rdi, hz_tn
+    call hz_sign
+    cmp  r8d, 0
+    jl   .s
+    neg  eax
+.s: mov  ecx, r13d                       ; the relation
+    shr  ecx, 4
+    and  ecx, 7
+    xor  edx, edx
+    cmp  ecx, 0
+    jne  .r1
+    cmp  eax, 0                          ; <
+    setl dl
+    jmp  .w
+.r1:cmp  ecx, 1
+    jne  .r2
+    cmp  eax, 0
+    setle dl
+    jmp  .w
+.r2:cmp  ecx, 2
+    jne  .r3
+    cmp  eax, 0
+    setg dl
+    jmp  .w
+.r3:cmp  ecx, 3
+    jne  .r4
+    cmp  eax, 0
+    setge dl
+    jmp  .w
+.r4:cmp  ecx, 4
+    jne  .r5
+    cmp  eax, 0
+    sete dl
+    jmp  .w
+.r5:cmp  eax, 0
+    setne dl
+.w: mov  [rel hz_flag], dl
+    xor  eax, eax
+    ret
+.wide:
+    lea  rax, [rel hz_m_wide]
+    ret
+.sub:                                    ; [rdi] = [rsi] - [rdi], 768 bits
+    push rcx
+    xor  ecx, ecx
+    clc
+    pushfq
+.sl:popfq
+    mov  rax, [rsi + rcx*8]
+    sbb  rax, [rdi + rcx*8]
+    mov  [rdi + rcx*8], rax
+    pushfq
+    inc  ecx
+    cmp  ecx, 12
+    jb   .sl
+    popfq
+    pop  rcx
+    ret
+hz_o_branch:                             ; if the condition is false: jump
+    cmp  byte [rel hz_flag], 0
+    jne  hz_o_nop
+hz_o_jmp:
+    shl  rcx, 3
+    add  [rel hz_pc], rcx
+    xor  eax, eax
+    ret
+hz_o_ioread:
+    lea  rax, [rel hz_m_io]
+    ret
+hz_o_print:                              ; b, or a*phi+b
+    push rcx
+    mov  rdi, r12
+    call hz_sign
+    test eax, eax
+    jnz  .phi
+    lea  rdi, [r12 + HZ_B]
+    call hz_pdec
+    jmp  .nl
+.phi:
+    mov  rdi, r12
+    call hz_pdec
+    push rsi
+    lea  rsi, [rel hz_m_phi]
+    call sub_puts
+    pop  rsi
+    lea  rdi, [r12 + HZ_B]
+    call hz_sign
+    test eax, eax
+    js   .neg
+    mov  al, '+'
+    call sub_putc
+.neg:
+    lea  rdi, [r12 + HZ_B]
+    call hz_pdec
+.nl:pop  rcx
+    test ecx, ecx
+    jz   .x
+    mov  al, 10
+    call sub_putc
+.x: xor  eax, eax
+    ret
+hz_o_text:
+    mov  rsi, [rel hz_pc]
+    movzx r8d, cx
+.l: test r8d, r8d
+    jz   .e
+    lodsb
+    call sub_putc
+    dec  r8d
+    jmp  .l
+.e: movzx ecx, cx
+    add  ecx, 7
+    shr  ecx, 3
+    shl  ecx, 3
+    add  [rel hz_pc], rcx
+    xor  eax, eax
+    ret
+
+; hz_pdec: rdi = a 768-bit signed number, shown in decimal
+hz_pdec:
+    push rsi
+    push rbx
+    push rcx
+    mov  rsi, rdi
+    mov  rdi, hz_tn
+    mov  ecx, 12
+    rep  movsq
+    mov  rdi, hz_tn
+    cmp  qword [rdi + 88], 0
+    jge  .p
+    mov  al, '-'
+    call sub_putc
+    mov  rdi, hz_tn
+    call hz_neg768
+.p: xor  ebx, ebx                        ; chunks of 18 digits, low first
+.d: mov  rdi, hz_tn
+    xor  edx, edx
+    mov  rcx, 1000000000000000000
+    mov  r8d, 11
+.dv:mov  rax, [rdi + r8*8]
+    div  rcx
+    mov  [rdi + r8*8], rax
+    dec  r8d
+    jns  .dv
+    mov  r10, hz_chunks
+    mov  [r10 + rbx*8], rdx
+    inc  ebx
+    xor  eax, eax
+%assign i 0
+%rep 12
+    or   rax, [rdi + i*8]
+%assign i i+1
+%endrep
+    test rax, rax
+    jnz  .d
+    dec  ebx
+    mov  r10, hz_chunks
+    mov  rax, [r10 + rbx*8]              ; the top chunk as it is
+    call sub_putdec
+.r: dec  ebx
+    js   .x
+    mov  r10, hz_chunks
+    mov  rax, [r10 + rbx*8]              ; the rest: 18 digits each
+    mov  ecx, 18
+    mov  r8, rax
+.z: xor  edx, edx
+    mov  rax, r8
+    mov  r9, 10
+    div  r9
+    mov  r8, rax
+    add  dl, '0'
+    push rdx
+    dec  ecx
+    jnz  .z
+    mov  ecx, 18
+.zp:pop  rax
+    call sub_putc
+    dec  ecx
+    jnz  .zp
+    jmp  .r
+.x: pop  rcx
+    pop  rbx
+    pop  rsi
+    ret
+
+section .rodata
+align 4
+hz_ops:
+    dd hz_o_nop - hz_ops, hz_o_fire - hz_ops, hz_o_water - hz_ops, hz_o_null - hz_ops
+    dd hz_o_scale - hz_ops, hz_o_branch - hz_ops, hz_o_branch - hz_ops, hz_o_ioread - hz_ops
+    dd hz_o_jmp - hz_ops, hz_o_ldi - hz_ops, hz_o_ldh - hz_ops, hz_o_addi - hz_ops
+    dd hz_o_add - hz_ops, hz_o_sub - hz_ops, hz_o_mul - hz_ops, hz_o_neg - hz_ops
+    dd hz_o_cmp - hz_ops, hz_o_cmpi - hz_ops, hz_o_print - hz_ops, hz_o_mov - hz_ops
+    dd hz_o_shr - hz_ops, hz_o_text - hz_ops
+hz_rels:    dd '<', '<=', '>', '>=', '==', '!='
+hz_p2:      dw '<<', '>>', '<=', '>=', '==', '!=', '++', '--', '+=', '-=', '*=', 0
+hz_k_if:    db "if", 0
+hz_k_else:  db "else", 0
+hz_k_while: db "while", 0
+hz_k_for:   db "for", 0
+hz_k_print: db "Print", 0
+hz_k_fire:  db "Fire", 0
+hz_k_water: db "Water", 0
+hz_k_u0:    db "U0", 0
+hz_k_i64:   db "I64", 0
+hz_k_u64:   db "U64", 0
+hz_m_noiso: db "[holyc] no TempleOS disk (T:) on the boot drive", 10, 0
+hz_m_nors:  db "[holyc] T: has no RedSea boot block", 10, 0
+hz_m_nf:    db "[holyc] not on T:", 10, 0
+hz_m_file:  db "[holyc] read from T: ", 0
+hz_m_file2: db " bytes of HolyC", 10, 0
+hz_m_head:  db "[holyc] HolyC lowered to L_i(z) gate words, run on the lattice (Z[phi] cells, 768-bit)", 10, 0
+hz_m_words: db "[holyc] ", 0
+hz_m_words2: db " gate words, each with its CRC8", 10, 0
+hz_m_bad:   db "[holyc] not given yet: ", 0
+hz_m_line:  db "line ", 0
+hz_m_line2: db ": ", 0
+hz_m_cut:   db "[holyc] longer than the pass holds (16384 tokens)", 10, 0
+hz_m_eof:   db "the program's end (a block left open?)", 0
+hz_m_end:   db 10, "[holyc] ", 0
+hz_m_halt:  db "HALT", 0
+hz_m_crc:   db "a gate word failed its CRC8", 0
+hz_m_oracle: db "ORACLE: a cell's norm broke", 0
+hz_m_badop: db "an unknown gate word", 0
+hz_m_long:  db "stopped: 200,000,000 steps without HALT", 0
+hz_m_over:  db "a cell passed 768 bits", 0
+hz_m_wide:  db "a product or comparison past 64 bits (not given yet)", 0
+hz_m_io:    db "IO_READ is not given yet", 0
+hz_m_after: db " after ", 0
+hz_m_steps: db " steps", 10, 0
+hz_m_phi:   db "*phi", 0
+
+section .bss
+alignb 8
+hz_esp:     resq 1
+hz_tokp:    resq 1
+hz_txt0:    resq 1
+hz_base:    resq 1
+hz_w:       resq 1
+hz_pc:      resq 1
+hz_n0:      resq 1
+hz_tp:      resd 1
+hz_nw:      resd 1
+hz_ns:      resd 1
+hz_nb:      resd 1
+hz_fstp:    resd 1
+hz_flag:    resb 1
+hz_cut:     resb 1
+hz_fbuf:    resb 264
+alignb 4
+hx_min:     resd 1
+hx_free:    resd 1
+hx_nbits:   resd 1
+hx_limit:   resd 1
+hx_cur:     resd 1
+hx_nxte:    resd 1
+hx_last:    resd 1
+hx_lch:     resd 1
+hx_used:    resb 1
+alignb 16
+HIRES hz_tok_buf, 16 * HZ_NTOK
+HIRES hz_syms, 16 * 256
+HIRES hz_blk, 16 * 64
+HIRES hz_code, 8 * HZ_NWORD
+HIRES hz_cells, HZ_CELL * 256
+HIRES hz_ta, 96
+HIRES hz_tb, 96
+HIRES hz_tn, 96
+HIRES hz_chunks, 8 * 48
+%ifdef HDGL_METAL
+HIRES hz_srcbuf, HZ_SRCMAX + 16
+HIRES hx_base, 2 * 4096
+HIRES hx_ch, 4096
+HIRES hx_nxt, 2 * 4096
+HIRES hx_hash, 2 * 4096
+HIRES hx_stk, 4096
+%endif
+section .text

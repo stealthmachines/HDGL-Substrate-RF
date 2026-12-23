@@ -1,0 +1,752 @@
+#!/usr/bin/env python3
+"""
+holyc_to_lz.py: HolyC -> L_i(z) gate words, the host-side twin of the
+lowering pass inside rfOS (phyllotaxis/manifold/face_holyc.asm).
+
+From Josef's holyc_to_lz.py (2026-12-23), refactored to the exact purpose:
+every HolyC operation gives its exact result. A variable is a lattice cell
+(a, b) holding a*phi + b in Z[phi] (768-bit a and b in rfOS); a plain
+integer v is (0, v). FIRE (a, b) -> (a + b, a) multiplies by phi and WATER
+(a, b) -> (b, a - b) divides by it, as in Josef's lz_gate_step.asm; HolyC
+reaches them as Fire(x, n) and Water(x, n). The ORACLE check after FIRE and
+WATER is the norm N = b*b + a*b - a*a, which each step must flip in sign.
+
+This tool runs on a host (it is not part of the OS). Use it to see what the
+pass inside rfOS will make of a program, and to check that the two agree:
+
+    python3 tools/holyc_to_lz.py prog.HC          (listing)
+    python3 tools/holyc_to_lz.py prog.HC -o p.lz  (gate words, 8 bytes each)
+    python3 tools/holyc_to_lz.py prog.HC --run    (run them here, exactly)
+    sh tests/holyc/check.sh                       (rfOS's pass against this one)
+
+Gate word, 8 bytes little-endian (Josef's layout):
+    0 op   1 step i (mod 256)   2..3 param (int16)   4 target slot
+    5 z mode   6 flags   7 CRC8 (XOR of bytes 0..6, rotated left 1)
+flags: bit 0 ORACLE (check the cell's norm after the step);
+       bits 4..6 the relation of a compare (0 < 1 <= 2 > 3 >= 4 == 5 !=)
+param: a count, a 16-bit constant, a second slot (low byte), or a signed
+       jump in words counted from the next word.
+
+The HolyC the pass takes (more as TempleOS's own programs need it):
+    I64 x;  I64 a = <e>, b;  U64 likewise
+    x = <e>;  x += <e>;  x -= <e>;  x *= <e>;  x++;  x--;  x <<= n;  x >>= n;
+    if (<a> <rel> <b>) <body> [else <body>]
+    while (<a> <rel> <b>) <body>
+    for (<x = e>; <a> <rel> <b>; <x++ / x += e / ...>) <body>
+    <body> is { ... } or one statement; rel is < <= > >= == !=
+    Print("text %d ...", <e>, ...);   "text %d ...", <e>, ...;   (%% is %)
+    Fire(x, n);  Water(x, n);       (multiply / divide by phi^n, n a number)
+    U0 Main() { ... }  Main;        (no arguments yet: the body runs where it
+                                     stands, the call is taken as said)
+    <e>: numbers (decimal, 0x), variables, + - * << >> (by a number), unary -,
+    ( ); // and /* */ comments.
+Anything else stops it with "not given yet: line N: <the text there>".
+Values are exact integers in Z[phi] (768-bit a and b); a product or a
+comparison whose parts pass 64 bits stops with its reason.
+"""
+import re
+import struct
+import sys
+
+OPCODES = {
+    "NOP": 0x00, "FIRE": 0x01, "WATER": 0x02, "NULL": 0x03, "SCALE": 0x04,
+    "BRANCH": 0x05, "LOOP": 0x06, "IO_READ": 0x07, "JMP": 0x08,
+    "LDI": 0x09,   # cell = int16 param (sign-extended)
+    "LDH": 0x0A,   # cell = cell * 65536 + uint16 param (wide constants)
+    "ADDI": 0x0B,  # cell += int16 param
+    "ADD": 0x0C,   # cell += cell[param]
+    "SUB": 0x0D,   # cell -= cell[param]
+    "MUL": 0x0E,   # cell *= cell[param]   (Z[phi] product)
+    "NEG": 0x0F,   # cell = -cell          (z = -2, the pi-flip)
+    "CMP": 0x10,   # gate condition = cell <rel> cell[param]
+    "CMPI": 0x11,  # gate condition = cell <rel> int16 param
+    "PRINT": 0x12, # show cell
+    "MOV": 0x13,   # cell = cell[param]
+    "SHR": 0x14,   # cell >>= param (arithmetic, each of a and b)
+    "TEXT": 0x15,  # show param bytes of text that follow (8 per word)
+    "HALT": 0xFF,
+}
+Z_MODES = {"0": 0x00, "1": 0x01, "i": 0x02, "1/phi": 0x03, "omega_f": 0x04,
+           "-2": 0xFE, "-1": 0xFF}
+RELS = {"<": 0, "<=": 1, ">": 2, ">=": 3, "==": 4, "!=": 5}
+FLAG_ORACLE = 0x01
+SLOTS = 253                # 253 ORACLE, 254 LOCK, 255 T_DRIVE (Josef's names)
+
+
+class NotGiven(Exception):
+    pass
+
+
+HT_END, HT_NUM, HT_ID, HT_STR, HT_P = 0, 1, 2, 3, 4
+P2 = ("<<", ">>", "<=", ">=", "==", "!=", "++", "--", "+=", "-=", "*=")
+NTOK = 16384
+B1, B2 = 0x100, 0x200
+
+
+def tokenize(src):
+    """The same tokens rfOS makes: (kind, value, where)."""
+    toks, i, n = [], 0, len(src)
+    while True:
+        while i < n and src[i] <= " ":
+            i += 1
+        if i >= n:
+            break
+        if src.startswith("//", i):
+            j = src.find("\n", i)
+            i = n if j < 0 else j + 1
+            continue
+        if src.startswith("/*", i):
+            j = src.find("*/", i + 2)
+            i = n if j < 0 else j + 2
+            continue
+        if len(toks) >= NTOK - 1:
+            toks.append((HT_END, "cut", i))
+            return toks
+        c = src[i]
+        if c == '"':
+            j = i + 1
+            while j < n and src[j] != '"':
+                j += 2 if src[j] == "\\" else 1
+            if j >= n or j - i - 1 > 255:
+                toks.append((HT_P, '"', i))
+                break
+            toks.append((HT_STR, src[i + 1:j], i))
+            i = j + 1
+        elif c.isdigit():
+            if c == "0" and i + 1 < n and src[i + 1] in "xX":
+                j = i + 2
+                while j < n and src[j] in "0123456789abcdefABCDEF":
+                    j += 1
+                toks.append((HT_NUM, int(src[i + 2:j] or "0", 16), i))
+            else:
+                j = i
+                while j < n and src[j].isdigit():
+                    j += 1
+                toks.append((HT_NUM, int(src[i:j]), i))
+            i = j
+        elif c == "_" or ("a" <= c.lower() <= "z"):
+            j = i
+            while j < n and (src[j] == "_" or src[j].isdigit() or "a" <= src[j].lower() <= "z") and j - i < 255:
+                j += 1
+            toks.append((HT_ID, src[i:j], i))
+            i = j
+        else:
+            if src[i:i + 3] in ("<<=", ">>="):
+                toks.append((HT_P, src[i:i + 3], i))
+                i += 3
+            elif src[i:i + 2] in P2:
+                toks.append((HT_P, src[i:i + 2], i))
+                i += 2
+            else:
+                toks.append((HT_P, c, i))
+                i += 1
+    toks.append((HT_END, None, n))
+    return toks
+
+
+class Lowering:
+    """Mirrors face_holyc.asm's hz_lower call for call, so both make the
+    same gate words."""
+
+    def __init__(self, src):
+        self.src = src
+        self.t = tokenize(src)
+        self.tp = 0
+        self.words = []          # [op, param, slot, z, flags, text-bytes]
+        self.names = []          # slot -> name ("" a temporary)
+        self.blk = []
+        self.skip = False
+
+    # tokens
+    def tok(self):
+        return self.t[self.tp]
+
+    def next(self):
+        self.tp += 1
+
+    def bad(self):
+        k, v, at = self.tok()
+        if k == HT_END:
+            raise NotGiven("the program's end (a block left open?)")
+        line = self.src.count("\n", 0, at) + 1
+        rest = self.src[at:].split("\n")[0].rstrip("\r")[:40]
+        raise NotGiven("line %d: %s" % (line, rest))
+
+    def want(self, p):
+        k, v, _ = self.tok()
+        if k != HT_P or v != p:
+            self.bad()
+        self.next()
+
+    def isid(self, w):
+        k, v, _ = self.tok()
+        return k == HT_ID and v == w
+
+    # symbols
+    def slot(self):
+        if len(self.names) >= 253:
+            self.bad()
+        self.names.append("")
+        return len(self.names) - 1
+
+    def sym(self, name):
+        if name in self.names:
+            return self.names.index(name)
+        s = self.slot()
+        self.names[s] = name
+        return s
+
+    # words (each counts as one; TEXT also counts its bytes' words)
+    def nw(self):
+        return sum(1 + ((len(w[5]) + 7) // 8 if w[0] == "TEXT" else 0) for w in self.words)
+
+    def emit(self, op, param, slot, z=0, flags=0):
+        self.words.append([op, param, slot, z, flags, b""])
+        return self.nw() - 1
+
+    def word_at(self, n):
+        k = 0
+        for w in self.words:
+            if k == n:
+                return w
+            k += 1 + ((len(w[5]) + 7) // 8 if w[0] == "TEXT" else 0)
+        raise IndexError(n)
+
+    def setp(self, n, p):
+        self.word_at(n)[1] = p
+
+    def patch_here(self, n):
+        self.setp(n, self.nw() - n - 1)
+
+    # constants, moves, expressions
+    def const(self, slot, v):
+        if v == 0:
+            self.emit("NULL", 0, slot, 0xFF, 1)
+        elif -32768 <= v <= 32767:
+            self.emit("LDI", v, slot, 0, 1)
+        else:
+            u = -v if v < 0 else v
+            u &= (1 << 64) - 1
+            self.emit("NULL", 0, slot, 0xFF, 1)
+            sh = 48
+            while (u >> sh) & 0xFFFF == 0:
+                sh -= 16
+            while sh >= 0:
+                self.emit("LDH", (u >> sh) & 0xFFFF, slot, 0, 1)
+                sh -= 16
+            if v < 0:
+                self.emit("NEG", 0, slot, 0xFE, 1)
+
+    def mov(self, dst, src):
+        self.emit("MOV", src, dst, 0, 1)
+
+    def fresh(self, v):
+        s = self.slot()
+        if v[0] == 0:
+            self.const(s, v[1])
+        else:
+            self.mov(s, v[1])
+        return s
+
+    def assign(self, dst):
+        v = self.eshift()
+        if v[0] == 0:
+            self.const(dst, v[1])
+        elif v[1] != dst:
+            self.mov(dst, v[1])
+
+    def operand(self):
+        v = self.eshift()
+        return self.fresh(v) if v[0] == 0 else v[1]
+
+    def eatom(self):
+        k, v, _ = self.tok()
+        if k == HT_NUM:
+            self.next()
+            return (0, v)
+        if k == HT_ID:
+            s = self.sym(v)
+            self.next()
+            return (1, s)
+        if k != HT_P:
+            self.bad()
+        if v == "(":
+            self.next()
+            r = self.eshift()
+            self.want(")")
+            return r
+        if v != "-":
+            self.bad()
+        self.next()
+        r = self.eatom()
+        if r[0] == 0:
+            return (0, -r[1])
+        s = self.fresh(r)
+        self.emit("NEG", 0, s, 0xFE, 1)
+        return (1, s)
+
+    def isp(self, *ps):
+        k, v, _ = self.tok()
+        return k == HT_P and v in ps
+
+    def emul(self):
+        v = self.eatom()
+        while self.isp("*"):
+            self.next()
+            w = self.eatom()
+            if v[0] == 0 and w[0] == 0:
+                v = (0, v[1] * w[1])
+                continue
+            r = self.fresh(v)
+            ws = w[1] if w[0] else self.fresh(w)
+            self.emit("MUL", ws, r, 0, 1)
+            v = (1, r)
+        return v
+
+    def eadd(self):
+        v = self.emul()
+        while self.isp("+", "-"):
+            op = self.tok()[1]
+            self.next()
+            w = self.emul()
+            if v[0] == 0 and w[0] == 0:
+                v = (0, v[1] + w[1] if op == "+" else v[1] - w[1])
+                continue
+            r = self.fresh(v)
+            if w[0] == 0 and -32768 <= w[1] <= 32767:
+                self.emit("ADDI", w[1] if op == "+" else -w[1], r, 0, 1)
+            else:
+                ws = w[1] if w[0] else self.fresh(w)
+                self.emit("ADD" if op == "+" else "SUB", ws, r, 0, 1)
+            v = (1, r)
+        return v
+
+    def eshift(self):
+        v = self.eadd()
+        while self.isp("<<", ">>"):
+            op = self.tok()[1]
+            self.next()
+            w = self.eadd()
+            if w[0]:
+                self.bad()
+            if v[0] == 0:
+                v = (0, v[1] << w[1] if op == "<<" else v[1] >> w[1])
+                continue
+            r = self.fresh(v)
+            self.emit("SCALE" if op == "<<" else "SHR", w[1], r, 1, 1)
+            v = (1, r)
+        return v
+
+    def rel(self):
+        a = self.operand()
+        k, v, _ = self.tok()
+        if k != HT_P or v not in RELS:
+            self.bad()
+        r = RELS[v] << 4
+        self.next()
+        w = self.eshift()
+        if w[0] == 0 and -32768 <= w[1] <= 32767:
+            self.emit("CMPI", w[1], a, 2, r)
+        else:
+            ws = w[1] if w[0] else self.fresh(w)
+            self.emit("CMP", ws, a, 2, r)
+
+    def cond(self):
+        self.want("(")
+        self.rel()
+        self.want(")")
+
+    def simple(self):
+        k, v, _ = self.tok()
+        if k != HT_ID:
+            self.bad()
+        x = self.sym(v)
+        self.next()
+        k, op, _ = self.tok()
+        if k != HT_P:
+            self.bad()
+        self.next()
+        if op == "=":
+            self.assign(x)
+        elif op in ("++", "--"):
+            self.emit("ADDI", 1 if op == "++" else -1, x, 0, 1)
+        elif op in ("<<=", ">>="):
+            k, n, _ = self.tok()
+            if k != HT_NUM:
+                self.bad()
+            self.next()
+            self.emit("SCALE" if op == "<<=" else "SHR", n, x, 1, 1)
+        elif op in ("+=", "-=", "*="):
+            w = self.eshift()
+            if w[0] == 0 and op != "*=":
+                d = w[1] if op == "+=" else -w[1]
+                if -32768 <= d <= 32767:
+                    self.emit("ADDI", d, x, 0, 1)
+                    return
+            ws = w[1] if w[0] else self.fresh(w)
+            self.emit({"+=": "ADD", "-=": "SUB", "*=": "MUL"}[op], ws, x, 0, 1)
+        else:
+            self.bad()
+
+    def fmt(self):
+        raw = self.tok()[1]
+        at = self.tp
+        self.next()
+        buf = bytearray()
+
+        def flush():
+            if buf:
+                self.emit("TEXT", len(buf), 253)
+                self.words[-1][5] = bytes(buf)
+                buf.clear()
+        i = 0
+        while i < len(raw):
+            c = raw[i]
+            i += 1
+            if c == "%" and i < len(raw):
+                if raw[i] == "%":
+                    i += 1
+                    buf.append(ord("%"))
+                    continue
+                if raw[i] != "d":
+                    self.tp = at
+                    self.bad()
+                i += 1
+                flush()
+                self.want(",")
+                s = self.operand()
+                self.emit("PRINT", 0, s)
+                continue
+            if c == "\\" and i < len(raw):
+                c = raw[i]
+                i += 1
+                c = {"n": "\n", "t": "\t"}.get(c, c)
+            buf.append(ord(c) & 0xFF)
+        flush()
+
+    # blocks
+    def body(self, kind, a, b, c):
+        if self.isp("{"):
+            self.next()
+            self.blk.append([kind, a, b, c])
+        else:
+            self.blk.append([kind | B1 | B2, a, b, c])
+            self.skip = True
+
+    def close(self, kind, a, b, c):
+        kind &= 0xFF
+        if kind == 1:
+            if self.isid("else"):
+                j = self.emit("JMP", 0, 253, 3)
+                self.patch_here(a)
+                self.next()
+                self.body(2, j, 0, 0)
+                return True
+            self.patch_here(a)
+        elif kind == 2:
+            self.patch_here(a)
+        elif kind in (3, 5):
+            if kind == 5:
+                keep = self.tp
+                self.tp = c
+                self.simple()
+                self.want(")")
+                self.tp = keep
+            j = self.emit("JMP", 0, 253, 3)
+            self.setp(j, a - j - 1)
+            self.patch_here(b)
+        return kind == 1 and False
+
+    def lower(self):
+        while True:
+            # a one-statement body that is done closes by itself
+            if self.skip:
+                self.skip = False
+            else:
+                while self.blk and self.blk[-1][0] & B1:
+                    self.close(*self.blk.pop())
+                    if self.skip:
+                        self.skip = False
+                        break
+            k, v, _ = self.tok()
+            if k == HT_END:
+                if v == "cut":
+                    raise NotGiven("longer than the pass holds (16384 tokens)")
+                if self.blk:
+                    self.bad()
+                self.emit("HALT", 0, 253)
+                return
+            if k == HT_STR:
+                self.fmt()
+                self.want(";")
+                continue
+            if k == HT_P:
+                if v == "{":
+                    self.next()
+                    self.blk.append([4, 0, 0, 0])
+                    continue
+                if v == "}":
+                    self.next()
+                    if not self.blk or self.blk[-1][0] & B1:
+                        self.bad()
+                    self.close(*self.blk.pop())
+                    continue
+                if v == ";":
+                    self.next()
+                    continue
+                self.bad()
+            if k != HT_ID:
+                self.bad()
+            if v == "if":
+                self.next()
+                self.cond()
+                j = self.emit("BRANCH", 0, 253, 2)
+                self.body(1, j, 0, 0)
+            elif v == "while":
+                self.next()
+                top = self.nw()
+                self.cond()
+                j = self.emit("LOOP", 0, 253, 3)
+                self.body(3, top, j, 0)
+            elif v == "for":
+                self.next()
+                self.want("(")
+                self.simple()
+                self.want(";")
+                top = self.nw()
+                self.rel()
+                self.want(";")
+                j = self.emit("LOOP", 0, 253, 3)
+                step, depth = self.tp, 0
+                while True:
+                    kk, vv, _ = self.tok()
+                    if kk == HT_END:
+                        self.bad()
+                    if kk == HT_P and vv == "(":
+                        depth += 1
+                    elif kk == HT_P and vv == ")":
+                        if depth == 0:
+                            break
+                        depth -= 1
+                    self.next()
+                self.next()
+                self.body(5, top, j, step)
+            elif v == "Print":
+                self.next()
+                self.want("(")
+                if self.tok()[0] != HT_STR:
+                    self.bad()
+                self.fmt()
+                self.want(")")
+                self.want(";")
+            elif v in ("Fire", "Water"):
+                self.next()
+                self.want("(")
+                kk, vv, _ = self.tok()
+                if kk != HT_ID:
+                    self.bad()
+                s = self.sym(vv)
+                self.next()
+                self.want(",")
+                kk, n, _ = self.tok()
+                if kk != HT_NUM:
+                    self.bad()
+                self.next()
+                self.emit(v.upper(), n, s, 0 if v == "Fire" else 0xFE, 1)
+                self.want(")")
+                self.want(";")
+            elif v in ("U0", "I64", "U64"):
+                self.next()
+                kk, name, _ = self.tok()
+                if kk != HT_ID:
+                    self.bad()
+                self.next()
+                if self.isp("("):
+                    self.next()
+                    self.want(")")
+                    self.want("{")
+                    self.blk.append([4, 0, 0, 0])
+                    continue
+                while True:
+                    s = self.sym(name)
+                    kk, vv, _ = self.tok()
+                    if kk != HT_P:
+                        self.bad()
+                    if vv == "=":
+                        self.next()
+                        self.assign(s)
+                    else:
+                        self.const(s, 0)
+                    if not self.isp(","):
+                        break
+                    self.next()
+                    kk, name, _ = self.tok()
+                    if kk != HT_ID:
+                        self.bad()
+                    self.next()
+                self.want(";")
+            else:
+                n1 = self.t[self.tp + 1]
+                n2 = self.t[self.tp + 2] if self.tp + 2 < len(self.t) else (HT_END, None, 0)
+                if n1[0] == HT_P and n1[1] == ";":
+                    self.next()
+                elif n1[0] == HT_P and n1[1] == "(" and n2[0] == HT_P and n2[1] == ")":
+                    self.next()
+                    self.next()
+                    self.next()
+                else:
+                    self.simple()
+                self.want(";")
+
+
+def lower_holyc(source):
+    L = Lowering(source)
+    L.lower()
+    return L
+
+
+def crc8(b7):
+    c = 0
+    for b in b7:
+        c ^= b
+    return ((c << 1) | (c >> 7)) & 0xFF
+
+
+def pack(L):
+    out = bytearray()
+    n = 0
+    for op, param, slot, z, fl, text in L.words:
+        h = struct.pack("<BBhBBB", OPCODES[op], n & 0xFF,
+                        param if param < 32768 else param - 65536, slot, z, fl)
+        out += h + bytes([crc8(h)])
+        n += 1
+        if op == "TEXT":
+            out += text + b"\0" * (-len(text) % 8)
+            n += (len(text) + 7) // 8
+    return bytes(out)
+
+
+# ── an exact reference run, to check rfOS against ──────────────────────────
+def run(blob, out=sys.stdout):
+    a = [0] * 256
+    b = [0] * 256
+    pc, cond, steps = 0, False, 0
+    inv = {v: k for k, v in OPCODES.items()}
+
+    def norm(s):
+        return b[s] * b[s] + a[s] * b[s] - a[s] * a[s]
+
+    def val(s):
+        return b[s] + a[s] * 1.6180339887498948 if a[s] else b[s]
+
+    while True:
+        w = blob[pc:pc + 8]
+        if crc8(w[:7]) != w[7]:
+            return "CRC8 failed at word %d" % (pc // 8)
+        op, _, p, s, z, fl, _ = struct.unpack("<BBhBBBB", w)
+        name = inv.get(op, "??")
+        pc += 8
+        steps += 1
+        n0 = norm(s)
+        if name == "HALT":
+            return "HALT after %d steps" % steps
+        elif name == "NOP":
+            pass
+        elif name == "FIRE":
+            for _ in range(p):
+                a[s], b[s] = a[s] + b[s], a[s]
+        elif name == "WATER":
+            for _ in range(p):
+                a[s], b[s] = b[s], a[s] - b[s]
+        elif name == "NULL":
+            a[s] = b[s] = 0
+        elif name == "SCALE":
+            a[s] <<= p
+            b[s] <<= p
+        elif name == "SHR":
+            a[s] >>= p
+            b[s] >>= p
+        elif name == "LDI":
+            a[s], b[s] = 0, p
+        elif name == "LDH":
+            b[s] = b[s] * 65536 + (p & 0xFFFF)
+        elif name == "ADDI":
+            b[s] += p
+        elif name == "ADD":
+            a[s] += a[p & 0xFF]
+            b[s] += b[p & 0xFF]
+        elif name == "SUB":
+            a[s] -= a[p & 0xFF]
+            b[s] -= b[p & 0xFF]
+        elif name == "MUL":
+            c, d = a[p & 0xFF], b[p & 0xFF]
+            a[s], b[s] = a[s] * c + a[s] * d + b[s] * c, a[s] * c + b[s] * d
+        elif name == "NEG":
+            a[s], b[s] = -a[s], -b[s]
+        elif name == "MOV":
+            a[s], b[s] = a[p & 0xFF], b[p & 0xFF]
+        elif name in ("CMP", "CMPI"):
+            x = val(s)
+            y = p if name == "CMPI" else val(p & 0xFF)
+            cond = [x < y, x <= y, x > y, x >= y, x == y, x != y][(fl >> 4) & 7]
+        elif name in ("BRANCH", "LOOP"):
+            if not cond:
+                pc += p * 8
+        elif name == "JMP":
+            pc += p * 8
+        elif name == "PRINT":
+            out.write(str(b[s]) if not a[s] else "%d*phi%+d" % (a[s], b[s]))
+            if p:
+                out.write("\n")
+        elif name == "TEXT":
+            out.write(blob[pc:pc + p].decode("latin-1"))
+            pc += (p + 7) // 8 * 8
+        else:
+            return "unknown op %02X at word %d" % (op, pc // 8 - 1)
+        if fl & FLAG_ORACLE and name in ("FIRE", "WATER"):
+            if norm(s) != n0 * (-1) ** p:
+                return "ORACLE: norm broke at word %d" % (pc // 8 - 1)
+
+
+def listing(L, blob):
+    inv = {v: k for k, v in OPCODES.items()}
+    names = dict(enumerate(n or "$t%d" % i for i, n in enumerate(L.names)))
+    names[253] = "ORACLE_GATE"
+    pc, w = 0, 0
+    while pc < len(blob):
+        op, st, p, s, z, fl, c = struct.unpack("<BBhBBBB", blob[pc:pc + 8])
+        name = inv[op]
+        extra = ""
+        if name in ("BRANCH", "LOOP", "JMP"):
+            extra = "-> word %d" % (w + 1 + p)
+        elif name in ("ADD", "SUB", "MUL", "MOV", "CMP"):
+            extra = names.get(p & 0xFF, "?")
+        elif name == "TEXT":
+            extra = repr(blob[pc + 8:pc + 8 + p].decode("latin-1"))
+        print("%4d  %016X  %-6s %-11s %6d  %s" % (w, struct.unpack("<Q", blob[pc:pc + 8])[0], name,
+                                                   names.get(s, "?"), p, extra))
+        pc += 8
+        w += 1
+        if name == "TEXT":
+            pc += (p + 7) // 8 * 8
+            w += (p + 7) // 8
+
+
+if __name__ == "__main__":
+    args = sys.argv[1:]
+    if not args:
+        print(__doc__)
+        sys.exit(0)
+    src = open(args[0], encoding="latin-1").read()
+    try:
+        L = lower_holyc(src)
+    except NotGiven as e:
+        print("not given yet: %s" % e)
+        sys.exit(1)
+    blob = pack(L)
+    if "-o" in args:
+        open(args[args.index("-o") + 1], "wb").write(blob)
+    if "--run" in args:
+        print("\n[" + run(blob) + "]")
+    else:
+        listing(L, blob)

@@ -20,6 +20,7 @@ section .text
 %ifndef NO_OVERLORD
 %include "face_firmware.asm"
 %include "face_gateless.asm"
+%include "face_holyc.asm"
 %endif
 %endif
 section .bss

@@ -157,6 +157,23 @@ sub_gatefn:
 %endmacro
 
 ; ── the manifold: four modules around the one glyph Ω ──────────────────────
+; HIRES name, bytes: a buffer in the high bss (METAL: 0x0B00000..0x0BFFFFF,
+; cleared at boot with the low bss), so the low bss stays below the EBDA.
+; Elsewhere it is an ordinary resb at the point of use (in a .bss section).
+HI_BSS      equ 0x0B00000
+HI_BSS_END  equ 0x0C00000
+%assign HI_NEXT 0x0B30000               ; (0x0B00000 sine table, 0x0B10000 stepper, 0x0B20000 rf_pcm)
+%macro HIRES 2
+%ifdef HDGL_METAL
+%1 equ HI_NEXT
+%assign HI_NEXT HI_NEXT + (((%2) + 15) & ~15)
+%if HI_NEXT > HI_BSS_END
+%error "high bss full"
+%endif
+%else
+%1: resb %2
+%endif
+%endmacro
 %include "core.asm"                     ; Z[φ] ring, precision, ladder, emergence
 %include "basin.asm"                    ; lattice, field, basin, all hardware
 %include "strands.asm"                  ; every link: audio, tunnel, hatch, store
@@ -733,6 +750,9 @@ sub_boot:
     mov  rcx, metal_end
     sub  rcx, rdi
     xor  eax, eax
+    rep  stosb
+    mov  edi, HI_BSS                     ; and the high bss (HIRES)
+    mov  ecx, HI_BSS_END - HI_BSS
     rep  stosb
     pop  rcx
     pop  rdi

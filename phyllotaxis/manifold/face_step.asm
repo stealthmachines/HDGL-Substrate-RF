@@ -271,11 +271,16 @@ moire_cmd:
     pop  rbx
     push rsi                             ; "field": TempleOS's ISO as a field
     call ff_word                         ;   (face_field.asm), nothing run
+    cmp  eax, 'holy'                     ; "holyc <program>": HolyC lowered to
+    je   .th                             ;   L_i(z) gate words (face_holyc.asm)
     cmp  eax, 'fiel'
     pop  rax
     jne  .tc
     call ff_skip
     jmp  ft_cmd
+.th:pop  rax
+    call ff_skip
+    jmp  hz_cmd
 .tc:mov  rsi, rax
     jmp  tf_cmd
 .nt:

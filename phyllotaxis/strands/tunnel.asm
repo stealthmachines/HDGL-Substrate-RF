@@ -631,6 +631,6 @@ tn_aurl:   resb TN_URL
 tn_line:   resb 256
 tn_words:  resb SAY_MAX + 8
 tn_req:    resb SAY_MAX + 8
-tn_tab:    resb TN_NAMES * (TN_NAMEW + TN_VALW)
-tn_cap:    resb TN_CAP
+HIRES tn_tab, TN_NAMES * (TN_NAMEW + TN_VALW)
+HIRES tn_cap, TN_CAP
 section .text
