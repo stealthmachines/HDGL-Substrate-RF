@@ -42,8 +42,9 @@ The HolyC the pass takes (more as TempleOS's own programs need it):
     <body> is { ... } or one statement; rel is < <= > >= == !=
     Print("text %d ...", <e>, ...);   "text %d ...", <e>, ...;   (%% is %)
     TempleOS's formats (Kernel/StrPrint.HC): %[-][0][w|*][.p|.*][, t l]
-    [h?|h*|h[-]n] then d u x X b B c C; 'x' 'zzzz\n' are I64 constants
-    and 'zzzz\n'; alone prints them (PutChars). F64 (%n %f) not yet.
+    [h?|h*|h[-]n] then d u x X b B c C n f; 'x' 'zzzz\n' are I64 constants
+    and 'zzzz\n'; alone prints them (PutChars). 12345.0 and .00123 are
+    F64 literals (Print's arguments): the cell's b holds their bits.
     Fire(x, n);  Water(x, n);       (multiply / divide by phi^n, n a number)
     Export(x);  WindExport(x);  DocPrint("%Z", x);   (the cell as a Float4096
                                      pair: "ZPHI4096:<320 Ascii85 atoms>")
@@ -96,12 +97,13 @@ FLAG_ORACLE = 0x01
 # (Kernel/StrPrint.HC on T:): z the format code, flags below, param low byte
 # the width, high byte the precision, byte 1 the aux number (h<n>, signed;
 # -128 is h?). A plain %d stays gate9f's PRINT (0x14): the whole cell.
-PF_D, PF_X, PF_B, PF_C, PF_U = 0, 1, 2, 3, 8
+PF_D, PF_X, PF_B, PF_C, PF_N, PF_U, PF_F = 0, 1, 2, 3, 5, 8, 9
 PRTF_PAD_ZERO, PRTF_LEFT, PRTF_UPPER, PRTF_NEWLINE = 0x01, 0x02, 0x04, 0x08
 PRTF_DECIMAL, PRTF_COMMA, PRTF_TRUNCATE, PRTF_AUX = 0x10, 0x20, 0x40, 0x80
 AUX_QUESTION = -128
 PF_CODES = {"d": (PF_D, 0), "u": (PF_U, 0), "x": (PF_X, 0), "X": (PF_X, PRTF_UPPER),
-            "b": (PF_B, 0), "B": (PF_B, 0), "c": (PF_C, 0), "C": (PF_C, PRTF_UPPER)}
+            "b": (PF_B, 0), "B": (PF_B, 0), "c": (PF_C, 0), "C": (PF_C, PRTF_UPPER),
+            "n": (PF_N, 0), "f": (PF_F, 0)}
 SLOTS = 253                # 253 ORACLE, 254 LOCK, 255 T_DRIVE (Josef's names)
 
 
@@ -109,7 +111,25 @@ class NotGiven(Exception):
     pass
 
 
-HT_END, HT_NUM, HT_ID, HT_STR, HT_P, HT_CH = 0, 1, 2, 3, 4, 5
+HT_END, HT_NUM, HT_ID, HT_STR, HT_P, HT_CH, HT_F = 0, 1, 2, 3, 4, 5, 6
+
+
+def f64_bits(n, p):
+    """the F64 nearest n * 10^p (ties to even), as rfOS's hz_f64 finds it:
+    scaled into [2^52, 2^53) by doubling, then one division"""
+    if not n:
+        return 0
+    a, b, s = n * 10 ** max(p, 0), 10 ** max(-p, 0), 0
+    while a < b << 52:
+        a, s = a << 1, s + 1
+    while a >= b << 53:
+        b, s = b << 1, s - 1
+    q, r = divmod(a, b)
+    if 2 * r > b or (2 * r == b and q & 1):
+        q += 1
+        if q >> 53:
+            q, s = q >> 1, s - 1
+    return (1075 - s) << 52 | (q - (1 << 52))
 ESC = {"n": 10, "t": 9}
 
 
@@ -170,7 +190,21 @@ def tokenize(src):
                 break
             toks.append((HT_CH, int.from_bytes(b, "little"), i))
             i = j + 1
-        elif c.isdigit():
+        elif c.isdigit() or (c == "." and i + 1 < n and src[i + 1].isdigit()):
+            j = i                       # an F64: digits . digits (19 of each at most)
+            while j < n and src[j].isdigit():
+                j += 1
+            if j < n and src[j] == "." and not src.startswith("0x", i) and not src.startswith("0X", i):
+                k = j + 1
+                while k < n and src[k].isdigit():
+                    k += 1
+                d = (src[i:j] + src[j + 1:k]).lstrip("0")
+                if len(d) > 19 or k - j - 1 > 19:
+                    toks.append((HT_P, ".", i))
+                    break
+                toks.append((HT_F, f64_bits(int(d or "0"), -(k - j - 1)), i))
+                i = k
+                continue
             if c == "0" and i + 1 < n and src[i + 1] in "xX":
                 j = i + 2
                 while j < n and src[j] in "0123456789abcdefABCDEF":
@@ -551,7 +585,12 @@ class Lowering:
                     no()            # (units past Y or y)
                 flush()
                 self.want(",")
-                s = self.operand()
+                k, v, _ = self.tok()
+                if k == HT_F and self.t[self.tp + 1][0] == HT_P and self.t[self.tp + 1][1] in ",;)":
+                    self.next()             # an F64 literal: its bits, as given
+                    s = self.fresh((0, v - (1 << 64) if v >> 63 else v))
+                else:
+                    s = self.operand()
                 p = (aux & 0xFF) << 16 | dec << 8 | width
                 if p or z or fl | up:
                     self.emit("PRINTF", p, s, z, fl | up)
@@ -798,12 +837,14 @@ def pack(L):
     return bytes(out)
 
 
-# ── TempleOS's Print, integer codes (Kernel/StrPrint.HC, StrPrintJoin) ────
+# ── TempleOS's Print (Kernel/StrPrint.HC, StrPrintJoin) ───────────────────
 # Ported step by step; rfOS's hz_pfmt does the same steps. Where TempleOS
-# goes through F64 (%h<n>d, engineering units) this is exact integer
-# arithmetic, rounding as the x87 does (to nearest, ties to even); a value
-# that would need more than 64 bits, or more than 20 places, stops the
-# program with its reason.
+# goes through F64 (%n %f, %h<n>d engineering units) this works on the exact
+# value and rounds once at the end, as the x87 does (to nearest, ties to
+# even); TempleOS rounds each step too, so a step landing on a half (%.1f of
+# 9.95) can show one more in the last place there. A value that would need
+# more than 64 bits, or more than 20 places, stops the program with its
+# reason.
 M64 = (1 << 64) - 1
 UNITS_POS = b" KMGTPEZY"
 UNITS_NEG = b" m\xe6npfazy"        # \xe6 is TempleOS's mu
@@ -859,26 +900,34 @@ def pf_num(out, tmp, fl, ln, neg, comma=0, cc=0):
     out += bytes(reversed(tmp[:k]))
 
 
-def pf_f(out, tmp, fl, ln, dec, m, e, neg):
-    """sp_out_f for the value m * 10^e: dec places → None past 64 bits"""
+def pf_q(A, B, x):
+    """A * 10^x / B (x either sign): the quotient, and how twice the
+    remainder compares with the divisor (-1, 0, 1). rfOS's hz_bq does the
+    same in 576-bit numbers (|x| up to 110); 2^128 - 1 (and -1) stands
+    for "large"."""
+    if not A or x < -110:
+        return 0, -1
+    num, den = A * 10 ** max(x, 0), B * 10 ** max(-x, 0)
+    q, r = divmod(num, den)
+    if x > 110 or q >> 128:
+        return (1 << 128) - 1, -1
+    return q, (2 * r > den) - (2 * r < den)
+
+
+def pf_even(A, B, x):                # Round(d * 10^x): to nearest, ties even
+    q, h = pf_q(A, B, x)
+    return q + (h > 0 or (h == 0 and q & 1))
+
+
+def pf_f(out, tmp, fl, ln, dec, A, B, t, neg):
+    """sp_out_f for d = A/B * 10^t, dec places → None past 64 bits"""
     dec = max(dec, 0)
     i = dec
     if i and fl & PRTF_COMMA:
         i -= tdiv(i, 4)
-    if i >= 18:
+    if i >= 18 or pf_q(A, B, t + i)[0] >= 10 ** 18:
         return None
-    x = e + i
-    if x >= 0:
-        v = m * 10 ** x
-        if v >= 10 ** 18:
-            return None
-    else:
-        q = 10 ** -x
-        v, r = divmod(m, q)
-        if v >= 10 ** 18:
-            return None
-        if 2 * r > q or (2 * r == q and v & 1):
-            v += 1
+    v = pf_even(A, B, t + i)
     i = dec
     if fl & PRTF_COMMA:
         cc = i & 3
@@ -907,37 +956,75 @@ def pf_f(out, tmp, fl, ln, dec, m, e, neg):
     return out
 
 
-def pf_eng(out, fl, ln, dec, aux, m, neg):
-    """%h<aux>d: sp_out_eng from an integer"""
+def pf_eng(out, fl, ln, dec, aux, A, B, neg):
+    """sp_out_eng for d = A/B (%n, and %d / %u with h<n> or h?)"""
     tmp = bytearray()
     ln = ln or 12
-    n = (len(str(m)) - 1) // 3 * 3 if m else 0
-    if aux == AUX_QUESTION:
-        e, j, i = -n, 0, n // 3
-    else:
-        e, j, i = -aux, n - aux, tdiv(aux, 3)
-    if (e >= 0 and m * 10 ** e >= 10 ** 18) or (e == -1 and m >= 10 ** 19):
+    n = 0
+    if A:
+        n = 36                       # floor(log10 d), then down to a multiple of 3
+        while pf_q(A, B, -n)[0] < 1:
+            n -= 1
+        n = n // 3 * 3
+    t, j = -n, 0
+    if fl & PRTF_AUX and -24 <= n <= 24:
+        if aux == AUX_QUESTION:
+            i = n // 3
+        else:
+            t, j, i = -aux, n - aux, tdiv(aux, 3)
+        tmp.append(UNITS_NEG[-i] if i < 0 else UNITS_POS[i])
+        if not fl & PRTF_DECIMAL:
+            dec = ln - 3 - neg
+            if j > 0:
+                dec -= tdiv(4 * j, 3) if fl & PRTF_COMMA else j
+            dec = pf_d1(A, B, t, dec)
+    else:                            # e<n>: three digits at most, as TempleOS
+        e, k = abs(n), 3
+        while True:
+            tmp.append(e % 10 + 48)
+            e //= 10
+            if not e or not k:
+                break
+            k -= 1
+        if n < 0:
+            tmp.append(45)
+        tmp.append(101)
+        if not dec:
+            dec = pf_d1(A, B, t, ln - len(tmp) - 2 - neg)
+    if dec is None or dec > 20 or pf_q(A, B, t)[0] >= 10 ** 18:
         return None                  # the value itself past 10^18
-    tmp.append(UNITS_NEG[-i] if i < 0 else UNITS_POS[i])
-    if not fl & PRTF_DECIMAL:
-        dec = ln - 3 - neg
-        if j > 0:
-            dec -= tdiv(4 * j, 3) if fl & PRTF_COMMA else j
-        if dec > 20:
-            return None
-        x = e + dec - 1              # d1 = d + 10^(1-dec)/2 against 10, 100
-        r = m * 10 ** x if x >= 0 else (m + 10 ** -x // 2) // 10 ** -x
-        if dec < 0 or r >= 10 ** dec:            # (d1 is at least 1/2)
-            if dec < -1 or r >= 10 ** (dec + 1):
-                dec -= 1
-            dec -= 1
-    elif dec > 20:
-        return None
     if fl & PRTF_COMMA:
         if dec > 0 and not dec & 3:
             tmp.append(44)
         dec -= tdiv(dec, 4)
-    return pf_f(out, tmp, fl, ln, dec, m, e, neg)
+    return pf_f(out, tmp, fl, ln, dec, A, B, t, neg)
+
+
+def pf_d1(A, B, t, dec):
+    """the places left, one or two fewer when d1 = d + 10^(1-places)/2
+    reaches 10 or 100 (d = A/B * 10^t); None past 20 places"""
+    if dec > 20:
+        return None
+    q, h = pf_q(A, B, t + dec - 1)
+    r = q + (h >= 0)                 # d * 10^(places-1) + 1/2, floored
+    if dec < 0 or r >= 10 ** dec:    # (d1 is at least 1/2)
+        if dec < -1 or r >= 10 ** (dec + 1):
+            dec -= 1
+        dec -= 1
+    return dec
+
+
+def f64_parts(v):
+    """an F64's bits → (A, B, negative) with d = A/B; None past what Print
+    shows here (2^-128 .. 2^117, no subnormals, no infinity or NaN)"""
+    e, m = (v >> 52) & 0x7FF, v & ((1 << 52) - 1)
+    if not e:
+        return (0, 1, False) if not m else None
+    x = e - 1075
+    if not -128 <= x <= 64:
+        return None
+    m |= 1 << 52
+    return (m << x, 1, bool(v >> 63)) if x >= 0 else (m, 1 << -x, bool(v >> 63))
 
 
 def tos_print(z, fl, ln, dec, aux, v):
@@ -959,7 +1046,7 @@ def tos_print(z, fl, ln, dec, aux, v):
         if neg:
             m = -v
         if fl & PRTF_AUX:
-            return pf_eng(out, fl, ln, dec, aux, m, neg)
+            return pf_eng(out, fl, ln, dec, aux, m, 1, neg)
         if fl & PRTF_COMMA:
             cc = pf_digits(m, 10, False, 3, tmp)
             pf_num(out, tmp, fl, ln, neg, 3, cc)
@@ -967,6 +1054,14 @@ def tos_print(z, fl, ln, dec, aux, v):
             pf_digits(m, 10, False, 0, tmp)
             pf_num(out, tmp, fl, ln, neg)
         return bytes(out)
+    if z in (PF_N, PF_F):
+        r = f64_parts(m)
+        if not r:
+            return r
+        A, B, neg = r
+        if z == PF_N:
+            return pf_eng(out, fl | PRTF_TRUNCATE, ln, dec, aux, A, B, neg)
+        return pf_f(out, tmp, fl, ln, dec, A, B, 0, neg)
     if z in (PF_X, PF_B):
         base = 16 if z == PF_X else 2
         if fl & PRTF_COMMA:
