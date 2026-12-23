@@ -83,9 +83,10 @@ TempleOS's desktop as a face, `moire templeos holyc` running TempleOS's own demo
 
 **Not yet, or not tested:** `%e` and `%g` in Print; krnl and t2sde as faces; the
 GPU and other engines as part of the fabric; ark telnet's `--cable` from a real Linux
-host; port 2323 (closed until Josef opens it). TempleOS still runs as one VT-x guest
-(the native route is the HolyC lowering). The x86 stepper of gate9d stops at
-"MultiCore Start".
+host; port 2323 (closed until Josef opens it). TempleOS reaches its desktop only
+through VT-x so far: rfOS's own stepper (`moire templeos gateless`, gate9d, no VT-x)
+boots it as far as "MultiCore Start", and the gate (`moire templeos holyc`, gate9e)
+runs TempleOS's programs on the lattice but not the whole OS.
 
 **Docs.** [docs/VERSIONS.md](docs/VERSIONS.md): every gate, top to bottom, and the
 repair of 23 Dec. [docs/HOLYC_SCRIPTS.md](docs/HOLYC_SCRIPTS.md): Josef's HolyC
