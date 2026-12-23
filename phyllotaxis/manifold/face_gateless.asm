@@ -38,7 +38,7 @@ gx_trc      equ GX_AREA + 0xC00          ; 512: its last 64 steps
 gx_tro      equ GX_AREA + 0xE00          ; 64
 gx_wk       equ GX_AREA + 0xE40          ; 64: the last page walk (debug)
 GX_RAM      equ 0x25000000               ; guest physical RAM (TF_GSIZE)
-GX_SLICE    equ 200000                   ; instructions per share
+GX_SLICE    equ 14318                    ; instructions per share: one HPET count each, so its clock runs at the pace it is stepped
 GX_NF       equ 128                      ; other VMCS fields kept
 
 section .text
