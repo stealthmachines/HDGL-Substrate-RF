@@ -681,6 +681,10 @@ tf_cmd:
     mov  dword [rel fs_body + FB_BACK], FB_VMX
 .run:
     mov  dword [rel fs_body + FB_STATE], 0
+    cmp  byte [0x4F0], TF_VIEW_ROWS      ; the console's picture kept before
+    je   .kept                           ;   TempleOS covers it, so F12 can
+    call fp_save                         ;   put it back
+.kept:
     call tf_view_on
     mov  byte [rel tf_stop], 0
     mov  cl, HW_FACE                     ; the machine's keyboard/mouse: claimed

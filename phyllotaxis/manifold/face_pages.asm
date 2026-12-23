@@ -16,6 +16,8 @@
 
 FP_PG       equ 0x0E480000               ; picture k at FP_PG + k·4 KB
 FP_MAX      equ 255
+fp_seen     equ 0x0E580000               ; 1: picture k was kept (just past the
+                                         ;   pictures; cleared by fp_sz once)
 FP_CUR      equ 4000                     ; +4000 col, row  +4002 colours, cursor
 FP_PROMPT   equ 4008                     ; +4008 prompt (qword)  +4016 its text
 
@@ -28,8 +30,26 @@ fp_base:
     add  edi, FP_PG
     ret
 
+; fp_sz: the table of kept pictures cleared, the first time it is used
+fp_sz:
+    cmp  byte [rel fp_sok], 0
+    jne  .x
+    push rdi
+    push rcx
+    push rax
+    mov  edi, fp_seen
+    mov  ecx, FP_MAX + 1
+    xor  eax, eax
+    rep  stosb
+    mov  byte [rel fp_sok], 1
+    pop  rax
+    pop  rcx
+    pop  rdi
+.x: ret
+
 ; fp_save: the picture on screen, kept
 fp_save:
+    call fp_sz
     push rcx
     push rsi
     push rdi
@@ -45,7 +65,9 @@ fp_save:
     mov  [rdi + 2], ax
     mov  rax, [rel sub_prompt]
     mov  [rdi + 8], rax
-    pop  rax
+    mov  ecx, [rel fp_cur]               ; this picture is kept now: only a kept
+    mov  byte [fp_seen + rcx], 1         ;   picture is ever read back (RAM that
+    pop  rax                             ;   was never written holds anything)
     pop  rdi
     pop  rsi
     pop  rcx
@@ -53,6 +75,7 @@ fp_save:
 
 ; fp_load: ecx = picture → on screen, its colours, cursor and prompt back
 fp_load:
+    call fp_sz
     push rcx
     push rsi
     push rdi
@@ -62,7 +85,17 @@ fp_load:
     jne  .l
     call tf_view_off
 .l: call fp_base
-    mov  rsi, rdi
+    cmp  byte [fp_seen + rcx], 0
+    jne  .k
+    mov  edi, 0xB8000                    ; never kept: a clear screen in
+    mov  eax, 0x71207120                 ;   immutable rfOS's colours, the cursor
+    mov  ecx, 1000                       ;   at the top, its own prompt
+    rep  stosd
+    mov  word [0x450], 0
+    mov  word [0x4F2], 0x0071
+    mov  qword [rel sub_prompt], 0
+    jmp  .a5
+.k: mov  rsi, rdi
     mov  edi, 0xB8000
     mov  ecx, 500
     rep  movsq
@@ -72,6 +105,7 @@ fp_load:
     mov  [0x4F2], ax
     mov  rax, [rsi + 8]
     mov  [rel sub_prompt], rax
+.a5:
     mov  byte [0x4F4], 0xA5              ; the runtime takes cursor and colours again
     pop  rax
     pop  rdi
@@ -98,6 +132,7 @@ fp_home:
 
 ; fp_new: one more mutable rfOS, on screen
 fp_new:
+    call fp_sz
     push rbx
     push rcx
     push rdx
@@ -128,6 +163,7 @@ fp_new:
     rep  stosw
     mov  word [0x450], 0
     mov  byte [0x4F4], 0xA5
+    mov  byte [fp_seen + rbx], 1         ; this picture is kept from now on
     mov  ecx, ebx                        ; its prompt: "rfOS mutable <n>> "
     call fp_base
     lea  rax, [rdi + FP_PROMPT + 8]
@@ -258,4 +294,5 @@ fp_m_full: db "[rfos] 255 mutable rfOS faces are open; F12 goes through them",10
 section .bss
 fp_n:      resd 1
 fp_cur:    resd 1
+fp_sok:    resb 1                        ; 1: fp_seen cleared this boot
 section .text
