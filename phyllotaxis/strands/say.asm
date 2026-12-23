@@ -363,6 +363,11 @@ say_send:
     je   .pick
     or   ecx, 2
 .pick:
+    cmp  byte [rel say_via], 2           ; an answer goes back the way its
+    jne  .gen                            ;   question came (the cable)
+    test ecx, 2
+    jnz  say_cable
+.gen:
     mov  eax, [rel hw_gfp]
     and  eax, 1                          ; the genome's first channel
     test ecx, ecx
@@ -488,4 +493,5 @@ say_default:   resb 1
 rf_custom:     resb 1
 say_quiet:     resb 1
 say_got:       resb 1
+say_via:       resb 1                ; 2: the frame being opened came by cable
 section .text

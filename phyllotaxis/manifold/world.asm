@@ -259,7 +259,11 @@ wd_room:                                 ; → eax = room index x + 8y
 wd_rows:
     mov  dword [rel wd_cnt], -1
     mov  byte [rel wd_cst], 0
+    push word [rel io_quiet]             ; quietly (io_quiet, io_catch kept): what opening the store says
+    mov  byte [rel io_catch], 0          ;   is this console's, never a visitor's
+    mov  byte [rel io_quiet], 1
     call td_load                         ; the store open (as C: does)
+    pop  word [rel io_quiet]
     cmp  byte [rel td_loaded], 0
     je   .x
     mov  byte [rel wd_has], 0            ; its schema record there at all?

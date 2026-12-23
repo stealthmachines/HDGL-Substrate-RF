@@ -1109,7 +1109,9 @@ ov_said:
 .l: mov  esi, OV_RXB + 17
     lea  rdi, [rel zd_out]
     rep  movsb
+    mov  byte [rel say_via], 2           ; came by cable: answered by cable
     call say_rx
+    mov  byte [rel say_via], 0
     pop  rdi
     pop  rsi
     ret
