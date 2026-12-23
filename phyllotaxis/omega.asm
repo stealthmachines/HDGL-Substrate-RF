@@ -102,11 +102,48 @@ sub_prompt:  dq 0                       ; +56 nonzero: prompt string to print in
 sub_sqlcall: dq 0                       ; +64 runtime writes its `sql` entry here
 sub_keysrc:  dq 0                       ; +72 nonzero: keys (set-1 bytes) the payload
                                         ;     read itself (USB) → runtime console
+sub_gate:    dq 0                       ; +80 nonzero: the runtime's port touches go
+                                        ;     here (the hardware gate), set after the census
 %else
 section .data
 sub_capture: dq 0
 sub_prompt:  dq 0
 section .text
+%endif
+
+%ifdef HDGL_METAL
+; sub_gatefn: the runtime's port touch. dx = port, al/ax/eax = value, cl = op
+; (0 in al, 1 out al, 2 in ax, 3 out ax, 4 in eax, 5 out eax), ch = who
+; (0 the lattice, 1 the user). Keeps every register but what comes in.
+sub_gatefn:
+    push rbx
+    mov  bl, [rel hw_who]
+    mov  [rel hw_who], ch
+    cmp  cl, 1
+    jb   .i8
+    je   .o8
+    cmp  cl, 3
+    jb   .i16
+    je   .o16
+    cmp  cl, 5
+    jb   .i32
+    call hw_out_eax
+    jmp  .x
+.i8:call hw_in_al
+    jmp  .x
+.o8:call hw_out_al
+    jmp  .x
+.i16:
+    call hw_in_ax
+    jmp  .x
+.o16:
+    call hw_out_ax
+    jmp  .x
+.i32:
+    call hw_in_eax
+.x: mov  [rel hw_who], bl
+    pop  rbx
+    ret
 %endif
 
 ; OVTICK: long loops (record, play, face shares) keep the Overlord hatch
@@ -744,6 +781,8 @@ sub_boot:
     call sub_puts
 %ifdef HDGL_METAL
     call hw_census                       ; all hardware folded into genome_fp
+    lea  rax, [rel sub_gatefn]           ; the runtime's touches through the gate too
+    mov  [rel sub_gate], rax
 %ifndef NO_OVERLORD
     call bs_init                         ; sql on any boot disk (firmware path)
     call usb_boot                        ; the USB controller joins the lattice

@@ -191,6 +191,78 @@ runtime_entry:
     jmp 0x08:.lm64
 
 ; ── 64-BIT LONG MODE ─────────────────────────────────────────────────────
+; ── every port touch of this runtime goes through the payload's hardware gate
+; (phyllotaxis/basin/hw_gate.asm: the one transform on Ω, claims honoured)
+; once the payload has taken the census and opened it at SUB_BASE+80. Before
+; that (the first words on the screen and COM, the payload's own load) there
+; is no gate yet, and the touch is made as it is.  who: 0 the lattice, 1 the
+; user (the console's keys are read for its user, so a user's claim on the
+; keyboard does not lock the user out).
+%macro GATE_GO 2                         ; op, who (cl, ch)
+    push rcx
+    mov  cl, %1
+    mov  ch, %2
+    cmp  qword [SUB_BASE+80], 0
+    je   %%raw
+    call [SUB_BASE+80]
+    pop  rcx
+    jmp  %%done
+%%raw:
+    pop  rcx
+    GATE_RAW
+%%done:
+%endmacro
+%macro GIN 3                             ; GIN al|ax|eax, dx|imm, who
+  %ifidni %1, al
+    %define %%op 0
+  %elifidni %1, ax
+    %define %%op 2
+  %else
+    %define %%op 4
+  %endif
+  %ifnidni %2, dx
+    push rdx
+    mov  edx, %2
+  %endif
+  %define GATE_RAW in %1, dx
+    GATE_GO %%op, %3
+  %undef GATE_RAW
+  %ifnidni %2, dx
+    pop  rdx
+  %endif
+%endmacro
+%macro GOUT 3                            ; GOUT dx|imm, al|ax|eax, who
+  %ifidni %2, al
+    %define %%op 1
+  %elifidni %2, ax
+    %define %%op 3
+  %else
+    %define %%op 5
+  %endif
+  %ifnidni %1, dx
+    push rdx
+    mov  edx, %1
+  %endif
+  %define GATE_RAW out dx, %2
+    GATE_GO %%op, %3
+  %undef GATE_RAW
+  %ifnidni %1, dx
+    pop  rdx
+  %endif
+%endmacro
+%macro GINSW 0                           ; rep insw, a word at a time through the gate
+%%l:GIN  ax, dx, 0
+    stosw
+    dec  rcx
+    jnz  %%l
+%endmacro
+%macro GOUTSW 0                          ; rep outsw, likewise
+%%l:lodsw
+    GOUT dx, ax, 0
+    dec  rcx
+    jnz  %%l
+%endmacro
+
 [BITS 64]
 .lm64:
     mov ax, 0x10
@@ -215,7 +287,7 @@ runtime_entry:
     jz    .com_skip
     add   rdx, 2
     mov   al, 0xC7
-    out   dx, al
+    GOUT dx, al, 0
 .com_skip:
     mov  rsi, .lm_m1                 ; first words from 64-bit (screen + COM)
     call .com1_str
@@ -260,12 +332,12 @@ runtime_entry:
     push rdx
     add  rdx, 5
 .cs_w:
-    in   al, dx
+    GIN  al, dx, 0
     test al, 0x20
     jz   .cs_w
     pop  rdx
     pop  rax
-    out  dx, al
+    GOUT dx, al, 0
     push rax
 .cs_done:
     pop  rax
@@ -324,13 +396,13 @@ runtime_entry:
     test rdx, rdx
     jz   .cr_kbd
     add  rdx, 5
-    in   al, dx
+    GIN  al, dx, 0
     cmp  al, 0xFF               ; no UART there (floating bus)
     je   .cr_kbd
     test al, 0x01
     jz   .cr_kbd
     sub  rdx, 5
-    in   al, dx
+    GIN  al, dx, 0
     pop  rdx
     ret
 .cr_kbd:
@@ -354,12 +426,12 @@ runtime_entry:
     test al, al
     jnz  .kp_byte
 .kp_8042:
-    in   al, 0x64
+    GIN  al, 0x64, 1
     test al, 0x01               ; output buffer full?
     jz   .kp_none
     test al, 0x20               ; from the mouse: drop it
     jnz  .kp_drop
-    in   al, 0x60
+    GIN  al, 0x60, 1
 .kp_byte:
     cmp  al, 0xE0               ; extended key follows
     je   .kp_e0
@@ -453,7 +525,7 @@ runtime_entry:
     mov  byte [.kbd_shift], 0
     jmp  .kp_none
 .kp_drop:
-    in   al, 0x60
+    GIN  al, 0x60, 1
 .kp_none:
     xor  eax, eax
 .kp_x:
@@ -513,15 +585,15 @@ runtime_entry:
     mov  byte [0x4F5], 0         ; the console to the bottom row
 .vg_pk:
     mov  dx, 0x3DA               ; attribute controller: bit 3 of mode (0x10)
-    in   al, dx                  ;   off, so bit 7 of a colour is a bright
+    GIN  al, dx, 0                  ;   off, so bit 7 of a colour is a bright
     mov  dx, 0x3C0               ;   background, not blinking
     mov  al, 0x30
-    out  dx, al
+    GOUT dx, al, 0
     inc  dx
-    in   al, dx
+    GIN  al, dx, 0
     and  al, 0xF7
     dec  dx
-    out  dx, al
+    GOUT dx, al, 0
     movzx eax, byte [0x4F2]      ; the blank cell, four times
     shl  eax, 8
     mov  al, 0x20
@@ -662,16 +734,16 @@ runtime_entry:
     mov  [0xB8001 + rcx*2], al
     mov  dx, 0x3D4
     mov  al, 0x0F
-    out  dx, al
+    GOUT dx, al, 0
     inc  dx
     mov  al, cl
-    out  dx, al
+    GOUT dx, al, 0
     dec  dx
     mov  al, 0x0E
-    out  dx, al
+    GOUT dx, al, 0
     inc  dx
     mov  al, ch
-    out  dx, al
+    GOUT dx, al, 0
 .vg_x:
     pop  rsi
     pop  rdi
@@ -804,9 +876,9 @@ runtime_entry:
     shl  eax, 11
     or   eax, 0x80000000
     mov  edx, 0xCF8
-    out  dx, eax
+    GOUT dx, eax, 0
     mov  edx, 0xCFC
-    in   eax, dx
+    GIN  eax, dx, 0
     cmp  eax, 0xFFFFFFFF
     je   .pci_next
     push rax
@@ -897,9 +969,9 @@ runtime_entry:
     shl  eax, 8
     or   eax, 0x80000000
     mov  edx, 0xCF8
-    out  dx, eax
+    GOUT dx, eax, 0
     mov  edx, 0xCFC
-    in   eax, dx
+    GIN  eax, dx, 0
     cmp  eax, 0xFFFFFFFF
     je   .nic_next
     ; Check against known NIC IDs
@@ -987,15 +1059,15 @@ runtime_entry:
     mov  rbx, rdx
     add  rbx, 5                 ; LSR = base+5
     mov  edx, ebx
-    in   al, dx
+    GIN  al, dx, 0
     cmp  al, 0xFF
     je   .uart_chk_next
     ; IER scratch: write 0, read back — non-0xFF = live
     mov  edx, [rsi]
     add  edx, 1                 ; IER
     mov  al, 0
-    out  dx, al
-    in   al, dx
+    GOUT dx, al, 0
+    GIN  al, dx, 0
     cmp  al, 0xFF
     je   .uart_chk_next
     ; UART present
@@ -2114,7 +2186,7 @@ runtime_entry:
     je   .sql_go
     movzx edx, word [.ata_base]         ; the store needs a legacy IDE/ATA
     add  edx, 7                         ;   channel (Q35's AHCI has none):
-    in   al, dx                         ;   status 0xFF = nothing there
+    GIN  al, dx, 0                         ;   status 0xFF = nothing there
     cmp  al, 0xFF
     je   .sql_noata
     cmp  qword [0xEFF000], 0           ; the vector (a payload may have set
@@ -2841,38 +2913,38 @@ runtime_entry:
     shr   eax, 24
     and   al, 0x0F
     or    al, 0xE0
-    out   dx, al
+    GOUT dx, al, 0
     pop   rax
     push  rax
     movzx edx, word [.ata_base]
     add   edx, 2
     mov   al, cl
-    out   dx, al
+    GOUT dx, al, 0
     pop   rax
     push  rax
     movzx edx, word [.ata_base]
     add   edx, 3
-    out   dx, al
+    GOUT dx, al, 0
     shr   eax, 8
     inc   edx
-    out   dx, al
+    GOUT dx, al, 0
     shr   eax, 8
     inc   edx
-    out   dx, al
+    GOUT dx, al, 0
     pop   rax
     movzx edx, word [.ata_base]
     add   edx, 7
     mov   al, 0x20
-    out   dx, al
+    GOUT dx, al, 0
 .dr_w:
-    in    al, dx
+    GIN  al, dx, 0
     test  al, 0x80
     jnz   .dr_w
     test  al, 0x08
     jz    .dr_w
     mov   ecx, 256
     movzx edx, word [.ata_base]
-    rep   insw
+    GINSW
     pop   rdi
     pop   rdx
     pop   rcx
@@ -2893,42 +2965,42 @@ runtime_entry:
     shr   eax, 24
     and   al, 0x0F
     or    al, 0xE0
-    out   dx, al
+    GOUT dx, al, 0
     pop   rax
     push  rax
     movzx edx, word [.ata_base]
     add   edx, 2
     mov   al, cl          ; sector count
-    out   dx, al
+    GOUT dx, al, 0
     pop   rax
     push  rax
     movzx edx, word [.ata_base]
     add   edx, 3          ; LBAlo
-    out   dx, al
+    GOUT dx, al, 0
     shr   eax, 8
     inc   edx             ; LBAmid
-    out   dx, al
+    GOUT dx, al, 0
     shr   eax, 8
     inc   edx             ; LBAhi
-    out   dx, al
+    GOUT dx, al, 0
     pop   rax
     movzx edx, word [.ata_base]
     add   edx, 7
     mov   al, 0x30        ; WRITE SECTORS command
-    out   dx, al
+    GOUT dx, al, 0
 .dw_w:
-    in    al, dx
+    GIN  al, dx, 0
     test  al, 0x80        ; BSY
     jnz   .dw_w
     test  al, 0x08        ; DRQ
     jz    .dw_w
     mov   ecx, 256
     movzx edx, word [.ata_base]
-    rep   outsw           ; write 512 bytes from [RSI]
+    GOUTSW           ; write 512 bytes from [RSI]
     movzx edx, word [.ata_base]
     add   edx, 7
 .dw_done:
-    in    al, dx          ; the drive takes the sector
+    GIN  al, dx, 0          ; the drive takes the sector
     test  al, 0x80
     jnz   .dw_done
     pop   rsi
@@ -2944,9 +3016,9 @@ runtime_entry:
     movzx edx, word [.ata_base]
     add   edx, 7
     mov   al, 0xE7
-    out   dx, al
+    GOUT dx, al, 0
 .df_w:
-    in    al, dx
+    GIN  al, dx, 0
     test  al, 0x80
     jnz   .df_w
     pop   rdx
@@ -2958,14 +3030,14 @@ runtime_entry:
     push rax
     push rdx
     mov  dx, 0x1F7
-    in   al, dx
+    GIN  al, dx, 0
     cmp  al, 0xFF
     je   .ata_try_sec
     mov  word [.ata_base], 0x1F0
     jmp  .ata_det_done
 .ata_try_sec:
     mov  dx, 0x177
-    in   al, dx
+    GIN  al, dx, 0
     cmp  al, 0xFF
     je   .ata_det_done
     mov  word [.ata_base], 0x170
@@ -4713,14 +4785,14 @@ HIST_N    equ 16
     call .com1_str
     wbinvd                      ; caches out to RAM before the reset
     mov  al, 0xFE               ; keyboard controller: pulse reset
-    out  0x64, al
+    GOUT 0x64, al, 0
     mov  ecx, 0x1000000
 .cb_w:
     dec  ecx
     jnz  .cb_w
     mov  dx, 0xCF9              ; chipset reset control: full reset
     mov  al, 0x06
-    out  dx, al
+    GOUT dx, al, 0
     mov  ecx, 0x1000000
 .cb_w2:
     dec  ecx
