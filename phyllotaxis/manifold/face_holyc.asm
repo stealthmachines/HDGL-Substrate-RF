@@ -3235,11 +3235,13 @@ hz_run:
 .stop:
     mov  rsi, rax
 .say:
+%ifdef HDGL_METAL
     cmp  byte [rel hz_letb], 0           ; let be: its end kept for the status
     je   .sy
     mov  [rel hz_lwhy], rsi
     add  [rel hz_lsteps], r15
     jmp  .sx
+%endif
 .sy:push rsi
     lea  rsi, [rel hz_m_end]
     call sub_puts
@@ -3735,9 +3737,11 @@ hz_o_printf:                             ; Josef's PRINT (0x17): a TempleOS form
     xor  eax, eax
 .r: ret
 hz_o_print:                              ; b, or a*phi+b
+%ifdef HDGL_METAL
     cmp  byte [rel hz_letb], 0           ; let be: this print is 𝓛ᵢ(z)'s next n
     je   .go
     call hz_lzn
+%endif
 .go:push rcx
     mov  rdi, r12
     call hz_sign
@@ -5193,6 +5197,7 @@ hx_last:    resd 1
 hx_lch:     resd 1
 hx_used:    resb 1
 alignb 16
+HIRES hz_fbuf, 264
 HIRES hz_tok_buf, 16 * HZ_NTOK
 HIRES hz_syms, 16 * 256
 HIRES hz_blk, 16 * 64
@@ -5209,7 +5214,6 @@ HIRES hz_chunks, 8 * 48
 HIRES hz_bn, 8 * 36                      ; hz_bq's four 9 x 64-bit numbers
 %ifdef HDGL_METAL
 HIRES hz_srcbuf, HZ_SRCMAX + 16
-HIRES hz_fbuf, 264
 HIRES hz_lzcw, 16
 HIRES hz_lzcw2, 16
 HIRES hz_lzn_n, 16
