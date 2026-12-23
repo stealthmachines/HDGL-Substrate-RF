@@ -30,7 +30,9 @@ rf_face:                                 ; rsi past "rfos"
     call ff_skip
     call ff_cmd
     jmp  .x
-.nf:mov  rsi, r12
+.nf:mov  rsi, r12                         ; mutable rfOS: a face of this rfOS
+    call fp_rfos                         ;   (face_pages.asm), no VT-x
+    jmp  .x
     ; its C: is the private face disk "rfos"; Temple's name is remembered
     call td_nm0
     cmp  dword [rel td_name], 'rfos'
@@ -158,6 +160,7 @@ rf_tname:   resb 32
 rf_l_buf:   resb 40
 tf_rfgo:    resb 1                       ; from moire rfos: 1 fresh, 2 the kept one
 tf_rfnow:   resb 1
+tf_f12:     resb 1                       ; F12 pressed in a face: back to the console
 tf_kind:    resb 1                       ; the kept face: 0 TempleOS, 1 rfOS
 section .text
 

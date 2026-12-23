@@ -270,7 +270,7 @@ fs_line:
     test eax, eax
     jz   .feed
     mov  qword [rel sub_capture], 0
-    mov  qword [rel sub_prompt], 0
+    call fp_home
     lea  rsi, [rel fs_left]
     call sub_puts
     jmp  .x

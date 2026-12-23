@@ -187,6 +187,26 @@ sub_sys:
 sub_putc:
     cmp  byte [rel io_catch], 0          ; a tunnel answer being caught
     jne  tn_capc
+    mov  [rel io_last], al               ; the column, for whole words (sub_puts)
+    cmp  al, 10
+    je   .c0
+    cmp  al, 13
+    je   .c0
+    cmp  al, 0x0B                        ; the screen's fold
+    je   .c0
+    cmp  al, 8
+    jne  .c1
+    cmp  byte [rel io_col], 0
+    je   .cx
+    dec  byte [rel io_col]
+    jmp  .cx
+.c1:cmp  al, ' '
+    jb   .cx
+    inc  byte [rel io_col]
+    cmp  byte [rel io_col], 80
+    jb   .cx
+.c0:mov  byte [rel io_col], 0
+.cx:
     cmp  byte [rel io_quiet], 0
     jne  .q
     push rax
@@ -232,14 +252,43 @@ sub_putc:
 sub_puts:
     push rax
     push rsi
+    push rcx
+    push rdx
 .l:
     mov  al, [rsi]
     test al, al
     jz   .d
-    call sub_putc
+    cmp  al, ' '                         ; a word starting: whole on this line,
+    jbe  .p                              ;   or whole on the next (never cut at
+    cmp  byte [rel io_last], ' '         ;   the screen's edge)
+    ja   .p
+    cmp  byte [rel io_catch], 0
+    jne  .p
+%ifndef HDGL_METAL
+    jmp  .p                              ; (hosted: lines as written)
+%endif
+    xor  ecx, ecx
+.wl:cmp  byte [rsi + rcx], ' '
+    jbe  .we
+    inc  ecx
+    jmp  .wl
+.we:cmp  ecx, 80                         ; longer than a line: it has to break
+    jae  .p
+    movzx edx, byte [rel io_col]
+    test edx, edx
+    jz   .p
+    add  edx, ecx
+    cmp  edx, 80
+    jbe  .p
+    mov  al, 0x0B                        ; folded on the screen only: the serial
+    call sub_putc                        ;   line and the hatch keep their lines
+    mov  al, [rsi]
+.p: call sub_putc
     inc  rsi
     jmp  .l
 .d:
+    pop  rdx
+    pop  rcx
     pop  rsi
     pop  rax
     ret
@@ -1359,6 +1408,8 @@ section .bss
 layer_rsp:        resq 1
 io_quiet:         resb 1
 io_catch:         resb 1
+io_col:           resb 1
+io_last:          resb 1
 io_byte:          resb 1
                   alignb 8
 dec_buf:          resb 32

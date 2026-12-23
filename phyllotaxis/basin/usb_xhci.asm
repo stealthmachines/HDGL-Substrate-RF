@@ -2055,8 +2055,15 @@ xh_keys:
     call xh_has
     jnc  .pn
     cmp  eax, 0x47                       ; Scroll Lock: back to this OS
+    je   .sl
+    cmp  eax, 0x45                       ; F12 too, and the console's picture
     jne  .ps
     cmp  byte [rel xh_face], 0
+    je   .ps
+%ifndef NO_OVERLORD
+    mov  byte [rel tf_f12], 1
+%endif
+.sl:cmp  byte [rel xh_face], 0
     je   .ps
     mov  byte [rel tf_stop], 1
     jmp  .pn

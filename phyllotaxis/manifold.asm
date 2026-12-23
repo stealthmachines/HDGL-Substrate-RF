@@ -28,6 +28,14 @@ mf_snap1:
 %ifndef NO_OVERLORD
 section .text
 %include "face_snap.asm"
+%include "face_pages.asm"
+%define FP_PAGES
 %include "game_nik.asm"                ; games: Ninja Nik
 %endif
+%endif
+%ifndef FP_PAGES
+section .text
+fp_home:                                 ; (no face pictures in this build)
+    mov  qword [rel sub_prompt], 0
+    ret
 %endif

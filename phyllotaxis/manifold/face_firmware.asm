@@ -366,10 +366,16 @@ FC_MAX  equ 4096
 
 ; fc_face: td_name → al = (background << 4) | text, ah = cursor
 fc_face:
+    push rdx
+    mov  rdx, [rel td_name]
+    call fc_facek
+    pop  rdx
+    ret
+; fc_facek: rdx = the face's name (8 bytes) → al, ah as fc_face
+fc_facek:
     push rbx
     push rcx
     push rdx
-    mov  rdx, [rel td_name]
     xor  ebx, ebx
 .f: cmp  ebx, [rel fc_n]
     jae  .new
@@ -760,6 +766,14 @@ tf_cmd:
     call hw_release_kbd                  ; Scroll Lock / stop: of the lattice again
     mov  byte [rel xh_face], 0
     call tf_view
+    cmp  byte [rel tf_f12], 0            ; F12 in TempleOS: the next picture
+    je   .nf12
+    mov  byte [rel tf_f12], 0
+    push rsi
+    call tf_view_on
+    call fp_next
+    pop  rsi
+.nf12:
     cmp  byte [rel tf_quiet], 0          ; a fresh face: end its loader's dot line first
     jne  .dq
     mov  al, 10

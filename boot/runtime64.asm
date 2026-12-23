@@ -252,6 +252,8 @@ runtime_entry:
 .com1_send:
     push rdx
     push rax
+    cmp  al, 0x0B                ; a fold for the screen only (a whole word to
+    je   .cs_done                ;   the next line): the serial line keeps its lines
     mov  rdx, [.com_base]
     test rdx, rdx
     jz   .cs_done
@@ -270,17 +272,47 @@ runtime_entry:
     pop  rdx
     jmp  .vga_putc               ; the same character on the screen
 
-.com1_str:
+.com1_str:                      ; words kept whole at the screen's edge
     push rax
     push rsi
+    push rcx
+    push rdx
 .cstr_l:
     mov  al, [rsi]
     test al, al
     jz   .cstr_d
+    cmp  al, ' '
+    jbe  .cstr_p
+    cmp  rsi, [rsp + 16]         ; (first character: a word start too)
+    je   .cstr_w
+    cmp  byte [rsi - 1], ' '
+    ja   .cstr_p
+.cstr_w:
+    xor  ecx, ecx
+.cstr_wl:
+    cmp  byte [rsi + rcx], ' '
+    jbe  .cstr_we
+    inc  ecx
+    jmp  .cstr_wl
+.cstr_we:
+    cmp  ecx, 80
+    jae  .cstr_p
+    movzx edx, byte [.vga_col]
+    test edx, edx
+    jz   .cstr_p
+    add  edx, ecx
+    cmp  edx, 80
+    jbe  .cstr_p
+    mov  al, 0x0B                ; folded on the screen only
+    call .com1_send
+    mov  al, [rsi]
+.cstr_p:
     call .com1_send
     inc  rsi
     jmp  .cstr_l
 .cstr_d:
+    pop  rdx
+    pop  rcx
     pop  rsi
     pop  rax
     ret
@@ -437,6 +469,24 @@ runtime_entry:
     push rdx
     push rdi
     push rsi
+    cmp  byte [0x4F4], 0xA5      ; a face's picture put back (F12): its cursor
+    jne  .vg_rs                  ;   and colours taken again
+    mov  byte [0x4F4], 0
+    mov  byte [.vga_used], 0
+    movzx ecx, byte [0x451]
+    cmp  ecx, 24
+    jbe  .vg_r1
+    mov  ecx, 24
+.vg_r1:
+    imul ecx, ecx, 80
+    movzx edx, byte [0x450]
+    cmp  edx, 79
+    jbe  .vg_r2
+    xor  edx, edx
+.vg_r2:
+    add  ecx, edx
+    mov  [.vga_cc], cx
+.vg_rs:
     cmp  byte [.vga_used], 0     ; first character: carry on below the
     jne  .vg_go                  ;   BIOS/boot lines (cursor from the BDA)
     mov  byte [.vga_used], 1
@@ -490,6 +540,11 @@ runtime_entry:
     mov  byte [.vga_row], 24
     mov  byte [.vga_col], 0
 .vg_in:
+    cmp  al, 0x0B                ; the screen's own fold: a new line
+    jne  .vg_nf
+    mov  byte [.vga_col], 0
+    jmp  .vg_lf
+.vg_nf:
     cmp  al, 13
     je   .vg_cr
     cmp  al, 10
@@ -541,6 +596,10 @@ runtime_entry:
     mov  ecx, 80*2/8
     rep  stosq
 .vg_cur:
+    mov  cl, [.vga_col]          ; the cursor in the BDA too (a face's picture
+    mov  [0x450], cl             ;   is kept with it)
+    mov  cl, [.vga_row]
+    mov  [0x451], cl
     movzx ecx, byte [.vga_row]   ; hardware cursor
     imul ecx, ecx, 80
     movzx eax, byte [.vga_col]

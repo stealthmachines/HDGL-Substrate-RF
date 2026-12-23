@@ -220,7 +220,7 @@ wd_line:
     jmp  wd_phase_to
 .quit:
     mov  byte [rel wd_on], 0
-    mov  qword [rel sub_prompt], 0
+    call fp_home                         ; the prompt of the face it was entered from
     lea  rsi, [rel wd_m_out]
     jmp  sub_puts
 .x: ret
@@ -476,14 +476,58 @@ wd_talk:                                 ; rsi = "talk <words>" → say <words>
     lea  rdi, [rel wd_say]
     mov  dword [rdi], 'say '
     add  rdi, 4
-    mov  ecx, 200
+    cmp  byte [rel wd_vis], 0            ; a visitor's words carry who said them
+    je   .nv
+    push rsi
+    lea  rsi, [rel wd_m_vsays]
+.vp:lodsb
+    test al, al
+    jz   .vh
+    stosb
+    jmp  .vp
+.vh:mov  rax, [rel wd_vrow]
+    mov  eax, [rax]
+    and  eax, 0x7FFFFFFF
+    mov  ecx, 8
+.vx:rol  eax, 4
+    mov  edx, eax
+    and  edx, 15
+    add  dl, '0'
+    cmp  dl, '9'
+    jbe  .vd
+    add  dl, 39
+.vd:mov  [rdi], dl
+    inc  rdi
+    loop .vx
+    mov  byte [rdi], ']'
+    inc  rdi
+    pop  rsi
+    mov  ecx, 180
+    jmp  .c
+.nv:mov  ecx, 200
 .c: lodsb
     stosb
     test al, al
     jz   .go
     loop .c
     mov  byte [rdi], 0
-.go:mov  byte [rel wd_on], 0             ; the shell runs it as typed
+.go:cmp  byte [rel wd_vis], 0            ; a visitor: said on every link, the
+    je   .sh                             ;   link's own notes on this console
+    mov  al, [rel io_catch]
+    push rax
+    mov  byte [rel io_catch], 0
+    call say_init
+    lea  rsi, [rel wd_say + 4]
+    call say_send
+    pop  rax
+    mov  [rel io_catch], al
+    lea  rsi, [rel wd_m_yousay]
+    call sub_puts
+    lea  rsi, [rel wd_say + 4]
+    call sub_puts
+    mov  al, 10
+    jmp  sub_putc
+.sh:mov  byte [rel wd_on], 0             ; the shell runs it as typed
     lea  rsi, [rel wd_say]
     call sub_dispatch
     mov  byte [rel wd_on], 1
@@ -493,7 +537,7 @@ wd_talk:                                 ; rsi = "talk <words>" → say <words>
 ; ════════════════════════════════════════════════════════════════════════════
 ; The Ark, native to the world (Josef 2026-12-22: "upgrade our world. Although
 ; I provide python, refactor to native to world please"). His Monolith VI: the
-; ark's three stories over the lattice, 113 pair-stalls, the 8 souls of Noah's
+; ark's three stories over the lattice, 113 pair-stalls, the 8 of the household of Noah's
 ; household tending them on a heartbeat, the flood's phases, the raven and the
 ; dove. The words and the layout are data (world_ark.asm, generated from his
 ; text by tools/world/gen_world_ark.py), read off the stick at WORLD_LBA into
@@ -513,13 +557,14 @@ WD_TXT      equ 0x0E448000               ; a description being put together
 WD_ST       equ 0x0E44E000               ; the Ark's state (cleared at load)
 WS_FED      equ WD_ST + 0                ; per room: fed today
 WS_CREA     equ WD_ST + 128              ; per room: creatures in it
-WS_FEDBY    equ WD_ST + 256              ; per room: 1-8 a soul, 9 the household, 10 you
-WS_NC       equ WD_ST + 384              ; per soul: its cell (word)
-WS_NF       equ WD_ST + 400              ; per soul: the food it carries
-WS_NN       equ WD_ST + 408              ; per soul: portions carried
-WS_NT       equ WD_ST + 416              ; per soul: the stall it goes to (FF none)
-WS_NM       equ WD_ST + 424              ; per soul: 0 tending, 1 prayer
-WS_NFED     equ WD_ST + 432              ; per soul: stalls fed today
+WS_FEDBY    equ WD_ST + 256              ; per room: 1-8 a person, 9 the household, 10 you
+WS_NC       equ WD_ST + 384              ; per person: its cell (word)
+WS_NF       equ WD_ST + 400              ; per person: the food it carries
+WS_NN       equ WD_ST + 408              ; per person: portions carried
+WS_NT       equ WD_ST + 416              ; per person: the stall it goes to (FF none)
+WS_NM       equ WD_ST + 424              ; per person: 0 tending, 1 prayer
+WS_NFED     equ WD_ST + 432              ; per person: stalls fed today
+WS_NNEXT    equ WD_ST + 448              ; per person: its next room change (tsc)
 WS_OTH      equ WD_ST + 512              ; other rfOS users: 16 × (id dd, z x y, age)
 WD_CELLS    equ 525
 WD_DOOR     equ 150                      ; cell of the door chamber
@@ -548,9 +593,9 @@ wd_ark_load:
     jne  .x
     mov  byte [rel wd_ark_tried], 1
     push rdi
-    mov  edi, WS_OTH                     ; nobody seen yet
+    mov  edi, WS_OTH                     ; nobody seen yet, no visitors
     xor  eax, eax
-    mov  ecx, 128 / 4
+    mov  ecx, 768 / 4
     rep  stosd
     mov  eax, WORLD_LBA
     mov  ecx, WORLD_SEC
@@ -562,6 +607,7 @@ wd_ark_load:
     mov  rax, 'HDGLWRLD'
     cmp  [WD_WA], rax
     jne  .x
+    call wd_hourcal
     call wd_ark_init
     mov  byte [rel wd_ark], 1
 .x: ret
@@ -615,6 +661,12 @@ wd_ark_init:
     shl  rdx, 32
     or   rax, rdx
     mov  [rel wd_hb], rax
+    mov  [rel wd_now], rax
+    mov  [rel wd_feedt], rax             ; the morning feeding: now
+    or   rax, 1
+    mov  [rel wd_seed], rax
+    mov  byte [rel wd_feeding], 1
+    mov  byte [rel wd_feedno], 0
     pop  rdi
     pop  rbx
     ret
@@ -994,10 +1046,11 @@ wd_mapch:
     imul ecx, ecx, 15
     add  ecx, eax
     add  ecx, edx
-    xor  ebx, ebx                        ; a soul of the household here?
+    xor  ebx, ebx                        ; a person of the household here?
 .hl:cmp  [WS_NC + rbx*2], cx
     jne  .hn
-    mov  al, 'h'
+    lea  rax, [rel wd_initials]          ; each person its own letter
+    mov  al, [rax + rbx]
     jmp  .x
 .hn:inc  ebx
     cmp  ebx, 8
@@ -1036,63 +1089,54 @@ wd_mapch:
     pop  rbx
     ret
 
-; wd_rose: eax = map row → that row of the compass rose (rows 0-2)
+; wd_rose: eax = map row → that row of the compass rose (rows 0-4). The
+; ways open from here are drawn lit (letter and arrow), the closed ones dim.
+; On this console the rose is drawn in the console's own line and arrow
+; glyphs; to a visitor (any terminal) in plain characters.
 wd_rose:
     push rbx
     push r12
-    mov  r12d, eax
-    cmp  r12d, 3
+    push r13
+    cmp  eax, 5
     jae  .x
-    lea  rsi, [rel wd_m_rsp]
-    call sub_puts
-    cmp  r12d, 1
-    je   .mid
-    mov  ebx, 0                          ; N above, S below
-    mov  dl, 'N'
-    test r12d, r12d
-    jz   .ns
-    mov  ebx, 1
-    mov  dl, 'S'
-.ns:lea  rsi, [rel wd_m_r2]
-    call sub_puts
-    call wd_rletter
-    lea  rsi, [rel wd_m_r4]
-    call sub_puts
-    mov  ebx, 4                          ; Up above, Down below
-    mov  dl, 'U'
-    test r12d, r12d
-    jz   .ud
-    mov  ebx, 5
-    mov  dl, 'D'
-.ud:call wd_rletter
-    jmp  .x
-.mid:
-    mov  ebx, 3
-    mov  dl, 'W'
-    call wd_rletter
-    lea  rsi, [rel wd_m_rmid]
-    call sub_puts
-    mov  ebx, 2
-    mov  dl, 'E'
-    call wd_rletter
-.x: pop  r12
-    pop  rbx
-    ret
-wd_rletter:                              ; ebx = direction, dl = its letter
-    push rdx
+    lea  rsi, [rel wd_rose_c]
+    cmp  byte [rel wd_vis], 0
+    je   .t
+    lea  rsi, [rel wd_rose_a]
+.t: mov  r13, rsi                        ; the glyph set (rows follow its tables)
+    mov  r12, [r13 + rax*8 + 48]         ; this row's template
+.c: movzx eax, byte [r12]
+    test eax, eax
+    jz   .x
+    inc  r12
+    cmp  eax, 0x20
+    jae  .p
+    mov  ebx, eax                        ; a slot: 1-6 a letter, 0x11-0x16 an arrow
+    and  ebx, 15
+    dec  ebx                             ; direction 0 N 1 S 2 E 3 W 4 Up 5 Down
+    push rax
     push r8
     push r9
     push r10
     call wd_dest
+    mov  ecx, eax
     pop  r10
     pop  r9
     pop  r8
-    pop  rdx
-    cmp  eax, 1
-    mov  al, dl
-    je   .p
-    mov  al, '.'
-.p: jmp  sub_putc
+    pop  rax
+    shr  eax, 4                          ; 0 letter, 1 arrow
+    shl  eax, 4
+    lea  rdx, [r13 + rax]                ; letters open +0, arrows open +16
+    cmp  ecx, 1
+    je   .o
+    add  rdx, 8                          ; closed: +8
+.o: mov  al, [rdx + rbx]
+.p: call sub_putc
+    jmp  .c
+.x: pop  r13
+    pop  r12
+    pop  rbx
+    ret
 
 ; ── looking ─────────────────────────────────────────────────────────────────
 wd_look_ark:                             ; in the Ark: his look(), then the map
@@ -1476,8 +1520,8 @@ wd_tick:
     or   rax, rdx
     mov  rdx, rax
     sub  rax, [rel wd_hb]
-    shr  rax, 33                         ; 2^33 ticks: about 3 s at 3 GHz
-    jz   .n
+    cmp  rax, [rel wd_beatlen]           ; a beat: 12 s by the machine's timer
+    jb   .n
     mov  [rel wd_hb], rdx
     push rbx
     push rcx
@@ -1510,22 +1554,128 @@ wd_tick:
 
 wd_beat:
     inc  dword [rel wd_ticks]
-    inc  dword [rel wd_dayt]
-    cmp  dword [rel wd_dayt], 90         ; a day: what is left gets tended
-    jb   .p
-    call wd_tendall
-    jmp  wd_newday
-.p: inc  byte [rel wd_pt]                ; prayer every ten beats
-    cmp  byte [rel wd_pt], 10
-    jb   .s
-    mov  byte [rel wd_pt], 0
-    call wd_ritual
-.s: xor  r15d, r15d                      ; each soul
-.l: call wd_soul
+    call hw_rdtsc                        ; Josef: fed twice in 24 hours, busy
+    shl  rdx, 32                         ;   then; otherwise at most one room
+    or   rax, rdx                        ;   change an hour each, at random
+    mov  [rel wd_now], rax
+    sub  rax, [rel wd_feedt]             ; 12 hours since the last feeding
+    cmp  rax, [rel wd_half]
+    jb   .f
+    xor  byte [rel wd_feedno], 1         ; evening, then a new day's morning
+    mov  al, [rel wd_feedno]
+    xor  al, 1
+    call wd_round
+.f: cmp  byte [rel wd_feeding], 0
+    je   .i
+    call wd_active                       ; all fed: the feeding is over
+    cmp  eax, ecx
+    jne  .s
+    mov  byte [rel wd_feeding], 0
+    xor  r15d, r15d
+.e: mov  byte [WS_NT + r15], 0xFF
+    mov  byte [WS_NM + r15], 2
+    call wd_gap
     inc  r15d
+    cmp  r15d, 8
+    jb   .e
+    cmp  byte [rel wd_on], 0
+    je   .s
+    lea  rsi, [rel wd_m_rest]
+    call sub_puts
+    jmp  .s
+.i: inc  word [rel wd_pt]                ; between feedings, a prayer an hour
+    cmp  word [rel wd_pt], 300
+    jb   .s
+    mov  word [rel wd_pt], 0
+    call wd_ritual
+.s: xor  r15d, r15d                      ; each of the household
+.l: cmp  byte [rel wd_feeding], 0
+    je   .id
+    call wd_person
+    jmp  .nx
+.id:call wd_idle
+.nx:inc  r15d
     cmp  r15d, 8
     jb   .l
     ret
+
+; wd_round: al = 1 a new day's morning feeding, 0 the evening's
+wd_round:
+    push rax
+    call wd_tendall
+    pop  rax
+    test al, al
+    jz   .ev
+    call wd_newday
+    jmp  .go
+.ev:call wd_evening
+.go:mov  byte [rel wd_feeding], 1
+    mov  rax, [rel wd_now]
+    mov  [rel wd_feedt], rax
+    ret
+
+; wd_gap: r15d = one of the household → its next room change, an hour and a
+; random part of another from now
+wd_gap:
+    call wd_rand
+    mov  rcx, [rel wd_hour]
+    bsr  rdx, rcx
+    mov  r8, 1
+    mov  cl, dl
+    shl  r8, cl
+    dec  r8
+    and  rax, r8
+    add  rax, [rel wd_hour]
+    add  rax, [rel wd_now]
+    mov  [WS_NNEXT + r15*8], rax
+    ret
+
+wd_rand:                                 ; → rax (xorshift on wd_seed)
+    mov  rax, [rel wd_seed]
+    mov  rdx, rax
+    shl  rdx, 13
+    xor  rax, rdx
+    mov  rdx, rax
+    shr  rdx, 7
+    xor  rax, rdx
+    mov  rdx, rax
+    shl  rdx, 17
+    xor  rax, rdx
+    mov  [rel wd_seed], rax
+    ret
+
+; wd_idle: r15d = one of the household, between feedings: once its hour is up,
+; toward a room it chose at random, one step a beat, until it is in another
+; room; then the next hour
+wd_idle:
+    mov  rax, [rel wd_now]
+    cmp  rax, [WS_NNEXT + r15*8]
+    jb   .x
+    movzx eax, byte [WS_NT + r15]
+    cmp  eax, 0xFF
+    jne  .t
+.r: call wd_rand                         ; a room of the ark at random
+    and  eax, 127
+    cmp  eax, [WD_WA + WA_NROOM]
+    jae  .r
+    mov  [WS_NT + r15], al
+.t: movzx eax, byte [WS_NT + r15]
+    push rax
+    movzx ecx, word [WS_NC + r15*2]
+    call wd_croom
+    pop  rdx
+    cmp  eax, edx
+    jne  .go
+    mov  byte [WS_NT + r15], 0xFF        ; there already: another next time
+    jmp  .x
+.go:mov  byte [rel wd_rchg], 0
+    mov  eax, edx
+    call wd_step
+    cmp  byte [rel wd_rchg], 0
+    je   .x
+    mov  byte [WS_NT + r15], 0xFF
+    call wd_gap
+.x: ret
 
 wd_tendall:                              ; every stall still waiting: the household
     xor  ecx, ecx
@@ -1569,6 +1719,25 @@ wd_newday:
     call wd_active
     call sub_putdec
     lea  rsi, [rel wd_m_dawn3]
+    call sub_puts
+.x: ret
+
+wd_evening:                              ; the second feeding of the day
+    xor  ecx, ecx
+.l: mov  byte [WS_FED + rcx], 0
+    mov  byte [WS_FEDBY + rcx], 0
+    inc  ecx
+    cmp  ecx, 128
+    jb   .l
+    xor  ecx, ecx
+.s: mov  byte [WS_NT + rcx], 0xFF
+    mov  byte [WS_NM + rcx], 0
+    inc  ecx
+    cmp  ecx, 8
+    jb   .s
+    cmp  byte [rel wd_on], 0
+    je   .x
+    lea  rsi, [rel wd_m_eve]
     call sub_puts
 .x: ret
 
@@ -1619,9 +1788,9 @@ wd_ritual:                               ; one of the household prays aloud
     call wd_lit
     mov  r12, rsi                        ; speaker
     mov  r13, rdi                        ; words
-    xor  ebx, ebx                        ; that soul is at prayer now
+    xor  ebx, ebx                        ; that person is at prayer now
 .f: mov  r15d, ebx
-    call wd_soulname
+    call wd_pname
     mov  rdi, r12
 .c: mov  al, [rsi]
     cmp  al, [rdi]
@@ -1651,8 +1820,8 @@ wd_ritual:                               ; one of the household prays aloud
     call wd_wrap
 .x: ret
 
-; wd_soul: r15d = which soul → one step of its day
-wd_soul:
+; wd_person: r15d = which person → one step of its day
+wd_person:
     movzx eax, byte [WS_NT + r15]        ; a target fed already, or emptied
     cmp  eax, 0xFF
     je   .pick
@@ -1701,7 +1870,7 @@ wd_soul:
     jz   .x
     lea  rsi, [rel wd_m_room]
     call sub_puts
-    call wd_soulname
+    call wd_pname
     call sub_puts
     lea  rsi, [rel wd_m_gath]
     call sub_puts
@@ -1731,7 +1900,7 @@ wd_soul:
     jz   .x
     lea  rsi, [rel wd_m_room]
     call sub_puts
-    call wd_soulname
+    call wd_pname
     call sub_puts
     lea  rsi, [rel wd_m_lays]
     call sub_puts
@@ -1753,7 +1922,7 @@ wd_soul:
     jmp  sub_puts
 .x: ret
 
-wd_soulname:                             ; r15d → rsi = its name
+wd_pname:                             ; r15d → rsi = its name
     mov  eax, r15d
     shl  eax, 4
     mov  rsi, [WD_WA + WA_NPC]
@@ -1774,7 +1943,7 @@ wd_heard:                                ; eax = room → ZF = 0 if you are in i
 .no:xor  eax, eax                        ; ZF = 1
     ret
 
-; wd_pickstall: r15d = soul → eax = an unfed stall nobody else goes to: its
+; wd_pickstall: r15d = person → eax = an unfed stall nobody else goes to: its
 ; own story first, then any (0xFF: none)
 wd_pickstall:
     push rbx
@@ -1819,7 +1988,7 @@ wd_pickstall:
     pop  rbx
     ret
 
-; wd_step: r15d = soul, eax = the room it is going to → one cell nearer
+; wd_step: r15d = person, eax = the room it is going to → one cell nearer
 ; (a search over the cells of the stories, Up and Down by the ladders)
 wd_step:
     push rbx
@@ -1875,12 +2044,13 @@ wd_step:
     mov  r13d, eax                       ; new room
     cmp  r12d, r13d
     je   .none
+    mov  byte [rel wd_rchg], 1           ; another room
     mov  eax, r13d
     call wd_heard
     jz   .lv
     lea  rsi, [rel wd_m_room]
     call sub_puts
-    call wd_soulname
+    call wd_pname
     call sub_puts
     lea  rsi, [rel wd_m_arr]
     call sub_puts
@@ -1890,7 +2060,7 @@ wd_step:
     jz   .none
     lea  rsi, [rel wd_m_room]
     call sub_puts
-    call wd_soulname
+    call wd_pname
     call sub_puts
     lea  rsi, [rel wd_m_left]
     call sub_puts
@@ -2198,7 +2368,7 @@ wd_who:                                  ; the household report
 .l: lea  rsi, [rel wd_m_star]
     call sub_puts
     mov  r15d, ebx
-    call wd_soulname
+    call wd_pname
     call sub_puts
     lea  rsi, [rel wd_m_tend]
     cmp  byte [WS_NM + rbx], 0
@@ -2266,8 +2436,13 @@ wd_status:
     ret
 
 wd_nextday:
-    call wd_tendall
-    jmp  wd_newday
+    call hw_rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    mov  [rel wd_now], rax
+    mov  byte [rel wd_feedno], 0
+    mov  al, 1
+    jmp  wd_round
 
 ; next phase (his advance_phase); al = a phase to go to, or 0xFF for the next
 wd_phase_to:
@@ -2415,6 +2590,317 @@ wd_seen:
     ret
 
 
+; ── visitors: the world as hdgl://world, on every link (synesthesia) ────────
+; Josef: "Traditional telnet users can enter world and talk to rfOS users",
+; "world at telnet is hosted over hdgl:// by the rfOS golden-dome fabric +
+; zchg hole. synesthesia." A request is a sealed say frame on any channel
+; say opens (sound or cable): "Q hdgl://world <visitor> <line>". The world
+; runs that line as that visitor (a player of their own: place, arms, map
+; on or off), catches what it prints, and answers in "A i/m" parts on the
+; channel say picks. A visitor shows on everyone's map; this machine's own
+; player shows on the visitor's. Visitors get the links once an hour.
+WV_N        equ 16
+WV_SZ       equ 32                       ; id dd, z x y mapoff, carry 6, ad tsc dq, seen dq
+WV_TAB      equ WD_ST + 768
+
+; wd_hourcal: the timestamp counter's ticks in an hour, from the machine's
+; timer (64 ms of it)
+wd_hourcal:
+    cmp  qword [rel wd_hour], 0
+    jne  .x
+    push rcx
+    call hw_rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    push rax
+    mov  ecx, 64
+    call xh_delay_ms
+    call hw_rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    pop  rcx
+    sub  rax, rcx
+    mov  rcx, rax
+    imul rcx, rcx, 375                   ; 64 ms × 187.5 = 12 s: a beat
+    shr  rcx, 1
+    mov  [rel wd_beatlen], rcx
+    mov  rcx, rax
+    imul rcx, rcx, 675000                ; 64 ms × 675000 = 12 hours
+    mov  [rel wd_half], rcx
+    imul rax, rax, 56250                 ; 64 ms × 56250 = an hour
+    mov  [rel wd_hour], rax
+    pop  rcx
+.x: ret
+
+; wd_visit: rsi = "<visitor> <line>" (io_catch on: what is printed is the
+; answer)
+wd_visit:
+    push rbx
+    push r12
+    push r13
+    call wd_ark_load
+    call wd_hourcal
+    call wd_hexarg_here                  ; eax = visitor
+    or   eax, 0x80000000                 ; (a visitor's id on the map)
+    mov  r13d, eax
+    mov  r12, rsi                        ; the line
+    xor  ebx, ebx                        ; its row, or a new one
+.f: mov  rdx, rbx
+    shl  rdx, 5
+    cmp  [WV_TAB + rdx], r13d
+    je   .have
+    inc  ebx
+    cmp  ebx, WV_N
+    jb   .f
+    xor  ebx, ebx
+.e: mov  rdx, rbx
+    shl  rdx, 5
+    cmp  dword [WV_TAB + rdx], 0
+    je   .new
+    inc  ebx
+    cmp  ebx, WV_N
+    jb   .e
+    lea  rsi, [rel wd_m_vfull]
+    call sub_puts
+    jmp  .x
+.new:
+    lea  rdi, [WV_TAB + rdx]
+    xor  eax, eax
+    mov  ecx, WV_SZ
+    rep  stosb
+    mov  [WV_TAB + rdx], r13d
+    mov  byte [WV_TAB + rdx + 5], 3      ; where everyone comes in
+    mov  byte [WV_TAB + rdx + 6], 3
+    mov  byte [rel wd_vnew], 1
+.have:
+    mov  r8, rbx
+    shl  r8, 5
+    lea  r8, [WV_TAB + r8]               ; the visitor's row
+    mov  [rel wd_vrow], r8
+    ; this machine's player aside, the visitor's in
+    lea  rdi, [rel wd_self]
+    mov  al, [rel wd_z]
+    mov  [rdi], al
+    mov  al, [rel wd_x]
+    mov  [rdi + 1], al
+    mov  al, [rel wd_y]
+    mov  [rdi + 2], al
+    mov  al, [rel wd_mapoff]
+    mov  [rdi + 3], al
+    mov  eax, [rel wd_carry]
+    mov  [rdi + 4], eax
+    mov  ax, [rel wd_carry + 4]
+    mov  [rdi + 8], ax
+    mov  al, [rel wd_on]
+    mov  [rdi + 10], al
+    mov  al, [rel wd_placed]
+    mov  [rdi + 11], al
+    mov  al, [r8 + 4]
+    mov  [rel wd_z], al
+    mov  al, [r8 + 5]
+    mov  [rel wd_x], al
+    mov  al, [r8 + 6]
+    mov  [rel wd_y], al
+    mov  al, [r8 + 7]
+    mov  [rel wd_mapoff], al
+    mov  eax, [r8 + 8]
+    mov  [rel wd_carry], eax
+    mov  ax, [r8 + 12]
+    mov  [rel wd_carry + 4], ax
+    mov  byte [rel wd_on], 1
+    mov  byte [rel wd_placed], 1
+    mov  byte [rel wd_vis], 1
+    call wd_selfmark                     ; this machine's player on the map
+    call hw_rdtsc                        ; the links, hourly
+    shl  rdx, 32
+    or   rax, rdx
+    mov  rcx, rax
+    cmp  qword [r8 + 16], 0              ; (none yet: the first answer has them)
+    je   .ad
+    sub  rax, [r8 + 16]
+    cmp  rax, [rel wd_hour]
+    jb   .run
+.ad:mov  [r8 + 16], rcx
+    lea  rsi, [rel wd_m_ad]
+    call sub_puts
+.run:
+    cmp  byte [rel wd_vnew], 0
+    je   .line
+    mov  byte [rel wd_vnew], 0
+    lea  rsi, [rel wd_m_vwel]
+    call sub_puts
+    lea  rsi, [rel wd_m_in]
+    call sub_puts
+    lea  rsi, [rel wd_m_in_ark]
+    cmp  byte [rel wd_ark], 0
+    je   .lk
+    call sub_puts
+.lk:mov  rsi, r12
+    cmp  byte [rsi], 0                   ; nothing typed: a look
+    jne  .line
+    call wd_look
+    jmp  .back
+.line:
+    mov  rsi, r12
+    call wd_line
+    cmp  byte [rel wd_on], 0             ; quit: the visitor's row is free
+    jne  .back
+    mov  r8, [rel wd_vrow]
+    mov  dword [r8], 0
+.back:
+    mov  r8, [rel wd_vrow]
+    cmp  dword [r8], 0
+    je   .rs
+    mov  al, [rel wd_z]
+    mov  [r8 + 4], al
+    mov  al, [rel wd_x]
+    mov  [r8 + 5], al
+    mov  al, [rel wd_y]
+    mov  [r8 + 6], al
+    mov  al, [rel wd_mapoff]
+    mov  [r8 + 7], al
+    mov  eax, [rel wd_carry]
+    mov  [r8 + 8], eax
+    mov  ax, [rel wd_carry + 4]
+    mov  [r8 + 12], ax
+.rs:call wd_selfunmark
+    mov  byte [rel wd_vis], 0
+    lea  rdi, [rel wd_self]              ; this machine's player back
+    mov  al, [rdi]
+    mov  [rel wd_z], al
+    mov  al, [rdi + 1]
+    mov  [rel wd_x], al
+    mov  al, [rdi + 2]
+    mov  [rel wd_y], al
+    mov  al, [rdi + 3]
+    mov  [rel wd_mapoff], al
+    mov  eax, [rdi + 4]
+    mov  [rel wd_carry], eax
+    mov  ax, [rdi + 8]
+    mov  [rel wd_carry + 4], ax
+    mov  al, [rdi + 10]
+    mov  [rel wd_on], al
+    mov  al, [rdi + 11]
+    mov  [rel wd_placed], al
+    test al, al                          ; (a prompt only if we are in it)
+    jz   .x
+    cmp  byte [rel wd_on], 0
+    je   .x
+    lea  rax, [rel wd_prompt]
+    mov  [rel sub_prompt], rax
+.x: mov  r8, [rel wd_vrow]               ; where the visitor stands, for the map
+    call wd_vmark
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+wd_hexarg_here:                          ; rsi at a hex word → eax, rsi past it
+.s: cmp  byte [rsi], ' '
+    jne  .h
+    inc  rsi
+    jmp  .s
+.h: xor  eax, eax
+.d: movzx ecx, byte [rsi]
+    sub  ecx, '0'
+    cmp  ecx, 10
+    jb   .a
+    movzx ecx, byte [rsi]
+    or   ecx, 0x20
+    sub  ecx, 'a'
+    cmp  ecx, 6
+    jae  .e
+    add  ecx, 10
+.a: shl  eax, 4
+    or   eax, ecx
+    inc  rsi
+    jmp  .d
+.e: cmp  byte [rsi], ' '
+    jne  .x
+    inc  rsi
+.x: ret
+
+; the others' table (WS_OTH): this machine's player while a visitor is served
+wd_selfmark:
+    push rbx
+    xor  ebx, ebx
+.f: cmp  dword [WS_OTH + rbx*8], 0
+    je   .p
+    inc  ebx
+    cmp  ebx, 16
+    jb   .f
+    jmp  .x
+.p: mov  dword [WS_OTH + rbx*8], 1       ; id 1: this machine
+    mov  al, [rel wd_self]
+    mov  [WS_OTH + rbx*8 + 4], al
+    mov  al, [rel wd_self + 1]
+    mov  [WS_OTH + rbx*8 + 5], al
+    mov  al, [rel wd_self + 2]
+    mov  [WS_OTH + rbx*8 + 6], al
+    cmp  byte [rel wd_self + 11], 0      ; not in the world: not shown
+    jne  .x
+    mov  dword [WS_OTH + rbx*8], 0
+.x: pop  rbx
+    ret
+wd_selfunmark:
+    push rbx
+    xor  ebx, ebx
+.f: cmp  dword [WS_OTH + rbx*8], 1
+    jne  .n
+    mov  dword [WS_OTH + rbx*8], 0
+.n: inc  ebx
+    cmp  ebx, 16
+    jb   .f
+    pop  rbx
+    ret
+; wd_vmark: r8 = a visitor's row → its place in the others' table (or out)
+wd_vmark:
+    push rbx
+    mov  eax, [r8]
+    xor  ebx, ebx
+.f: mov  ecx, [WS_OTH + rbx*8]
+    test ecx, ecx
+    jz   .n
+    test ecx, 0x80000000                 ; a visitor's row
+    jz   .n
+    cmp  ecx, eax
+    je   .s
+    push rax                             ; one no longer here
+    mov  rdx, rcx
+    xor  ecx, ecx
+.v: mov  r9, rcx
+    shl  r9, 5
+    cmp  [WV_TAB + r9], edx
+    je   .k
+    inc  ecx
+    cmp  ecx, WV_N
+    jb   .v
+    mov  dword [WS_OTH + rbx*8], 0
+.k: pop  rax
+.n: inc  ebx
+    cmp  ebx, 16
+    jb   .f
+    test eax, eax                        ; a new one
+    jz   .x
+    xor  ebx, ebx
+.e: cmp  dword [WS_OTH + rbx*8], 0
+    je   .s
+    inc  ebx
+    cmp  ebx, 16
+    jb   .e
+    jmp  .x
+.s: test eax, eax
+    jz   .x
+    mov  [WS_OTH + rbx*8], eax
+    mov  al, [r8 + 4]
+    mov  [WS_OTH + rbx*8 + 4], al
+    mov  al, [r8 + 5]
+    mov  [WS_OTH + rbx*8 + 5], al
+    mov  al, [r8 + 6]
+    mov  [WS_OTH + rbx*8 + 6], al
+.x: pop  rbx
+    ret
+
 section .rodata
 wd_prompt:   db "world> ",0
 wd_strands:  dq wd_s0, wd_s1, wd_s2, wd_s3, wd_s4, wd_s5, wd_s6, wd_s7
@@ -2448,17 +2934,40 @@ wd_m_help_ark:db "The Ark: gather [auto|<store>], feed, pray, who, stores, statu
 wd_m_in_ark: db "East of octacube-3 stands the ark of gopher wood (Genesis 6:14), its door open in its side. Up and Down climb its stories.",10,0
 wd_m_xark:   db " E(the ark's door)",0
 wd_m_shut:   db "Genesis 7:16 -- And the LORD shut him in. The door in the side of the ark cannot be opened.",10,0
+wd_m_vfull:  db "The world holds 16 visitors at once; come back in a little while.",10,0
+wd_m_vwel:   db "Welcome to rfOS's world, carried to you over hdgl:// by the fabric.",10,0
+wd_m_vsays:  db "[visitor ",0
+wd_m_yousay: db "You say (on every link rfOS has): ",0
+wd_m_ad:     db "-- rfOS, a whole computer from power-on to the radio: https://github.com/stealthmachines/HDGL-Substrate-RF and https://zchg.org/t/stealthmachines-hdgl-substrate-rf-a-whole-computer-from-power-on-to-the-radio/1314/1",10,0
 wd_m_noway:  db "No way leads there from here (Up and Down are at the ladder, ^ on the map).",10,0
 wd_m_mapoff: db "The map and compass rose are off ('map on' brings them back).",10,0
 wd_m_lvl:    db "-- ",0
 wd_m_ground: db "the lattice",0
 wd_m_ind:    db "   ",0
-wd_m_key:    db "   @ you  1-9 others  h household  o waiting  . fed  _ empty  = passage  ^ ladder  D door  W window",10,0
+wd_m_key:    db "   @ you  1-9 others  N S H J Noah Shem Ham Japheth (n s h j their wives)",10
+             db "   o waiting  . fed  _ empty  = passage  ^ ladder  D door  W window",10,0
 wd_m_keyg:   db "   @ you  1-9 others  . a place  > the ark's door (east)",10,0
-wd_m_rsp:    db "     ",0
-wd_m_r2:     db "  ",0
-wd_m_r4:     db "     ",0
-wd_m_rmid:   db " + ",0
+; the rose: letters open (N S E W U D) / closed, arrows open / closed, then
+; five row templates; slot bytes 1-6 a direction's letter, 0x11-0x16 its arrow
+wd_initials: db "NnSsHhJj"                ; Noah, his wife, Shem, ..., Japheth's wife
+wd_rose_c:   db "NSEWUD",0,0, 0xFA,0xFA,0xFA,0xFA,0xFA,0xFA,0,0
+             db 0x1E,0x1F,0x10,0x11,0x1E,0x1F,0,0, 0xC4,0xC4,0xC4,0xC4,0xFA,0xFA,0,0
+             db 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0
+             dq wd_rc0, wd_rc1, wd_rc2, wd_rc3, wd_rc4
+wd_rc0:      db "            ",0x01,0
+wd_rc1:      db "         ",0xDA,0xC4,0xC4,0x11,0xC4,0xC4,0xBF,"     ",0x15," up",0
+wd_rc2:      db "       ",0x04," ",0x14,0xC4,0xC4,0xC5,0xC4,0xC4,0x13," ",0x03,0
+wd_rc3:      db "         ",0xC0,0xC4,0xC4,0x12,0xC4,0xC4,0xD9,"     ",0x16," down",0
+wd_rc4:      db "            ",0x02,0
+wd_rose_a:   db "NSEWUD",0,0, "......",0,0
+             db "^v><^v",0,0, "----..",0,0
+             db 0,0,0,0,0,0,0,0, 0,0,0,0,0,0,0,0
+             dq wd_ra0, wd_ra1, wd_ra2, wd_ra3, wd_ra4
+wd_ra0:      db "            ",0x01,0
+wd_ra1:      db "         .--",0x11,"--.     ",0x15," up",0
+wd_ra2:      db "       ",0x04," ",0x14,"--+--",0x13," ",0x03,0
+wd_ra3:      db "         '--",0x12,"--'     ",0x16," down",0
+wd_ra4:      db "            ",0x02,0
 wd_m_eq:     db 10,"=== ",0
 wd_m_eq2:    db " ===",10,0
 wd_m_story:  db "Story: ",0
@@ -2485,6 +2994,8 @@ wd_m_crea:   db "Creatures present: ",0
 wd_m_mf:     db "the male and the female ",0
 wd_m_f1:     db "one ",0
 wd_m_stores: db "Stores available: grass_and_herbs, corn_and_barley, green_herb, figs_and_raisins, oil_and_honey, bread_and_milk ['stores' or 'gather <type>']",10,0
+wd_m_eve:    db "[Ark] Evening: Noah's household goes again to the stores for the second feeding of the day.",10,0
+wd_m_rest:   db "[Ark] Every stall is fed. Noah's household rests now, and moves about slowly until the next feeding.",10,0
 wd_m_dawn:   db "[Ark] Day ",0
 wd_m_dawn2:  db " dawns inside the ark. Noah and his household rise to gather provisions and tend all ",0
 wd_m_dawn3:  db " active stalls (Genesis 6:21, 8:22).",10,0
@@ -2519,7 +3030,7 @@ wd_m_prog2:  db " stalls fed]",10,0
 wd_m_bow:    db "You bow in prayer (",0
 wd_m_bow2:   db "'s watch): ",34,0
 wd_m_bow3:   db 34,10,0
-wd_m_whoh:   db "=== Noah's Household (8 souls | Day ",0
+wd_m_whoh:   db "=== Noah's Household (Day ",0
 wd_m_whoh2:  db ") ===",10,0
 wd_m_star:   db " * ",0
 wd_m_fedt:   db " | Fed today: ",0
@@ -2597,7 +3108,7 @@ wd_cover:    resb 1
 wd_ravenf:   resb 1
 wd_dovef:    resb 1
 wd_phase:    resb 1
-wd_pt:       resb 1
+wd_pt:       resw 1
 wd_carry:    resb 6
 alignb 8
 wd_day:      resd 1
@@ -2608,5 +3119,18 @@ wd_pidx:     resd 1
 wd_hb:       resq 1
 wd_tp:       resq 1
 wd_bcn:      resb 8
+wd_hour:     resq 1
+wd_half:     resq 1
+wd_now:      resq 1
+wd_feedt:    resq 1
+wd_seed:     resq 1
+wd_feeding:  resb 1
+wd_feedno:   resb 1
+wd_rchg:     resb 1
+wd_beatlen:  resq 1
+wd_vrow:     resq 1
+wd_self:     resb 12
+wd_vis:      resb 1
+wd_vnew:     resb 1
 
 section .text

@@ -153,8 +153,11 @@ tf_phys:
     test ah, 0x20
     jnz  .m
     cmp  al, 0x46                        ; Scroll Lock down: leave the face
-    jne  .k
-    mov  byte [rel tf_stop], 1
+    je   .sl
+    cmp  al, 0x58                        ; F12 down: leave it, and the console's
+    jne  .k                              ;   picture
+    mov  byte [rel tf_f12], 1
+.sl:mov  byte [rel tf_stop], 1
     ret
 .k: cmp  al, 0xC6                        ; its release: dropped
     je   .x
@@ -1084,35 +1087,44 @@ view_cmd:
 .w: cmp  dword [rsi], 'cons'
     je   .con
     cmp  dword [rsi], 'temp'
-    je   .tem
-    cmp  dword [rsi], 'rfos'             ; the face, whichever OS it runs
-    je   .tem
-    cmp  byte [0x4F0], TF_VIEW_ROWS      ; no word: the next picture
-    je   .con
-.tem:
-    cmp  byte [rel vx_alive], 0
-    je   .none
-    call tf_view_on
-    call tf_view
-    lea  rsi, [rel vw_m_tem]
+    je   fp_tem
+    cmp  dword [rsi], 'rfos'             ; a mutable rfOS: "rfos [n]"
+    je   .rf
+    jmp  fp_next                         ; no word: the next picture (F12)
+.rf:add  rsi, 4
+    call ff_word
+    xor  ecx, ecx
+.rd:movzx eax, byte [rsi]
+    sub  eax, '0'
+    cmp  eax, 9
+    ja   .rn
+    imul ecx, ecx, 10
+    add  ecx, eax
+    inc  rsi
+    jmp  .rd
+.rn:test ecx, ecx
+    jnz  .rk
+    inc  ecx
+.rk:cmp  ecx, [rel fp_n]
+    ja   .rno
+    call fp_save
+    call fp_load
+    jmp  fp_say
+.rno:
+    lea  rsi, [rel vw_m_nrf]
     jmp  sub_puts
 .con:
-    cmp  byte [0x4F0], TF_VIEW_ROWS
-    jne  .c1
-    call tf_view_off                     ; the face's rows cleared, the console
-    mov  edi, 0xB8000                    ;   gets the whole screen
-    mov  eax, [0x4F8]
-    mov  ecx, TF_VIEW_ROWS * 80 / 2
-    rep  stosd
-.c1:lea  rsi, [rel vw_m_con]
-    jmp  sub_puts
-.none:
-    lea  rsi, [rel vw_m_none]
-    jmp  sub_puts
+    cmp  byte [0x4F0], TF_VIEW_ROWS      ; from TempleOS: page 0 as it was
+    je   .c0
+    call fp_save
+.c0:xor  ecx, ecx
+    call fp_load
+    jmp  fp_say
 
-vw_m_con:  db "[view] the console (F12: the next face)",10,0
-vw_m_tem:  db "[view] TempleOS above, the console below (F12: the console)",10,0
-vw_m_none: db "[view] the console; no face with a screen is running ('moire templeos' starts one)",10,0
+vw_m_con:  db "[view] immutable rfOS (F12: the next face)",10,0
+vw_m_tem:  db "[view] TempleOS above, the console below (F12: immutable rfOS)",10,0
+vw_m_none: db "[view] immutable rfOS; no other face is open ('moire rfos' or 'moire templeos' opens one)",10,0
+vw_m_nrf:  db "[view] no such mutable rfOS ('moire rfos new' opens one)",10,0
 
 ; one status line per command; the whole report only for 'screen'
 tf_status:

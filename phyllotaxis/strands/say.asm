@@ -232,7 +232,21 @@ say_rx:
     jne  .ow
     call wd_seen
     jmp  .done
-.ow:
+.ow:cmp  byte [rel tn_loop], 0           ; a visitor's line for the world, on
+    jne  .ow2                            ;   whichever link it came: answered
+    lea  rsi, [rel say_plain + 1]        ;   on the link say picks
+    lea  rdi, [rel say_m_qw]
+    mov  ecx, say_m_qwl
+    repe cmpsb
+    jne  .ow2
+    lea  rsi, [rel say_plain + 1]
+    lea  rdi, [rel tn_req]
+    mov  ecx, SAY_MAX + 2
+    rep  movsb
+    lea  rsi, [rel tn_req]
+    call tn_answer
+    jmp  .done
+.ow2:
 %endif
 %endif
     cmp  byte [rel say_quiet], 0
@@ -447,6 +461,8 @@ say_m_pub:   db "[say] no secret set yet: the key comes from the link's public s
 say_m_key:   db "[say] secret set (the other end needs the same one)",10,0
 say_m_sending: db "[say] sealed as message #",0
 say_m_from:  db "[say] ",0
+say_m_qw:    db "Q hdgl://world "          ; a visitor's line for the world
+say_m_qwl   equ $ - say_m_qw
 say_m_num:   db " #",0
 say_m_col:   db ": ",0
 say_m_bad:   db "[say] a frame arrived whose seal does not open (another secret, or damaged on the way): dropped",10,0
