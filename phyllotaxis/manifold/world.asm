@@ -472,6 +472,7 @@ wd_inv:
     jmp  sub_puts
 
 wd_talk:                                 ; rsi = "talk <words>" → say <words>
+    call wd_listen
     add  rsi, 4
     lea  rdi, [rel wd_say]
     mov  dword [rdi], 'say '
@@ -565,6 +566,9 @@ WS_NT       equ WD_ST + 416              ; per person: the stall it goes to (FF 
 WS_NM       equ WD_ST + 424              ; per person: 0 tending, 1 prayer
 WS_NFED     equ WD_ST + 432              ; per person: stalls fed today
 WS_NNEXT    equ WD_ST + 448              ; per person: its next room change (tsc)
+WS_NFOL     equ WD_ST + 1536             ; per person: keeps with whoever spoke until (tsc)
+WS_NLEAD    equ WD_ST + 1600             ; per person: 0 this console's player, 1 a visitor
+WS_NFR      equ WD_ST + 1608             ; per person: the room a visitor spoke in
 WS_OTH      equ WD_ST + 512              ; other rfOS users: 16 × (id dd, z x y, age)
 WD_CELLS    equ 525
 WD_DOOR     equ 150                      ; cell of the door chamber
@@ -593,9 +597,9 @@ wd_ark_load:
     jne  .x
     mov  byte [rel wd_ark_tried], 1
     push rdi
-    mov  edi, WS_OTH                     ; nobody seen yet, no visitors
-    xor  eax, eax
-    mov  ecx, 768 / 4
+    mov  edi, WS_OTH                     ; nobody seen yet, no visitors, nobody
+    xor  eax, eax                        ;   keeping with anyone
+    mov  ecx, 1152 / 4
     rep  stosd
     mov  eax, WORLD_LBA
     mov  ecx, WORLD_SEC
@@ -1648,6 +1652,24 @@ wd_rand:                                 ; → rax (xorshift on wd_seed)
 ; toward a room it chose at random, one step a beat, until it is in another
 ; room; then the next hour
 wd_idle:
+    mov  rax, [rel wd_now]               ; spoken to: keeps with the speaker for
+    cmp  rax, [WS_NFOL + r15*8]          ;   the hour, a step each beat
+    jae  .slow
+    movzx eax, byte [WS_NFR + r15]
+    cmp  byte [WS_NLEAD + r15], 0
+    jne  .fl
+    call wd_myroom
+.fl:cmp  eax, 0xFF
+    je   .slow
+    push rax
+    movzx ecx, word [WS_NC + r15*2]
+    call wd_croom
+    pop  rdx
+    cmp  eax, edx
+    je   .x
+    mov  eax, edx
+    jmp  wd_step
+.slow:
     mov  rax, [rel wd_now]
     cmp  rax, [WS_NNEXT + r15*8]
     jb   .x
@@ -1921,6 +1943,41 @@ wd_person:
     lea  rsi, [rel wd_m_g621]
     jmp  sub_puts
 .x: ret
+
+; wd_listen: talking in a room of the Ark: everyone of the household there
+; turns to the speaker and keeps with them for the hour (Josef: "otherwise
+; they move quite slow unless interacted with")
+wd_listen:
+    push rsi
+    push rbx
+    push r15
+    call wd_myroom
+    cmp  eax, 0xFF
+    je   .x
+    mov  ebx, eax
+    xor  r15d, r15d
+.l: movzx ecx, word [WS_NC + r15*2]
+    call wd_croom
+    cmp  eax, ebx
+    jne  .n
+    mov  rax, [rel wd_now]
+    add  rax, [rel wd_hour]
+    mov  [WS_NFOL + r15*8], rax
+    mov  al, [rel wd_vis]
+    mov  [WS_NLEAD + r15], al
+    mov  [WS_NFR + r15], bl
+    call wd_pname
+    call sub_puts
+    lea  rsi, [rel wd_m_listen]
+    call sub_puts
+.n: inc  r15d
+    cmp  r15d, 8
+    jb   .l
+.x: pop  r15
+    pop  rbx
+    pop  rsi
+    ret
+wd_m_listen: db " turns to listen, and keeps with you for the hour.",10,0
 
 wd_pname:                             ; r15d → rsi = its name
     mov  eax, r15d
