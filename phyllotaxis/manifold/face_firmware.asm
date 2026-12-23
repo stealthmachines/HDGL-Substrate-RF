@@ -493,12 +493,14 @@ tf_cmd:
     add  rsi, 4
     jmp  .sp
 .w1:cmp  dword [rsi], 'both'             ; "both": gateless, and the gate beside
-    jne  .w1b                            ;   it on the same ISO (face_holyc.asm)
+    jne  .w1g                            ;   it on the same ISO (face_holyc.asm)
     mov  byte [rel tf_both], 1
-    mov  dword [rsi], 'gate'
-.w1b:
+    jmp  .w1b
+.w1g:
     cmp  dword [rsi], 'gate'             ; "gateless": a fresh face, stepped by
     jne  .w1n                            ;   rfOS itself (face_gateless.asm), no VT-x
+    mov  byte [rel tf_both], 0
+.w1b:
     mov  r13d, 1
     mov  byte [rel tf_gxreq], 1
 .w1s:inc  rsi
@@ -510,6 +512,7 @@ tf_cmd:
 .w1n:
     cmp  word [rsi], 'ne'                ; "new": a fresh face even if one is kept
     jne  .w2
+    mov  byte [rel tf_both], 0
     cmp  byte [rsi + 2], 'w'
     jne  .w2
     mov  r13d, 1
@@ -838,7 +841,6 @@ tf_cmd:
     call gx_say                          ; where it is, and why it stopped if it did
     call gx_close
     mov  byte [rel tf_gxreq], 0
-    mov  byte [rel tf_both], 0
 .rpv:
     call vx_close
     mov  byte [rel tf_mode], 0

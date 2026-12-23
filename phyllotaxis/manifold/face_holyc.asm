@@ -483,6 +483,8 @@ hz_lsrow:
 ; gate takes the same ISO's bytes as they are (as `let`): each turn of the
 ; face, HZ_BTURN more gate words. TempleOS's screen shows on rows 0..11, the
 ; gate's glyphs on rows 12..21, wrapping in place, row 22 their status.
+; Each full page is held (1 s) so every glyph is seen; the face waits with
+; it, one clock. `moire templeos` resumes both, as it resumes the face.
 HZ_BTURN    equ 200                      ; gate words a turn of the face
 HZ_BROW     equ 12
 HZ_BROWS    equ 10
@@ -490,7 +492,7 @@ hz_bopen:
     mov  qword [rel hz_lpg], -1
     mov  dword [rel hz_lpsz], 80 * HZ_BROWS
     mov  qword [rel hz_lscr], 0xB8000 + HZ_BROW * 160
-    mov  dword [rel hz_lhold], 0         ; no holding: the face goes on
+    mov  dword [rel hz_lhold], HZ_LHOLD  ; each page held, the face with it
     mov  qword [rel hz_lpos], 0
     mov  qword [rel hz_lsteps], 0
     mov  byte [rel hz_ldone], 0
