@@ -205,6 +205,9 @@ hz_let:
     mov  dword [rel hz_lpsz], HZ_LPAGE   ; the whole screen but its last rows
     mov  qword [rel hz_lscr], 0xB8000
     mov  qword [rel hz_lsteps], 0
+    mov  qword [rel hz_lzn_n], 0         ; 𝓛ᵢ(z) from n = 0
+    mov  qword [rel hz_lzp], 1
+    fninit
     mov  byte [rel hz_lcells], 0
     mov  dword [rel hz_lhold], HZ_LHOLD
     cmp  dword [rsi], 'hold'
@@ -451,10 +454,11 @@ hz_lturn:
     jnz  .dd
 .dp:lodsb
     test al, al
-    jz   .h
+    jz   .lz
     mov  [rdi], al
     add  rdi, 2
     jmp  .dp
+.lz:call hz_lzshow                       ; 𝓛ᵢ(z) at this n, on the same row
 .h: mov  ecx, [rel hz_lhold]
     test ecx, ecx
     jz   .cl
@@ -469,6 +473,249 @@ hz_lturn:
     pop  rdx
     pop  rcx
     pop  rax
+    ret
+
+; ── 𝓛ᵢ(z) beside the run ───────────────────────────────────────────────────
+; 𝓛ᵢ(z) = Ω^(−1/Ω)·√(Fₙ·Pₙ·2ⁿ)·(1+z)ⁿ + 1_eff·e^(iπΛ_φ(r)), from Josef's
+; "The 5th Element: Aether" (forum 1063): Ω ≡ φ, Λ_φ(r) = log_Ω(r·log_Ω 2)
+; − 1/(2Ω), 1_eff = 1 + δ. Not defined there, chosen here (change freely):
+; n = the PRINTs so far (each zero is one), Fₙ the nth Fibonacci, Pₙ the nth
+; prime, r = the printed cell's value aφ + b, z = 0, δ = 0.005. The first term
+; is shown as m·10^E (its log taken, Fₙ by Binet); r ≤ 0 leaves Λ_φ at the
+; zero state (log of 0), shown as such, not as a fault.
+hz_lzn:                                  ; one more n: Pₙ, r
+    push rax
+    push rcx
+    push rdx
+    push r8
+    inc  qword [rel hz_lzn_n]
+    mov  rcx, [rel hz_lzp]               ; the next prime after Pₙ₋₁
+.np:inc  rcx
+    cmp  rcx, 2
+    jbe  .pf
+    mov  r8, 2
+.tr:mov  rax, r8
+    imul rax, rax
+    cmp  rax, rcx
+    ja   .pf
+    mov  rax, rcx
+    xor  edx, edx
+    div  r8
+    test rdx, rdx
+    jz   .np
+    inc  r8
+    jmp  .tr
+.pf:mov  [rel hz_lzp], rcx
+    fild qword [r12 + HZ_B]              ; r = aφ + b (low 64 bits each)
+    fild qword [r12]
+    fmul qword [rel hz_c_phi]
+    faddp
+    fstp qword [rel hz_lzr]
+    pop  r8
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+
+; hz_lzshow: rdi = where on the status row → "  L n=… T1=m.mmme+E T2=…"
+hz_lzshow:
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    cmp  qword [rel hz_lzn_n], 0
+    je   .x
+    lea  rsi, [rel hz_m_lz1]
+    call hz_lsput
+    mov  rax, [rel hz_lzn_n]
+    call hz_lsdec
+    lea  rsi, [rel hz_m_lz2]
+    call hz_lsput
+    ; log10 T1 = −(1/Ω)·log10 Ω + ½·(n·log10 Ω − log10 √5 + log10 Pₙ + n·log10 2)
+    fild qword [rel hz_lzn_n]
+    fld  st0
+    fmul qword [rel hz_c_l10phi]         ; n·log10 Ω
+    fxch
+    fmul qword [rel hz_c_l102]           ; n·log10 2
+    faddp
+    fsub qword [rel hz_c_l10s5]
+    fldlg2
+    fild qword [rel hz_lzp]
+    fyl2x                                ; log10 Pₙ
+    faddp
+    fmul qword [rel hz_c_half]
+    fsub qword [rel hz_c_l10k]           ; (1/Ω)·log10 Ω
+    fld  st0                             ; L, L
+    fstcw [rel hz_lzcw]
+    mov  ax, [rel hz_lzcw]
+    and  ax, ~0x0C00
+    or   ax, 0x0400                      ; round down: E = floor(L)
+    mov  [rel hz_lzcw2], ax
+    fldcw [rel hz_lzcw2]
+    frndint
+    fldcw [rel hz_lzcw]
+    fld  st0
+    fistp qword [rel hz_lzE]             ; E
+    fsubp                                ; L − E in [0, 1)
+    fldl2t
+    fmulp                                ; (L − E)·log2 10, below 3.33
+    fld  st0
+    frndint                              ; whole and fraction for f2xm1
+    fsub st1, st0
+    fxch
+    f2xm1
+    fld1
+    faddp
+    fscale                               ; m = 10^(L−E)
+    fstp st1
+    fmul qword [rel hz_c_k1000]
+    fistp qword [rel hz_lzm]             ; m·1000
+    mov  rax, [rel hz_lzm]
+    xor  edx, edx
+    mov  ecx, 1000
+    div  rcx
+    push rdx
+    call hz_lsdec                        ; m's whole digit
+    mov  al, '.'
+    call hz_lsc
+    pop  rax
+    call hz_ls3                          ; three decimals
+    mov  al, 'e'
+    call hz_lsc
+    mov  rax, [rel hz_lzE]
+    call hz_lsdec
+    lea  rsi, [rel hz_m_lz3]
+    call hz_lsput
+    fld  qword [rel hz_lzr]              ; T2 = 1_eff · e^(iπΛ_φ(r))
+    ftst
+    fnstsw ax
+    fstp st0
+    sahf
+    ja   .pos
+    lea  rsi, [rel hz_m_lz0]             ; r ≤ 0: Λ_φ at the zero state
+    call hz_lsput
+    jmp  .x
+.pos:
+    fldln2
+    fld  qword [rel hz_lzr]
+    fmul qword [rel hz_c_lphi2]          ; r · log_Ω 2
+    fyl2x                                ; ln(r·log_Ω 2)
+    fdiv qword [rel hz_c_lnphi]          ; log_Ω(…)
+    fsub qword [rel hz_c_h2phi]          ; − 1/(2Ω): Λ_φ(r)
+    fldpi
+    fmulp                                ; πΛ
+    fsincos                              ; st0 cos, st1 sin
+    fmul qword [rel hz_c_1eff]
+    fmul qword [rel hz_c_k1000]
+    fistp qword [rel hz_lzm]             ; cos part · 1000
+    fmul qword [rel hz_c_1eff]
+    fmul qword [rel hz_c_k1000]
+    fistp qword [rel hz_lzE]             ; sin part · 1000
+    mov  rax, [rel hz_lzm]
+    call hz_lsfix
+    mov  rax, [rel hz_lzE]
+    test rax, rax
+    js   .sn
+    push rax
+    mov  al, '+'
+    call hz_lsc
+    pop  rax
+.sn:call hz_lsfix
+    mov  al, 'i'
+    call hz_lsc
+.x: pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+
+hz_lsput:                                ; rsi → the row at rdi (stops at its end)
+    lodsb
+    test al, al
+    jz   .x
+    call hz_lsc
+    jmp  hz_lsput
+.x: ret
+hz_lsc:                                  ; al at rdi, if still on the row
+    push rdx
+    mov  rdx, rdi
+    sub  rdx, [rel hz_lscr]
+    shr  rdx, 1
+    sub  edx, [rel hz_lpsz]
+    cmp  edx, 80
+    pop  rdx
+    jae  .x
+    mov  [rdi], al
+    add  rdi, 2
+.x: ret
+hz_lsdec:                                ; rax signed → the row
+    push rcx
+    push rdx
+    push rsi
+    test rax, rax
+    jns  .p
+    push rax
+    mov  al, '-'
+    call hz_lsc
+    pop  rax
+    neg  rax
+.p: lea  rsi, [rel dec_buf + 31]
+    mov  byte [rsi], 0
+    mov  ecx, 10
+.d: xor  edx, edx
+    div  rcx
+    add  dl, '0'
+    dec  rsi
+    mov  [rsi], dl
+    test rax, rax
+    jnz  .d
+    call hz_lsput
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    ret
+hz_ls3:                                  ; rax 0..999 as three digits
+    push rcx
+    push rdx
+    mov  ecx, 10
+    xor  edx, edx
+    div  rcx                             ; rdx = last digit
+    push rdx
+    xor  edx, edx
+    div  rcx                             ; rax = first, rdx = middle
+    push rdx
+    add  al, '0'
+    call hz_lsc
+    pop  rax
+    add  al, '0'
+    call hz_lsc
+    pop  rax
+    add  al, '0'
+    call hz_lsc
+    pop  rdx
+    pop  rcx
+    ret
+hz_lsfix:                                ; rax = x·1000 signed → "x.xxx"
+    push rcx
+    push rdx
+    test rax, rax
+    jns  .p
+    push rax
+    mov  al, '-'
+    call hz_lsc
+    pop  rax
+    neg  rax
+.p: xor  edx, edx
+    mov  ecx, 1000
+    div  rcx
+    push rdx
+    call hz_lsdec
+    mov  al, '.'
+    call hz_lsc
+    pop  rax
+    call hz_ls3
+    pop  rdx
+    pop  rcx
     ret
 
 ; hz_lsrow: rdi = the status row, below the glyphs
@@ -495,6 +742,9 @@ hz_bopen:
     mov  dword [rel hz_lhold], HZ_LHOLD  ; each page held, the face with it
     mov  qword [rel hz_lpos], 0
     mov  qword [rel hz_lsteps], 0
+    mov  qword [rel hz_lzn_n], 0         ; 𝓛ᵢ(z) from n = 0
+    mov  qword [rel hz_lzp], 1
+    fninit
     mov  byte [rel hz_ldone], 0
     mov  byte [rel hz_lfirst], 1
     mov  edi, 0xB8000 + HZ_BROW * 160
@@ -3485,7 +3735,10 @@ hz_o_printf:                             ; Josef's PRINT (0x17): a TempleOS form
     xor  eax, eax
 .r: ret
 hz_o_print:                              ; b, or a*phi+b
-    push rcx
+    cmp  byte [rel hz_letb], 0           ; let be: this print is 𝓛ᵢ(z)'s next n
+    je   .go
+    call hz_lzn
+.go:push rcx
     mov  rdi, r12
     call hz_sign
     test eax, eax
@@ -4849,6 +5102,22 @@ hz_m_lmoved: db "[templeos let] cells off (0,0): ", 0
 hz_m_lmoved2: db " of 256 (the low 64 bits shown)", 10, 0
 hz_m_ls1:   db "[let] ", 0
 hz_m_lpage: db "[let] page ", 0
+hz_m_lz1:   db "  L n=", 0
+hz_m_lz2:   db " T1=", 0
+hz_m_lz3:   db " T2=", 0
+hz_m_lz0:   db "0-state", 0
+align 8
+hz_c_phi:    dq 1.6180339887498948
+hz_c_l10phi: dq 0.20898764024997876      ; log10 Ω
+hz_c_l102:   dq 0.30102999566398120      ; log10 2
+hz_c_l10s5:  dq 0.34948500216800943      ; log10 √5
+hz_c_l10k:   dq 0.12916146490312244      ; (1/Ω)·log10 Ω
+hz_c_half:   dq 0.5
+hz_c_k1000:  dq 1000.0
+hz_c_lnphi:  dq 0.48121182505960347      ; ln Ω
+hz_c_lphi2:  dq 1.4404200904125564       ; log_Ω 2
+hz_c_h2phi:  dq 0.30901699437494740      ; 1/(2Ω)
+hz_c_1eff:   dq 1.005                    ; 1_eff = 1 + δ, δ = 0.005 (chosen)
 hz_m_bdone: db "[let] the gate's run ended, steps: ", 0
 hz_m_lof:   db " of ", 0
 hz_m_ls2:   db " pages, ", 0
@@ -4884,18 +5153,12 @@ hz_keep:    resb 1
 hz_letb:    resb 1
 hz_lcells:  resb 1
 alignb 8
-hz_lhold:   resd 1
 hz_lres:    resb 1                       ; both: hz_run goes on where it was
 hz_ldone:   resb 1
 hz_lfirst:  resb 1
 tf_both:    resb 1                       ; moire templeos both
 alignb 4
-hz_lpsz:    resd 1                       ; glyph places a page
-hz_lscr:    resq 1                       ; where its page starts on the screen
-hz_lpg:     resq 1                       ; the page kept (-1: live, wrapping)
-hz_lpos:    resq 1                       ; glyph places so far
-hz_lsteps:  resq 1
-hz_lwhy:    resq 1                       ; moire templeos let: the ISO as it is                       ; the cells kept (a visitor's run)
+alignb 8
 hz_end:     resq 1                       ; the end of the words running
 hz_work:    resq 1                       ; steps: words and FIRE / WATER turns
 hz_maxw:    resd 1
@@ -4908,7 +5171,6 @@ hz_lostw:   resd 1
 hz_lost:    resd HZ_NLOST
 hz_lostu:   resb HZ_NLOST
 hz_cut:     resb 1
-hz_fbuf:    resb 264
 alignb 8
 hz_pm:      resq 1                       ; PRINT: the value (unsigned), its
 hz_pmh:     resq 1                       ;   high half (an F64's), 2^-k,
@@ -4947,6 +5209,21 @@ HIRES hz_chunks, 8 * 48
 HIRES hz_bn, 8 * 36                      ; hz_bq's four 9 x 64-bit numbers
 %ifdef HDGL_METAL
 HIRES hz_srcbuf, HZ_SRCMAX + 16
+HIRES hz_fbuf, 264
+HIRES hz_lzcw, 16
+HIRES hz_lzcw2, 16
+HIRES hz_lzn_n, 16
+HIRES hz_lzp, 16
+HIRES hz_lzr, 16
+HIRES hz_lzE, 16
+HIRES hz_lzm, 16
+HIRES hz_lpsz, 16
+HIRES hz_lscr, 16
+HIRES hz_lpg, 16
+HIRES hz_lpos, 16
+HIRES hz_lsteps, 16
+HIRES hz_lwhy, 16
+HIRES hz_lhold, 16
 HIRES hx_base, 2 * 4096
 HIRES hx_ch, 4096
 HIRES hx_nxt, 2 * 4096
