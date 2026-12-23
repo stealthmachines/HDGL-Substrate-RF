@@ -36,6 +36,63 @@ what it added, is listed in [docs/VERSIONS.md](docs/VERSIONS.md).
   memory reads, disk writes, so a new build can be put on the stick without Rufus.
   It can be sealed (`overlord seal`, off by default).
 
+## Using rfOS, in short
+
+**Put it on a stick.** Build (`make`, see "Build and run") or take
+`build/hdgl_substrate_rf.img` from a release zip, write it with Rufus in **DD
+image** mode, and boot the stick's legacy (not "UEFI:") entry with CSM on. The
+first 1 MB of the image is the boot area; later builds can replace only that part
+(Rufus with the 1 MB boot-area file, or over the hatch), which keeps the store and
+the TempleOS volume on the stick.
+
+**Update without Rufus.** The Overlord hatch opens at boot (raw Ethernet,
+EtherType 0x88B5, from a PC on the same cable). It runs shell lines, reads memory,
+and writes the stick 64 KB at a time with a read-back check, then reboots. A local
+key press closes it; `overlord` opens it again.
+
+**Keys.**
+
+| key | what it does |
+|---|---|
+| F12 (tap) | the next face at this level |
+| Shift+F12 | into the faces inside this one |
+| F12 (hold) | this face full screen |
+| arrow up/down | recall commands |
+| PgUp/PgDn | scroll back |
+| Scroll Lock | gives the keyboard and mouse back from TempleOS (`moire templeos live`) |
+| mouse | left drag selects, double left click selects a word, right click copies, right click twice pastes; works across faces |
+
+**Commands.** `help` lists the branches and `help <branch>` shows one:
+
+| branch | commands |
+|---|---|
+| faces | `moire templeos …`, `moire rfos …`, `view` (F12), `c64`, `alpine`, `world`, `face` |
+| disks | `disk`, `sql`, `identity`, `ls`, `cat`, `sectors`, `exec` |
+| hardware | `hw`, `senses`, `usb`, `cores`, `info`, `dna`, `nic`, `uart`, `audio`, `vmx` |
+| hatch | `overlord`, `overlord last`, `overlord disk`, `overlord seal <secret>` (off by default) |
+| lattice | `omega`, `tick`, `ring`, `f4096`, `field`, `lattice`, `flash`, `genome`, `substrate` |
+| radio | `rf`, `say`, `hear`, `tunnel`, `zchg://`, `hdgl://` |
+| keys | `seal`, `unseal`, `attest`, `cap`, `advance` |
+| console | `reboot`, `halt`, `cls`, `history` |
+| games | `games nik` (Ninja Nik; `game` is the same word) |
+
+**On the H81 Pro BTC (23 Dec, gate9j):** boot from the USB stick, USB keyboard and
+mouse from boot, the hatch, `moire rfos` and F12 / Shift+F12 through the faces,
+TempleOS's desktop as a face, `moire templeos holyc` running TempleOS's own demos
+(Print.HC top to bottom), the telnet loop end to end through a relay on the PC.
+
+**Not yet, or not tested:** `%e` and `%g` in Print; krnl and t2sde as faces; the
+GPU and other engines as part of the fabric; ark telnet's `--cable` from a real Linux
+host; port 2323 (closed until Josef opens it). TempleOS still runs as one VT-x guest
+(the native route is the HolyC lowering). The x86 stepper of gate9d stops at
+"MultiCore Start".
+
+**Docs.** [docs/VERSIONS.md](docs/VERSIONS.md): every gate, top to bottom, and the
+repair of 23 Dec. [docs/HOLYC_SCRIPTS.md](docs/HOLYC_SCRIPTS.md): Josef's HolyC
+scripts and where each one lives. [docs/LAYER_MAP.md](docs/LAYER_MAP.md): the layers
+and their source files. The sections below go deeper: build, the commands of each
+layer, the TempleOS face, the hatch.
+
 ## Status (2026-12-22, gate8n)
 
 What runs today, on the H81 Pro BTC and in QEMU:

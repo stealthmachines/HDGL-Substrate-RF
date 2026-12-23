@@ -1,11 +1,92 @@
 # Versions, top to bottom
 
-Each gate is a branch. A released gate gets no new commits, with one exception:
-the repair of 23 December 2026 (below). Gates before gate8b are in the history of
-gate8b and are described in the README sections on layers 1 to 9.
+Each gate is a branch; the published ones are on GitHub with a `release-gateNN`
+tag where one was made. A released gate gets no new commits, with one exception:
+the repair of 23 December 2026 (at the end). The summary is each gate's own commit
+line, shortened where it ran long.
 
-The summary is each gate's own commit line, shortened where it ran long.
+## The main stages at a glance
 
+| stage | gates | dates (2026) | what changed |
+|---|---|---|---|
+| 1. One image | Gate 1, 2 | 17 Dec | The HDGL layers as one flat payload behind the Router64 boot chain; field, phi_pool basin and faces in integer asm. QEMU only. |
+| 2. Sound as the link | Gate 3, 4, 4c, 4d, 5..5e | 18 Dec | Sound card transport (HDA, AC'97), the octave-ladder modem carrying ZCHG-hole frames, HDGL-SQL store; boots from a USB stick on a real PC; a frame heard through a real cable between two machines (the H81's ALC662). |
+| 3. TempleOS, the hatch, carriers | gate6a..6z | 20-21 Dec | TempleOS as a face; Josef's Overlord hatch over Ethernet (0x88B5) so builds go on the stick without Rufus; sealed `say` frames, the carrier waterfall and the zchg:// hdgl:// tunnel; our OS inside TempleOS; the V5.03 ISO pinned in the repo. |
+| 4. Keyboard, disks, all hardware | gate7a..7t | 21 Dec | TempleOS gets the keyboard and mouse; HDGL-SQL on any boot disk; the disk and then all hardware through one gate (hw_gate, one census); USB read by this OS; TempleOS's C: kept in HDGL-SQL; the world (MUD). |
+| 5. The phyllotaxis tree, rebootable faces | gate8a..8n | 21-22 Dec | Constants grown from (1,0) by addition; the sealable hatch; TempleOS's C: and save/restore so it survives reboots; the black box; the USB keyboard fixed at boot; the installer runs to the end; help as a tree; F12 for the next picture; Ninja Nik. |
+| 6. rfOS as a face; one way to join | gate8o..8v | 22 Dec | `moire rfos` as a mutable, rebootable face; face payloads by the fabric loader's rule; devices join by their own self-description and are found by what they say they are; face colours; one clipboard; the world with the Ark. |
+| 7. Faces in their own screens | gate8w..9d | 22 Dec | Mutable rfOS with no VT-x, F12 / Shift+F12 / hold, outer shells as slivers; the household's pace; senses; low memory kept below the firmware's EBDA; TempleOS stepped by rfOS itself. |
+| 8. HolyC and visitors | gate9e..9i | 23 Dec | HolyC lowered onto the lattice and run from TempleOS's own disc; Josef's opcodes over telnet; TempleOS's Print with its formats and F64; visitors kept apart. |
+| 9. F12 on real hardware | gate9j + repair | 23 Dec | Face pictures never read before written; the same fix carried onto gate8w..9i. |
+
+**Not on GitHub:** gate7m..7t and gate8h..8n exist only in later gates' history and
+in the bundles Josef received; GitHub's gate7l and gate8g are followed directly by
+gate8a and gate8o. **No commit found** under the names gate4a/4b, gate6c..6v as
+branches (gate6c..6f appear as commits inside gate6x's history, gate6k as a branch).
+
+## From Gate 1: one image, then sound as the link
+
+| gate | date | commit | what it added |
+|---|---|---|---|
+| Gate 1 | 2026-12-17 | `107823c` | layers 0, 1, 3, 4 in one payload, booted by the Router64 chain (Router64-RF>), 18/18 QEMU profiles |
+| Gate 2 | 2026-12-17 | `c60f51a` | layer 2 field + layer 5 phi_pool basin + layer 6 faces in integer asm |
+| Gate 3 | 2026-12-18 | `fe19819` | soundcard transport, polled DMA (Intel HDA + AC'97), calibration ladder |
+| Gate 4 | 2026-12-18 | `f9696a2` | octave-ladder modem carrying ZCHG-hole dOmega packets, HDGL-SQL store |
+| gate4c | 2026-12-18 | `4cc4895` | real-PC boot: MBR with BPB gap and active partition (USB sticks boot as hard disks), boot steps on screen |
+| gate4d | 2026-12-18 | `bf914fe` | no sound card found: list every PCI function and the chipset's HD Audio disable bit (`audio pci`) |
+| gate5 | 2026-12-18 | `e6a38b6` | the real link: line-in capture feeds the same receiver; `rf recv` hears a frame only through the ADC; two QEMUs joined by an audio cable |
+| gate5b | 2026-12-18 | `4d0900d` | the H81's own HD Audio (8086:8C20): DMA snooping, CORB/RIRB flushes, every codec tried, the failing step named |
+| gate5c | 2026-12-18 | `69361bd` | README: H81 sound works (ALC662), the real-cable test both ways |
+| gate5d | 2026-12-18 | `9cf0d89` | build/rf_out.wav removed from the repo |
+| gate5e | 2026-12-20 | `3ddaaba` | `rf send n line mic`: one machine plays and records at once; input pin picker prefers rear jacks |
+
+## From gate6a: TempleOS, the hatch, carriers
+
+| gate | date | commit | what it added |
+|---|---|---|---|
+| gate6a | 2026-12-20 | `94bdacb` | TempleOS as a face: `temple [drive]` hands the machine to TempleOS through the phi-bridge mailbox |
+| gate6b | 2026-12-20 | `6bd7640` | Layer 9: Josef's Overlord hatch inside the OS (RTL8168, raw Ethernet 0x88B5, his opcodes, BIOS disk read/write from long mode, remote shell) |
+| gate6c | 2026-12-20 | `e8511cc` | hatch fixes from the first H81 try (commit only, no branch) |
+| gate6d | 2026-12-20 | `11816c5` | hatch receive ring (8 descriptors); idle line reports the card's state |
+| gate6e | 2026-12-20 | `e19df60` | receiver for real cables: per-tone threshold from the preamble (commit only) |
+| gate6f | 2026-12-20 | `3813ae1` | capture watchdog: a stalled capture stream restarted once (commit only) |
+| gate6k | 2026-12-20 | `aa8bf81` | (branch and tag named gate6k; the commit line says only "gate6k") |
+| gate6w | 2026-12-20 | `0016fe6` | `say` reliability: compact sealed frame, Hamming(7,4) per nibble, keeps listening after a damaged copy |
+| gate6x | 2026-12-20 | `5c1a79b` | carrier waterfall (84 tones, DQPSK per tone, 14.4 kbit/s) and the zchg:// hdgl:// tunnel |
+| gate6y | 2026-12-21 | `2bf3241` | our OS inside the TempleOS face: a second build that TempleOS runs in its own ring 0 |
+| gate6z | 2026-12-21 | `28ce034` | TempleOS V5.03 in the repo (release/, pinned fingerprint 5B8B8D2E…) |
+
+## From gate7a: keyboard, disks, all hardware
+
+| gate | date | commit | what it added |
+|---|---|---|---|
+| gate7a | 2026-12-21 | `19261c6` | TempleOS gets this machine's keyboard and mouse (`moire templeos live`, Scroll Lock returns) |
+| gate7b | 2026-12-21 | `883d421` | keyboard and mouse bytes in two queues, keys first |
+| gate7c | 2026-12-21 | `d081423` | Scroll Lock no longer closes the hatch |
+| gate7d | 2026-12-21 | `2d35a92` | HDGL-SQL on any boot disk (USB stick, AHCI) through the firmware's disk service |
+| gate7e | 2026-12-21 | `9f16025` | face keyboard/mouse lines raised again while bytes wait |
+| gate7f | 2026-12-21 | `bcdb794` | the boot disk as one storage element of the Omega graph; store, ISO and inner image reach the disk only through it |
+| gate7g | 2026-12-21 | `6449735` | key/mouse lines re-raised every 32 ticks, only once TempleOS runs its own interrupt controllers |
+| gate7h | 2026-12-21 | `f2add62` | a disk request is a transform applied in the HDGL-fabric way |
+| gate7i | 2026-12-21 | `5e70d17` | the Omega graph read as the genome (`genome omega`) |
+| gate7j | 2026-12-21 | `5914e61` | hatch starts clean after a warm reset; a remote line runs once |
+| gate7k | 2026-12-21 | `11a6b50` | all hardware of the global lattice: hw_gate.asm, one census and one transform for every port, MMIO and firmware call |
+| gate7l | 2026-12-21 | `a1543f8` | README status (published tip; `6267504` is the gate7l commit beneath it) |
+| gate7m | 2026-12-21 | `7fb5a49` | USB keyboards and mice read by this OS through the gate (not on GitHub) |
+| gate7n | 2026-12-21 | `2f777f8` | the USB controller joins at boot; the boot stick served by this OS (not on GitHub) |
+| gate7o | 2026-12-21 | `86f1283` | TempleOS's own C: kept in HDGL-SQL; private mutable faces get an address (not on GitHub) |
+| gate7p | 2026-12-21 | `e7b8c0a` | every core a host of the lattice's 64 rooms (not on GitHub) |
+| gate7q | 2026-12-21 | `a391300` | the world, a MUD front for the private faces (not on GitHub) |
+| gate7r | 2026-12-21 | `0101ed0` | hardware abstracted away from faces and the world (not on GitHub) |
+| gate7s | 2026-12-21 | `a9be912` | every disk one storage transform (USB stick, SATA on AHCI) (not on GitHub) |
+| gate7t | 2026-12-21 | `32dbdb1` | disks matched with no firmware call to non-boot disks (not on GitHub) |
+| gate8a | 2026-12-21 | `2371d91` | constants grown from (1,0) with no mul/div (phyllotaxis/core.asm), Sigma_Omega identity |
+
+gate8a to gate8g each have one later `-usbkeys` commit on GitHub (the USB keyboard
+fix of gate8i carried back, 22 Dec): gate8a `b24b10d`, gate8b `cda7c84`, gate8c
+`e909af1`, gate8d `59eee5a`, gate8e `aee3322`, gate8f `75fec1a`, gate8g `fbe34e8`.
+gate8d's own commit is not in this repository's local history; only its `-usbkeys`
+tip is known here.
 
 ## From gate8b: Rebootable TempleOS, its C: and the hatch
 
