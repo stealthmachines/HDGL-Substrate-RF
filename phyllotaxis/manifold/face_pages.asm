@@ -4,11 +4,15 @@
 ; colours (the next of fc_pal's set at its creation) and its own prompt.
 ; Nothing is booted or handed off; the commands typed there run on this
 ; lattice. Every face is its own F12 stop, in order:
-;   immutable rfOS (page 0) → mutable rfOS 1 … n → TempleOS (if running) → 0
 ;
 ;   moire rfos           the newest mutable rfOS (a new one if there is none)
-;   moire rfos new       one more mutable rfOS
+;   moire rfos new       one more mutable rfOS, opened inside the face on screen
 ;   view [console|rfos [n]|templeos]   that picture; no word: the next (F12)
+;   view in              Shift+F12: one face inward (the newest opened inside
+;                        this one); with nothing inside, the outermost again
+; Faces nest like dolls: F12 goes round one level (the face it was opened in,
+; then each face opened in it, then TempleOS if it was started there);
+; Shift+F12 steps one level in.
 ;
 ; Plainly: a picture is 4,000 bytes of screen kept in RAM with its cursor,
 ; colours and prompt; F12 keeps the one leaving and puts back the next.
@@ -17,6 +21,7 @@
 FP_PG       equ 0x0E480000               ; picture k at FP_PG + k·4 KB
 FP_MAX      equ 255
 FP_CUR      equ 4000                     ; +4000 col, row  +4002 colours, cursor
+FP_PAR      equ 4004                     ; +4004 the face it was opened in
 FP_PROMPT   equ 4008                     ; +4008 prompt (qword)  +4016 its text
 
 section .text
@@ -109,6 +114,11 @@ fp_new:
     call sub_puts
     jmp  .x
 .ok:call fp_save
+    mov  eax, [rel fp_cur]               ; opened inside the face on screen
+    cmp  byte [0x4F0], TF_VIEW_ROWS      ;   (from TempleOS's picture: the
+    jne  .pa                             ;   face TempleOS was started in)
+    mov  eax, [rel fp_tpar]
+.pa:mov  [rel fp_lvlnew], eax
     inc  ebx
     mov  [rel fp_n], ebx
     mov  [rel fp_cur], ebx
@@ -130,6 +140,9 @@ fp_new:
     mov  byte [0x4F4], 0xA5
     mov  ecx, ebx                        ; its prompt: "rfOS mutable <n>> "
     call fp_base
+    mov  eax, [rel fp_lvlnew]
+    mov  [rdi + FP_PAR], eax
+    mov  [rel fp_lvl], eax
     lea  rax, [rdi + FP_PROMPT + 8]
     mov  [rel sub_prompt], rax
     mov  rdi, rax
@@ -186,6 +199,27 @@ fp_dec:
     mov  edx, 1
 .dx:ret
 
+; fp_par: ecx = picture → eax = the face it was opened in (0: immutable rfOS)
+fp_par:
+    push rdi
+    xor  eax, eax
+    test ecx, ecx
+    jz   .x
+    call fp_base
+    mov  eax, [rdi + FP_PAR]
+.x: pop  rdi
+    ret
+
+; fp_go: ecx = picture → it on screen, its level the one it was opened in
+fp_go:
+    call fp_par
+    mov  [rel fp_lvl], eax
+    test ecx, ecx
+    jnz  .l
+    mov  dword [rel fp_lvl], 0
+.l: call fp_load
+    jmp  fp_say
+
 ; fp_rfos: rsi after "moire rfos"
 fp_rfos:
     call ff_word
@@ -197,31 +231,99 @@ fp_rfos:
     test ecx, ecx
     jz   fp_new
     call fp_save
-    call fp_load
-    jmp  fp_say
+    jmp  fp_go
 
-; fp_next: the next picture (F12)
+; fp_next: F12, the next face at this level: the face this level was opened
+; in, then each face opened in it, then TempleOS if it was started there
 fp_next:
-    cmp  byte [0x4F0], TF_VIEW_ROWS      ; from TempleOS: immutable rfOS
-    jne  .n
-    xor  ecx, ecx
-    call fp_load
+    push rbx
+    push r12
+    mov  r12d, [rel fp_lvl]
+    mov  ebx, [rel fp_n]
+    inc  ebx                             ; TempleOS's place: after the pictures
+    cmp  byte [0x4F0], TF_VIEW_ROWS
+    je   .f
+    call fp_save
+    xor  ebx, ebx
+    mov  eax, [rel fp_cur]
+    cmp  eax, r12d
+    je   .f
+    mov  ebx, eax
+.f: lea  ecx, [rbx + 1]
+.k: cmp  ecx, [rel fp_n]
+    ja   .t
+    cmp  ecx, r12d
+    je   .kn
+    call fp_par
+    cmp  eax, r12d
+    jne  .kn
+    call fp_load                         ; the next one opened in this level
+    pop  r12
+    pop  rbx
     jmp  fp_say
-.n: call fp_save
-    mov  ecx, [rel fp_cur]
-    inc  ecx
-    cmp  ecx, [rel fp_n]
-    jbe  .pg
+.kn:inc  ecx
+    jmp  .k
+.t: mov  eax, [rel fp_n]                 ; TempleOS, if started at this level
+    cmp  ebx, eax
+    ja   .back
     cmp  byte [rel vx_alive], 0
-    jne  fp_tem
-    xor  ecx, ecx
-    cmp  [rel fp_cur], ecx
+    je   .back
+    cmp  [rel fp_tpar], r12d
+    jne  .back
+    pop  r12
+    pop  rbx
+    jmp  fp_tem
+.back:
+    cmp  byte [0x4F0], TF_VIEW_ROWS      ; round again: the level's own face
+    je   .b1
+    cmp  [rel fp_cur], r12d
     je   .none
-.pg:call fp_load
+.b1:mov  ecx, r12d
+    call fp_load
+    pop  r12
+    pop  rbx
     jmp  fp_say
 .none:
+    pop  r12
+    pop  rbx
     lea  rsi, [rel vw_m_none]
     jmp  sub_puts
+
+; fp_in: Shift+F12, one face inward: the newest face opened in this one
+; (or TempleOS started in it); with none inside, back to the outermost
+fp_in:
+    cmp  byte [0x4F0], TF_VIEW_ROWS      ; TempleOS holds nothing inside it
+    je   .out
+    call fp_save
+    mov  edx, [rel fp_cur]
+    mov  ecx, [rel fp_n]
+.k: test ecx, ecx
+    jz   .t
+    call fp_par
+    cmp  eax, edx
+    jne  .kn
+    cmp  ecx, edx
+    je   .kn
+    mov  [rel fp_lvl], edx
+    call fp_load
+    jmp  fp_say
+.kn:dec  ecx
+    jmp  .k
+.t: cmp  byte [rel vx_alive], 0
+    je   .o
+    cmp  [rel fp_tpar], edx
+    jne  .o
+    mov  [rel fp_lvl], edx
+    jmp  fp_tem
+.o: test edx, edx
+    jnz  .out
+    lea  rsi, [rel fp_m_noin]
+    jmp  sub_puts
+.out:
+    mov  dword [rel fp_lvl], 0
+    xor  ecx, ecx
+    call fp_load
+    jmp  fp_say
 
 ; fp_tem: TempleOS's picture above, the console below
 fp_tem:
@@ -235,27 +337,39 @@ fp_tem:
     lea  rsi, [rel vw_m_none]
     jmp  sub_puts
 
-; fp_say: which picture this is
+; fp_say: which picture this is, and the face it was opened in
 fp_say:
-    mov  eax, [rel fp_cur]
-    test eax, eax
+    mov  ecx, [rel fp_cur]
+    test ecx, ecx
     jnz  .m
     lea  rsi, [rel vw_m_con]
     jmp  sub_puts
 .m: lea  rsi, [rel fp_m_on]
     call sub_puts
+    mov  eax, ecx
     call sub_putdec
-    lea  rsi, [rel fp_m_on2]
+    call fp_par
+    test eax, eax
+    jz   .e
+    lea  rsi, [rel fp_m_ins]
+    call sub_puts
+    call sub_putdec
+.e: lea  rsi, [rel fp_m_on2]
     jmp  sub_puts
 
 fp_s_pr:   db "rfOS mutable ",0
 fp_m_new:  db "[rfos] mutable rfOS ",0
 fp_m_new2: db ": a face of this rfOS in its own screen and colours, no VT-x (F12: the next face)",10,0
 fp_m_on:   db "[view] mutable rfOS ",0
-fp_m_on2:  db " (F12: the next face)",10,0
+fp_m_on2:  db " (F12: the next face here, Shift+F12: the face inside)",10,0
+fp_m_ins:  db ", opened in mutable rfOS ",0
+fp_m_noin: db "[view] immutable rfOS; nothing is open inside it ('moire rfos new' opens a face)",10,0
 fp_m_full: db "[rfos] 255 mutable rfOS faces are open; F12 goes through them",10,0
 
 section .bss
 fp_n:      resd 1
 fp_cur:    resd 1
+fp_lvl:    resd 1                        ; the face whose level F12 goes round
+fp_tpar:   resd 1                        ; the face TempleOS was started in
+fp_lvlnew: resd 1
 section .text

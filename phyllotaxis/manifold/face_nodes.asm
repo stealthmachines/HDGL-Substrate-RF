@@ -1090,6 +1090,10 @@ view_cmd:
     je   fp_tem
     cmp  dword [rsi], 'rfos'             ; a mutable rfOS: "rfos [n]"
     je   .rf
+    cmp  word [rsi], 'in'                ; Shift+F12: one face inward
+    jne  fp_next                         ; no word: the next picture (F12)
+    cmp  byte [rsi + 2], ' '
+    jbe  fp_in
     jmp  fp_next                         ; no word: the next picture (F12)
 .rf:add  rsi, 4
     call ff_word
@@ -1108,8 +1112,7 @@ view_cmd:
 .rk:cmp  ecx, [rel fp_n]
     ja   .rno
     call fp_save
-    call fp_load
-    jmp  fp_say
+    jmp  fp_go
 .rno:
     lea  rsi, [rel vw_m_nrf]
     jmp  sub_puts
@@ -1118,8 +1121,7 @@ view_cmd:
     je   .c0
     call fp_save
 .c0:xor  ecx, ecx
-    call fp_load
-    jmp  fp_say
+    jmp  fp_go
 
 vw_m_con:  db "[view] immutable rfOS (F12: the next face)",10,0
 vw_m_tem:  db "[view] TempleOS above, the console below (F12: immutable rfOS)",10,0

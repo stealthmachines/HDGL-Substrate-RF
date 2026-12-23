@@ -430,6 +430,9 @@ runtime_entry:
     jmp  .kp_none
 .kp_f12:
     mov  eax, 0x84
+    cmp  byte [.kbd_shift], 0   ; Shift+F12: one face inward
+    je   .kp_x
+    inc  eax
     jmp  .kp_x
 .kp_sd:
     mov  byte [.kbd_shift], 1
@@ -1118,6 +1121,8 @@ runtime_entry:
     je   .sh_pgdn
     cmp  al, 0x84
     je   .sh_f12
+    cmp  al, 0x85
+    je   .sh_sf12
     cmp  qword [.vga_off], 0     ; any other key: back to the live screen
     je   .sh_rk
     call .sb_live
@@ -1159,7 +1164,12 @@ runtime_entry:
 .sh_pgdn:
     call .sb_down
     jmp  .sh_read
+.sh_sf12:                       ; Shift+F12: `view in`
+    mov  qword [.sh_vp], .sh_vin_s
+    jmp  .sh_fv
 .sh_f12:                        ; F12: the payload's `view` (the next picture),
+    mov  qword [.sh_vp], .sh_view_s
+.sh_fv:
     call .sub_present           ;   then the prompt and the half-typed line again
     jne  .sh_read
     cmp  qword [SUB_BASE+48], 0 ; a face holds the shell: its keys, not ours
@@ -1170,7 +1180,7 @@ runtime_entry:
     call .com1_send
     mov  al, 10
     call .com1_send
-    mov  rsi, .sh_view_s
+    mov  rsi, [.sh_vp]
     call [SUB_BASE+16]
     mov  rsi, .sh_prompt
     cmp  qword [SUB_BASE+56], 0
@@ -1194,6 +1204,8 @@ runtime_entry:
     pop  rcx
     jmp  .sh_read
 .sh_view_s db 'view',0
+.sh_vin_s  db 'view in',0
+.sh_vp     dq 0
 .sh_up:
     mov  rax, [.hist_pos]
     cmp  rax, [.hist_n]

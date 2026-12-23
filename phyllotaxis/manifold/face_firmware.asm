@@ -585,6 +585,8 @@ tf_cmd:
     call sub_puts
     jmp  .x
 .fresh:
+    mov  eax, [rel fp_cur]               ; the face it is started in (F12 levels)
+    mov  [rel fp_tpar], eax
     xor  eax, eax
     cmp  byte [rel tf_rfnow], 0
     setne al
