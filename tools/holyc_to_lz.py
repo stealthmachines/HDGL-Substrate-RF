@@ -30,7 +30,8 @@ param: a count, a 16-bit constant, an export's stream tag, or a signed
        jump in words counted from the next word.
 Opcodes 0x00..0x0C and 0xFF are Josef's (0x09 EXPORT, 0x0A COPY, 0x0B
 ADD_CELL, 0x0C SUB_CELL from his 06:50 scripts); 0x0D..0x16 are what exact
-HolyC needed besides. Every script of his this came from: docs/HOLYC_SCRIPTS.md.
+HolyC needed besides; 0x17 is his PRINT with a TempleOS format (08:12).
+Every script of his this came from: docs/HOLYC_SCRIPTS.md.
 
 The HolyC the pass takes (more as TempleOS's own programs need it):
     I64 x;  I64 a = <e>, b;  U64 likewise
@@ -40,6 +41,9 @@ The HolyC the pass takes (more as TempleOS's own programs need it):
     for (<x = e>; <a> <rel> <b>; <x++ / x += e / ...>) <body>
     <body> is { ... } or one statement; rel is < <= > >= == !=
     Print("text %d ...", <e>, ...);   "text %d ...", <e>, ...;   (%% is %)
+    TempleOS's formats (Kernel/StrPrint.HC): %[-][0][w|*][.p|.*][, t l]
+    [h?|h*|h[-]n] then d u x X b B c C; 'x' 'zzzz\n' are I64 constants
+    and 'zzzz\n'; alone prints them (PutChars). F64 (%n %f) not yet.
     Fire(x, n);  Water(x, n);       (multiply / divide by phi^n, n a number)
     Export(x);  WindExport(x);  DocPrint("%Z", x);   (the cell as a Float4096
                                      pair: "ZPHI4096:<320 Ascii85 atoms>")
@@ -74,6 +78,10 @@ OPCODES = {
     "PRINT": 0x14, # show cell
     "SHR": 0x15,   # cell >>= param (arithmetic, each of a and b)
     "TEXT": 0x16,  # show param bytes of text that follow (8 per word)
+    # Josef's PRINT at 0x17 (08:12): the cell by a TempleOS Print format;
+    # byte 1 aux, param width | precision << 8, z the format (PF_*), flags
+    # PRTF_* (below). (Named PRINTF here: PRINT is 0x14's name since gate9e.)
+    "PRINTF": 0x17,
     "HALT": 0xFF,
 }
 CELL_TO_CELL = ("COPY", "ADD_CELL", "SUB_CELL", "MUL", "CMP")
@@ -83,6 +91,17 @@ Z_MODES = {"0": 0x00, "1": 0x01, "i": 0x02, "1/phi": 0x03, "omega_f": 0x04,
            "-2": 0xFE, "-1": 0xFF}
 RELS = {"<": 0, "<=": 1, ">": 2, ">=": 3, "==": 4, "!=": 5}
 FLAG_ORACLE = 0x01
+
+# PRINT 0x17 (PRINTF here), Josef's 08:06/08:12 layout, read by TempleOS's own StrPrintJoin
+# (Kernel/StrPrint.HC on T:): z the format code, flags below, param low byte
+# the width, high byte the precision, byte 1 the aux number (h<n>, signed;
+# -128 is h?). A plain %d stays gate9f's PRINT (0x14): the whole cell.
+PF_D, PF_X, PF_B, PF_C, PF_U = 0, 1, 2, 3, 8
+PRTF_PAD_ZERO, PRTF_LEFT, PRTF_UPPER, PRTF_NEWLINE = 0x01, 0x02, 0x04, 0x08
+PRTF_DECIMAL, PRTF_COMMA, PRTF_TRUNCATE, PRTF_AUX = 0x10, 0x20, 0x40, 0x80
+AUX_QUESTION = -128
+PF_CODES = {"d": (PF_D, 0), "u": (PF_U, 0), "x": (PF_X, 0), "X": (PF_X, PRTF_UPPER),
+            "b": (PF_B, 0), "B": (PF_B, 0), "c": (PF_C, 0), "C": (PF_C, PRTF_UPPER)}
 SLOTS = 253                # 253 ORACLE, 254 LOCK, 255 T_DRIVE (Josef's names)
 
 
@@ -90,7 +109,23 @@ class NotGiven(Exception):
     pass
 
 
-HT_END, HT_NUM, HT_ID, HT_STR, HT_P = 0, 1, 2, 3, 4
+HT_END, HT_NUM, HT_ID, HT_STR, HT_P, HT_CH = 0, 1, 2, 3, 4, 5
+ESC = {"n": 10, "t": 9}
+
+
+def chars(raw):
+    """a char constant's bytes: \\n and \\t, any other \\c is c"""
+    out, i = bytearray(), 0
+    while i < len(raw):
+        c = raw[i]
+        i += 1
+        if c == "\\" and i < len(raw):
+            c = raw[i]
+            i += 1
+            out.append(ESC.get(c, ord(c) & 0xFF))
+        else:
+            out.append(ord(c) & 0xFF)
+    return bytes(out)
 P2 = ("<<", ">>", "<=", ">=", "==", "!=", "++", "--", "+=", "-=", "*=")
 NTOK = 16384
 B1, B2 = 0x100, 0x200
@@ -124,6 +159,16 @@ def tokenize(src):
                 toks.append((HT_P, '"', i))
                 break
             toks.append((HT_STR, src[i + 1:j], i))
+            i = j + 1
+        elif c == "'":                  # 'x' 'zzzz\n': up to 8 bytes, an I64
+            j = i + 1
+            while j < n and src[j] != "'":
+                j += 2 if src[j] == "\\" else 1
+            b = chars(src[i + 1:j]) if j < n else b""
+            if j >= n or not b or len(b) > 8:
+                toks.append((HT_P, "'", i))
+                break
+            toks.append((HT_CH, int.from_bytes(b, "little"), i))
             i = j + 1
         elif c.isdigit():
             if c == "0" and i + 1 < n and src[i + 1] in "xX":
@@ -275,7 +320,7 @@ class Lowering:
 
     def eatom(self):
         k, v, _ = self.tok()
-        if k == HT_NUM:
+        if k in (HT_NUM, HT_CH):
             self.next()
             return (0, v)
         if k == HT_ID:
@@ -402,7 +447,25 @@ class Lowering:
         else:
             self.bad()
 
+    def text(self, buf):
+        """a TEXT word, its bytes after it"""
+        self.emit("TEXT", len(buf), 253)
+        self.words[-1][5] = bytes(buf)
+
+    def star(self, at, lo, hi):
+        """a '*' in a format: its value, the next argument (a constant)"""
+        self.want(",")
+        k, v, _ = self.tok()
+        if k not in (HT_NUM, HT_CH) or not lo <= v <= hi:
+            self.tp = at
+            self.bad()
+        self.next()
+        return v
+
     def fmt(self):
+        """TempleOS's Print format, read as Kernel/StrPrint.HC reads it:
+        %[-][0][width|*][.prec|.*][, t l][h?|h*|h[-]n]<code>; code d u x X b B
+        c C, or %% for a %"""
         raw = self.tok()[1]
         at = self.tp
         self.next()
@@ -410,9 +473,21 @@ class Lowering:
 
         def flush():
             if buf:
-                self.emit("TEXT", len(buf), 253)
-                self.words[-1][5] = bytes(buf)
+                self.text(buf)
                 buf.clear()
+
+        def no():
+            self.tp = at
+            self.bad()
+
+        def num(i, top):
+            v = 0
+            while i < len(raw) and raw[i].isdigit():
+                v = v * 10 + ord(raw[i]) - 48
+                i += 1
+                if v > top:
+                    no()
+            return v, i
         i = 0
         while i < len(raw):
             c = raw[i]
@@ -422,14 +497,66 @@ class Lowering:
                     i += 1
                     buf.append(ord("%"))
                     continue
-                if raw[i] != "d":
-                    self.tp = at
-                    self.bad()
+                fl, aux = 0, 0
+                if raw[i] == "-":
+                    fl |= PRTF_LEFT
+                    i += 1
+                if raw[i:i + 1] == "0":
+                    fl |= PRTF_PAD_ZERO
+                    i += 1
+                width, i = num(i, 255)
+                if raw[i:i + 1] == "*":
+                    i += 1
+                    width = self.star(at, 0, 255)
+                dec = 0
+                if raw[i:i + 1] == ".":
+                    i += 1
+                    fl |= PRTF_DECIMAL
+                    dec, i = num(i, 255)
+                    if raw[i:i + 1] == "*":
+                        i += 1
+                        dec = self.star(at, 0, 255)
+                while True:
+                    c = raw[i:i + 1]
+                    if c == ",":
+                        fl |= PRTF_COMMA
+                    elif c == "t":
+                        fl |= PRTF_TRUNCATE
+                    elif c == "l":
+                        pass
+                    elif c == "h":
+                        fl |= PRTF_AUX
+                        i += 1
+                        if raw[i:i + 1] == "?":
+                            i += 1
+                            aux = AUX_QUESTION
+                        elif raw[i:i + 1] == "*":
+                            i += 1
+                            aux = self.star(at, -127, 127)
+                        else:
+                            ng = raw[i:i + 1] == "-"
+                            i += ng
+                            aux, i = num(i, 127)
+                            aux = -aux if ng else aux
+                        continue
+                    else:
+                        break
+                    i += 1
+                code = raw[i:i + 1]
                 i += 1
+                if code not in PF_CODES:
+                    no()
+                z, up = PF_CODES[code]
+                if z != PF_C and fl & PRTF_AUX and aux != AUX_QUESTION and not -24 <= aux <= 24:
+                    no()            # (units past Y or y)
                 flush()
                 self.want(",")
                 s = self.operand()
-                self.emit("PRINT", 0, s)
+                p = (aux & 0xFF) << 16 | dec << 8 | width
+                if p or z or fl | up:
+                    self.emit("PRINTF", p, s, z, fl | up)
+                else:
+                    self.emit("PRINT", 0, s)
                 continue
             if c == "\\" and i < len(raw):
                 c = raw[i]
@@ -492,6 +619,12 @@ class Lowering:
                 return
             if k == HT_STR:
                 self.fmt()
+                self.want(";")
+                continue
+            if k == HT_CH:              # 'zzzz\n'; is PutChars: up to its 0
+                b = v.to_bytes(8, "little").split(b"\0")[0]
+                self.next()
+                self.text(b)
                 self.want(";")
                 continue
             if k == HT_P:
@@ -651,6 +784,8 @@ def pack(L):
     for op, param, slot, z, fl, text in L.words:
         if op in CELL_TO_CELL:          # the source slot in byte 1
             b1, param = param & 0xFF, 0
+        elif op == "PRINTF":            # the aux number in byte 1
+            b1, param = (param >> 16) & 0xFF, param & 0xFFFF
         else:                           # the step i
             b1 = n & 0xFF
         h = struct.pack("<BBhBBB", OPCODES[op], b1,
@@ -661,6 +796,187 @@ def pack(L):
             out += text + b"\0" * (-len(text) % 8)
             n += (len(text) + 7) // 8
     return bytes(out)
+
+
+# ── TempleOS's Print, integer codes (Kernel/StrPrint.HC, StrPrintJoin) ────
+# Ported step by step; rfOS's hz_pfmt does the same steps. Where TempleOS
+# goes through F64 (%h<n>d, engineering units) this is exact integer
+# arithmetic, rounding as the x87 does (to nearest, ties to even); a value
+# that would need more than 64 bits, or more than 20 places, stops the
+# program with its reason.
+M64 = (1 << 64) - 1
+UNITS_POS = b" KMGTPEZY"
+UNITS_NEG = b" m\xe6npfazy"        # \xe6 is TempleOS's mu
+
+
+def tdiv(a, b):                      # HolyC / on I64: toward zero
+    q = abs(a) // abs(b)
+    return q if (a >= 0) == (b > 0) else -q
+
+
+def pf_digits(m, base, upper, every, tmp):
+    """least digit first; a ',' every `every` (0: none); → the count left"""
+    cc = every
+    while True:
+        d = m % base
+        tmp.append(d + (48 if d < 10 else (55 if upper else 87)))
+        m //= base
+        if not m:
+            return cc
+        if every:
+            cc -= 1
+            if not cc:
+                tmp.append(44)
+                cc = every
+
+
+def pf_num(out, tmp, fl, ln, neg, comma=0, cc=0):
+    """sp_out_num, or sp_out_comma_num when comma (3 or 4) is given"""
+    k = len(tmp)
+    i = 1 if neg else 0
+    if fl & PRTF_TRUNCATE and k + i > ln:
+        k = max(ln - i, 0)
+    if fl & PRTF_PAD_ZERO:
+        if neg:
+            out.append(45)
+        if comma:
+            cc = (ln - k - i + comma - cc + 1) % (comma + 1) + 1
+        while i < ln - k:
+            if comma:
+                cc -= 1
+                if not cc:
+                    out.append(44)
+                    cc = comma
+                    i += 1
+                    if i >= ln - k:
+                        break
+            out.append(48)
+            i += 1
+    else:
+        out += b" " * max(ln - k - i, 0)
+        if neg:
+            out.append(45)
+    out += bytes(reversed(tmp[:k]))
+
+
+def pf_f(out, tmp, fl, ln, dec, m, e, neg):
+    """sp_out_f for the value m * 10^e: dec places → None past 64 bits"""
+    dec = max(dec, 0)
+    i = dec
+    if i and fl & PRTF_COMMA:
+        i -= tdiv(i, 4)
+    if i >= 18:
+        return None
+    x = e + i
+    if x >= 0:
+        v = m * 10 ** x
+        if v >= 10 ** 18:
+            return None
+    else:
+        q = 10 ** -x
+        v, r = divmod(m, q)
+        if v >= 10 ** 18:
+            return None
+        if 2 * r > q or (2 * r == q and v & 1):
+            v += 1
+    i = dec
+    if fl & PRTF_COMMA:
+        cc = i & 3
+        while i:
+            i -= 1
+            if i > 2:
+                cc -= 1
+                if cc < 0:
+                    tmp.append(44)
+                    cc = 2
+                    i -= 1
+                    if not i:
+                        break
+            tmp.append(v % 10 + 48)
+            v //= 10
+            if not i:
+                break
+    else:
+        for _ in range(i):
+            tmp.append(v % 10 + 48)
+            v //= 10
+    if dec:
+        tmp.append(46)
+    pf_digits(v, 10, False, 3 if fl & PRTF_COMMA else 0, tmp)
+    pf_num(out, tmp, fl, ln, neg)
+    return out
+
+
+def pf_eng(out, fl, ln, dec, aux, m, neg):
+    """%h<aux>d: sp_out_eng from an integer"""
+    tmp = bytearray()
+    ln = ln or 12
+    n = (len(str(m)) - 1) // 3 * 3 if m else 0
+    if aux == AUX_QUESTION:
+        e, j, i = -n, 0, n // 3
+    else:
+        e, j, i = -aux, n - aux, tdiv(aux, 3)
+    if (e >= 0 and m * 10 ** e >= 10 ** 18) or (e == -1 and m >= 10 ** 19):
+        return None                  # the value itself past 10^18
+    tmp.append(UNITS_NEG[-i] if i < 0 else UNITS_POS[i])
+    if not fl & PRTF_DECIMAL:
+        dec = ln - 3 - neg
+        if j > 0:
+            dec -= tdiv(4 * j, 3) if fl & PRTF_COMMA else j
+        if dec > 20:
+            return None
+        x = e + dec - 1              # d1 = d + 10^(1-dec)/2 against 10, 100
+        r = m * 10 ** x if x >= 0 else (m + 10 ** -x // 2) // 10 ** -x
+        if dec < 0 or r >= 10 ** dec:            # (d1 is at least 1/2)
+            if dec < -1 or r >= 10 ** (dec + 1):
+                dec -= 1
+            dec -= 1
+    elif dec > 20:
+        return None
+    if fl & PRTF_COMMA:
+        if dec > 0 and not dec & 3:
+            tmp.append(44)
+        dec -= tdiv(dec, 4)
+    return pf_f(out, tmp, fl, ln, dec, m, e, neg)
+
+
+def tos_print(z, fl, ln, dec, aux, v):
+    """one PRINT word's text: v the cell's b as an I64 → bytes, None (past
+    64 bits) or False (a format code not given)"""
+    out, tmp = bytearray(), bytearray()
+    m = v & M64
+    if z == PF_C:
+        t = m.to_bytes(8, "little").split(b"\0")[0]
+        if fl & PRTF_UPPER:
+            t = t.upper()
+        if fl & PRTF_TRUNCATE and len(t) > ln:
+            t = t[:ln]
+        pad = b" " * max(ln - len(t), 0)
+        one = t + pad if fl & PRTF_LEFT else pad + t
+        return one * (aux if fl & PRTF_AUX and aux > 0 else 0 if fl & PRTF_AUX else 1)
+    if z in (PF_D, PF_U):
+        neg = z == PF_D and v < 0
+        if neg:
+            m = -v
+        if fl & PRTF_AUX:
+            return pf_eng(out, fl, ln, dec, aux, m, neg)
+        if fl & PRTF_COMMA:
+            cc = pf_digits(m, 10, False, 3, tmp)
+            pf_num(out, tmp, fl, ln, neg, 3, cc)
+        else:
+            pf_digits(m, 10, False, 0, tmp)
+            pf_num(out, tmp, fl, ln, neg)
+        return bytes(out)
+    if z in (PF_X, PF_B):
+        base = 16 if z == PF_X else 2
+        if fl & PRTF_COMMA:
+            cc = pf_digits(m, base, fl & PRTF_UPPER, 4, tmp)
+            pf_num(out, tmp, fl, ln, False, 4, cc)
+        else:
+            pf_digits(m, base, fl & PRTF_UPPER, 0, tmp)
+            pf_num(out, tmp, fl, ln, False)
+        return bytes(out)
+    return False
 
 
 # ── an exact reference run, to check rfOS against ──────────────────────────
@@ -763,6 +1079,17 @@ def run(blob, out=sys.stdout, cells=None, maxstep=MAXSTEP):
             out.write(str(b[s]) if not a[s] else "%d*phi%+d" % (a[s], b[s]))
             if p:
                 out.write("\n")
+        elif name == "PRINTF":
+            v = b[s] & M64
+            r = tos_print(z, fl, p & 0xFF, (p >> 8) & 0xFF, src - 256 if src > 127 else src,
+                          v - (1 << 64) if v >> 63 else v)
+            if r is None:
+                return "stopped: a Print format past 64 bits after %d steps" % steps
+            if r is False:
+                return "a Print format not given after %d steps" % steps
+            out.write(r.decode("latin-1"))
+            if fl & PRTF_NEWLINE:
+                out.write("\n")
         elif name == "TEXT":
             n = p & 0xFFFF
             if pc + (n + 7) // 8 * 8 > len(blob):
@@ -791,6 +1118,9 @@ def listing(L, blob):
             extra = names.get(st, "?")
         elif name == "EXPORT":
             extra = "Float4096 #%d" % p
+        elif name == "PRINTF":
+            extra = "fmt %d flags %02X width %d prec %d aux %d" % (z, fl, p & 0xFF, (p >> 8) & 0xFF,
+                                                                 st - 256 if st > 127 else st)
         elif name == "TEXT":
             extra = repr(blob[pc + 8:pc + 8 + p].decode("latin-1"))
         print("%4d  %016X  %-6s %-11s %6d  %s" % (w, struct.unpack("<Q", blob[pc:pc + 8])[0], name,
@@ -822,6 +1152,7 @@ if __name__ == "__main__":
         print(__doc__)
         sys.exit(0)
     src = open(args[0], encoding="latin-1").read()
+    sys.stdout.reconfigure(encoding="latin-1")  # byte for byte, as rfOS shows it
     try:
         L = lower_holyc(src)
     except NotGiven as e:

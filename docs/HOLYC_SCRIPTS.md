@@ -1,6 +1,6 @@
 # Josef's HolyC → 𝓛ᵢ(z) scripts: where each one lives in rfOS
 
-Josef handed over these scripts in three messages on 2026-12-23: 06:43, 06:50 and 07:36 (all times UTC). He asked for them to be "refactored specific to rfOS with good and proper accounting of these scripts kept in the process". This file is that accounting. For each script it gives where it lives now, what changed for rfOS, and why. Nothing of his was copied in unchanged, and nothing was dropped without a reason given here.
+Josef handed over these scripts in messages on 2026-12-23: 06:43, 06:50 and 07:36, then 07:49 (edited 08:06) and 08:12 for Print (all times UTC). He asked for them to be "refactored specific to rfOS with good and proper accounting of these scripts kept in the process". This file is that accounting. For each script it gives where it lives now, what changed for rfOS, and why. Nothing of his was copied in unchanged, and nothing was dropped without a reason given here.
 
 Two rules shaped every change:
 
@@ -47,6 +47,30 @@ Files:
 | `send_holyc_to_ark.py` | `tools/send_holyc_to_ark.py` | **Kept:** his client, with the same arguments and output.<br>**Changed:** it imports `lower_holyc`, `emit_bytecode` and `disasm_bytecode` from the twin, splits long programs into `exec+` / `exec` lines, and refuses programs over 128 words. It shows values as signed aφ + b. His parity line is kept under the name "decode parity" because, being an identity, it checks the decoding. |
 | `fib_768_bench.hc` | `tests/holyc/fib_768_bench.HC` | His five checkpoints and step counts are kept (steps 2, 182, 362, 542, 727). `ladder += 180` became `Fire(ladder, 180)`, because in rfOS `+=` adds. His seed (1, 1) is 1 followed by two FIRE steps. Checked exactly: the five exports are (F_n, F_n−1). F_727 is 504 bits, so 42 of the 64 limbs are non-zero (his note estimated 43). |
 
+## Message 4: 07:49, edited 08:06 (Print)
+
+Line 7 of `T:/Demo/Print.HC.Z` is `"%10h?d\n",123456789;`. TempleOS's own source on T: (`Kernel/StrPrint.HC`, `StrPrintJoin`, and `Doc/Print.DD`) shows that in `%10h?d` the `h` is not hex. It starts the "aux number": `h?` picks engineering units (K, M, G, … and m, µ, n, …), `h3` fixes thousands, `h25c` repeats a character 25 times. Hex is `%x` / `%X`, binary `%b`. Everything below follows `StrPrintJoin` step by step, because that is what TempleOS prints.
+
+| His script | Where it lives now | What changed for rfOS, and why |
+|---|---|---|
+| Notes on `%16h` as hex, and `%b`, `%c`, `%s`, `%n`, `%t` | `hz_fmt` (the pass) and `hz_pfmt` (the gate) in `face_holyc.asm`; `fmt` and `tos_print` in the twin | **Settled by T:**, as he asked in 08:12: `h` is the aux number, so `%16h?n` is a 16-wide `%n` in engineering units. `%t` is not a code in TempleOS; `t` is a flag (truncate to the width). `%T` is time from a CDate. `%s` takes a string pointer, which a cell does not hold. |
+| PRINT word layout (byte 1 step/aux, 2 width, 3 precision, 4 target, 5 FMT_SPEC, 6 flags, 7 CRC8) | the PRINT word, opcode 0x17 (see Message 5) | **Kept:** his byte layout. Byte 1 holds the aux number (signed; −128 means `h?`). FMT_SPEC uses his numbers where TempleOS has the code: 0 `%d`, 1 hex (`%x`, and `%X` with his UPPERCASE flag), 2 `%b`, 3 `%c` (`%C` with UPPERCASE), 8 `%u`.<br>**Flags:** his 0x01 zero pad, 0x02 left, 0x04 uppercase, 0x08 newline and 0x10 explicit precision are kept. TempleOS also needs 0x20 comma, 0x40 truncate and 0x80 aux. |
+| `lower_print_call` (regex `%(-)?(0)?(\d+)?(?:\.(\d+))?([duhbcsnt])`, string pool) | `Lowering.fmt` in the twin, `hz_fmt` in rfOS | **Changed:** his regex would read `%10h?d` as `%10h` and then the text `?d`. Both parsers now read the format the way `StrPrintJoin` does: `%[-][0][width\|*][.prec\|.*][, t l][h?\|h*\|h[-]n]code`. A `*` takes the next argument, which must be a constant. The literal text between formats is a TEXT word with its bytes after it, as gate9e already did, so no string pool is needed and both parsers emit text in the same order by construction. A plain `%d` stays gate9f's PRINT (0x14), so every gate9f program gives the same words. |
+| `pack_print_word` | `pack` in the twin, `hz_emit` in rfOS | **Changed:** the CRC8 is the one every word uses (XOR of bytes 0..6, rotated left 1); his version was the same. |
+| `.op_print` NASM (`.fmt_hex`, `.fmt_bin`, `.fmt_dec`, `.fmt_char`, `.fmt_str`, `.fmt_eng`, `.fmt_time`, `.emit_padded`) | `hz_pfmt`, `hz_pdig`, `hz_pnum`, `hz_p10m` in `face_holyc.asm` | **Changed:** the value is the cell's b (the integer part), low 64 bits, read as TempleOS's I64. Padding, `-`, `0`, `,`, `t` and widths follow `sp_out_num` and `sp_out_comma_num`. `%c` prints the I64's bytes lowest first up to a 0, and `h<n>` repeats them. `%h<n>d` and `%h?d` follow `sp_out_eng` and `sp_out_f`; TempleOS does those steps in F64, rfOS does them in exact integers with the x87's rounding (to nearest, ties to even). A value that would need more than 64 bits or 20 places stops the program with that reason. His `.fmt_dec` divided unsigned, so `-42` would have printed as a 20-digit number; `%d` now prints the sign. |
+| Parity checklist and `print_formats.hc` | `tests/holyc/print_formats.HC`, `tests/holyc/print_wide.HC`, run by `check.sh` | Both pass: the same words and the same bytes out from rfOS and the twin. 1,800 random formats also agreed byte for byte. |
+
+## Message 5: 08:12 (PRINT at 0x17)
+
+| His fix | Where it lives now | What changed for rfOS, and why |
+|---|---|---|
+| Move PRINT to 0x17, keep 0x0D..0x16 as gate9f had them | `HZ_PRINTF` (0x17) in `face_holyc.asm`, `"PRINTF": 0x17` in the twin | **Kept as he said.** 0x0D..0x16 are exactly gate9f's. The 0x17 word is named PRINTF in the code because PRINT is already the name of 0x14 (gate9e). A gate9f program lowers to the same words as before; this was checked for every program in `tests/holyc`. |
+| Signed `%d`, unsigned `%u` | `hz_pfmt` `.d` / `.u` | **Kept:** `%d` with bit 63 set prints `-` and the magnitude; `%u` prints 64 unsigned bits. `%5d` of −42 gives `  -42`, the same as TempleOS. |
+| `%f` with SSE (`cvttsd2si`, `subsd`) | not yet | F64 is next: Print.HC lines 18–22 (`%16h?n` and `%16.2h-6n` of `.00123456789` and `12345.0`) need F64 values, which no cell holds yet. Planned: an F64 literal is kept as its IEEE bits in the cell's b, and `%n` / `%f` / `%e` / `%g` follow `StrPrintJoin` in exact integer arithmetic, as `%h<n>d` already does. |
+| `%t` over 99 hours | not taken | TempleOS has no `%t` code (see Message 4). |
+| Check against `StrPrint.HC.Z` and `Print.HC.Z` on T: | done | Read from the TempleOS ISO with the same RedSea and LZW code rfOS uses. |
+| Road ahead (demos, public telnet, a mesh of cells, the desktop) and what must be tested before outsiders are let in | not code | Kept for later. The telnet visitor → ark telnet → cable → H81 → visitor loop has not been run end to end; the H81 runs went over the hatch. |
+
 ## exec safety (gate9f)
 
 A visitor's words come from anyone on telnet. Before `exec` was opened to them, `hz_run` gained these checks. Each one is tested in `tests/holyc/world.py`, with 22 checks in all.
@@ -60,6 +84,7 @@ A visitor's words come from anyone on telnet. Before `exec` was opened to them, 
 | A slot outside the cells | none needed: the slot and the source are bytes, and there are 256 cells | slots 254 and 255 used as source and target |
 | A shift out of range | the shift is masked to 0..1023 and done in pieces of at most 63 bits | SCALE 0x7FFF and SHR −1 |
 | Bad atoms or too much code | groups of 5 atoms, each inside '!'..'u', each group ≤ 2^32 − 1, at most 1024 bytes, whole 8-byte words | each case refused, and the half-built program discarded |
-| A corrupt or unknown word | CRC8 on every word; ops above 0x16 refused | both stop |
+| A corrupt or unknown word | CRC8 on every word; ops above 0x17 refused | both stop |
+| A Print format that needs more than 64 bits or 20 places | PRINT 0x17 stops the program with that reason instead of printing a wrong number | `tests/holyc/print_wide.HC` |
 
 The CRC8 is a check against damage, not against a visitor, since anyone can compute it. The bounds above are what keep a visitor's program in its place.

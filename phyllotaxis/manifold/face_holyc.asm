@@ -44,6 +44,9 @@
 ;     for (<x = e>; <a> <rel> <b>; <x++ / x += e / ...>) <body>
 ;     <body> is { ... } or one statement; rel is < <= > >= == !=
 ;     Print("text %d ...", <e>, ...);   "text %d ...", <e>, ...;   (%% is %)
+;     TempleOS's formats (Kernel/StrPrint.HC): %[-][0][w|*][.p|.*][, t l]
+;     [h?|h*|h[-]n] then d u x X b B c C; 'x' 'zzzz\n' are I64 constants
+;     and 'zzzz\n'; alone prints them (PutChars). F64 (%n %f) not yet.
 ;     Fire(x, n);  Water(x, n);       (multiply / divide by phi^n, n a number)
 ;     Export(x);  WindExport(x);  DocPrint("%Z", x);   (the cell, Float4096)
 ;     U0 Main() { ... }  Main;        (no arguments yet: the body runs where it
@@ -80,6 +83,7 @@ HZ_CMPI     equ 0x13
 HZ_PRINT    equ 0x14
 HZ_SHR      equ 0x15
 HZ_TEXT     equ 0x16
+HZ_PRINTF   equ 0x17                     ; Josef's PRINT at 0x17 (08:12): a TempleOS format
 HZ_HALT     equ 0xFF
 
 HZ_Z0       equ 0x00
@@ -107,6 +111,25 @@ HT_NUM      equ 1
 HT_ID       equ 2
 HT_STR      equ 3
 HT_P        equ 4
+HT_CH       equ 5                        ; 'x' 'zzzz\n': up to 8 bytes, an I64
+
+; Josef's PRINT at 0x17 (08:12; 0x0D..0x16 kept as gate9f had them), read as TempleOS's StrPrintJoin reads a
+; format (Kernel/StrPrint.HC on T:): byte 1 the aux number (h<n>, signed;
+; -128 is h?), param width | precision << 8, z the format, flags these.
+; z 0 with nothing else set shows the whole cell (a*phi+b).
+PF_D        equ 0
+PF_X        equ 1
+PF_B        equ 2
+PF_C        equ 3
+PF_U        equ 8
+PRTF_ZERO   equ 0x01
+PRTF_LEFT   equ 0x02
+PRTF_UPPER  equ 0x04
+PRTF_NL     equ 0x08
+PRTF_DEC    equ 0x10                     ; his EXPLICIT_PREC
+PRTF_COMMA  equ 0x20
+PRTF_TRUNC  equ 0x40
+PRTF_AUX    equ 0x80
 
 section .text
 
@@ -535,6 +558,8 @@ hz_lower:
     je   .end
     cmp  al, HT_STR
     je   .str
+    cmp  al, HT_CH
+    je   .chr
     cmp  al, HT_ID
     je   .id
     cmp  al, HT_P
@@ -646,6 +671,24 @@ hz_lower:
     jmp  .st0                            ; (begun: its statement now)
 .str:                                    ; "text %d…", values;
     call hz_fmt
+    mov  eax, ';'
+    call hz_want
+    jmp  .st
+.chr:                                    ; 'zzzz\n'; PutChars: up to its 0
+    mov  rax, [rbx + 8]
+    call hz_next
+    push r14
+    xor  r14d, r14d
+    mov  rdi, hz_fbuf
+.cb:test al, al
+    jz   .cbx
+    mov  [rdi + r14], al
+    inc  r14d
+    shr  rax, 8
+    jmp  .cb
+.cbx:
+    call hz_fmt.flush
+    pop  r14
     mov  eax, ';'
     call hz_want
     jmp  .st
@@ -1202,6 +1245,8 @@ hz_tokenize:
     mov  [rdi + 4], edx
     cmp  al, '"'
     je   .str
+    cmp  al, 39
+    je   .chr
     cmp  al, '0'
     jb   .np
     cmp  al, '9'
@@ -1327,6 +1372,40 @@ hz_tokenize:
 .nx:add  rdi, 16
     inc  r8d
     jmp  .l
+.chr:                                    ; 'x': its bytes, the first lowest
+    mov  byte [rdi], HT_CH
+    xor  ecx, ecx
+.cl:lodsb
+    test al, al
+    jz   .cbad
+    cmp  al, 39
+    je   .ce
+    cmp  al, '\'
+    jne  .cp
+    lodsb
+    test al, al
+    jz   .cbad
+    cmp  al, 'n'
+    jne  .ct
+    mov  al, 10
+.ct:cmp  al, 't'
+    jne  .cp
+    mov  al, 9
+.cp:cmp  ecx, 8                          ; more than 8: not given
+    jae  .cbad
+    mov  [rdi + 8 + rcx], al
+    inc  ecx
+    jmp  .cl
+.ce:test ecx, ecx
+    jnz  .nx
+.cbad:
+    mov  edx, [rdi + 4]
+    add  rdx, [rel hz_txt0]
+    mov  [rdi + 8], rdx
+    mov  byte [rdi], HT_P
+    mov  dword [rdi + 4], 39
+    add  rdi, 16
+    jmp  .end
 .sbad:                                   ; a string without its end (or over
     mov  edx, [rdi + 4]                  ;   255 bytes): shown as not given
     add  rdx, [rel hz_txt0]
@@ -1447,7 +1526,13 @@ hz_emit:
     mov  word [rdi + 2], 0
     mov  eax, [rel hz_nw]
     jmp  .r
-.i: mov  eax, [rel hz_nw]
+.i: cmp  al, HZ_PRINTF                   ; PRINT 0x17: the aux number in byte 1
+    jne  .s
+    shr  edx, 16
+    mov  [rdi + 1], dl
+    mov  eax, [rel hz_nw]
+    jmp  .r
+.s: mov  eax, [rel hz_nw]
     mov  [rdi + 1], al                   ; step i
 .r:
     mov  [rdi + 4], cl
@@ -1544,24 +1629,199 @@ hz_fmt:
     inc  r12
     dec  r13d
     jmp  .put
-.pd:cmp  byte [r12], 'd'
-    je   .pd1
-    mov  eax, [rel hz_fstp]              ; other formats: not given yet
-    mov  [rel hz_tp], eax
-    jmp  hz_bad
-.pd1:
-    inc  r12
-    dec  r13d
+.pd:                                     ; %[-][0][w|*][.p|.*][, t l][h?|h*|h[-]n]<code>
+    xor  eax, eax
+    mov  [rel hz_pfl], eax
+    mov  [rel hz_paux], eax
+    mov  [rel hz_pplc], eax
+    call .pk
+    cmp  al, '-'
+    jne  .p0
+    or   byte [rel hz_pfl], PRTF_LEFT
+    call .adv
+.p0:call .pk
+    cmp  al, '0'
+    jne  .pw
+    or   byte [rel hz_pfl], PRTF_ZERO
+    call .adv
+.pw:mov  edx, 255
+    call .num
+    mov  [rel hz_pwid], eax
+    call .pk
+    cmp  al, '*'
+    jne  .pdt
+    call .adv
+    xor  r8d, r8d
+    mov  r9d, 255
+    call .star
+    mov  [rel hz_pwid], eax
+.pdt:
+    call .pk
+    cmp  al, '.'
+    jne  .pfg
+    call .adv
+    or   byte [rel hz_pfl], PRTF_DEC
+    mov  edx, 255
+    call .num
+    mov  [rel hz_pplc], eax
+    call .pk
+    cmp  al, '*'
+    jne  .pfg
+    call .adv
+    xor  r8d, r8d
+    mov  r9d, 255
+    call .star
+    mov  [rel hz_pplc], eax
+.pfg:
+    call .pk
+    mov  ah, PRTF_COMMA
+    cmp  al, ','
+    je   .pfa
+    mov  ah, PRTF_TRUNC
+    cmp  al, 't'
+    je   .pfa
+    xor  ah, ah
+    cmp  al, 'l'
+    je   .pfa
+    cmp  al, 'h'
+    jne  .pcd
+    call .adv
+    or   byte [rel hz_pfl], PRTF_AUX
+    call .pk
+    cmp  al, '?'
+    jne  .ph1
+    call .adv
+    mov  dword [rel hz_paux], -128
+    jmp  .pfg
+.ph1:
+    cmp  al, '*'
+    jne  .ph2
+    call .adv
+    mov  r8d, -127
+    mov  r9d, 127
+    call .star
+    mov  [rel hz_paux], eax
+    jmp  .pfg
+.ph2:
+    xor  r15d, r15d
+    cmp  al, '-'
+    jne  .ph3
+    inc  r15d
+    call .adv
+.ph3:
+    mov  edx, 127
+    call .num
+    test r15d, r15d
+    jz   .ph4
+    neg  eax
+.ph4:
+    mov  [rel hz_paux], eax
+    jmp  .pfg
+.pfa:
+    or   [rel hz_pfl], ah
+    call .adv
+    jmp  .pfg
+.pcd:                                    ; the code: d u x X b B c C
+    lea  rsi, [rel hz_pcodes]
+.pc1:
+    cmp  byte [rsi], 0
+    je   .no
+    cmp  [rsi], al
+    je   .pc2
+    add  rsi, 3
+    jmp  .pc1
+.pc2:
+    call .adv
+    movzx ebx, byte [rsi + 1]            ; bl = the format
+    mov  al, [rsi + 2]
+    or   [rel hz_pfl], al
+    mov  bh, [rel hz_pfl]                ; bh = the flags
+    cmp  bl, PF_C                        ; units past Y or y: not given
+    je   .pc3
+    test bh, PRTF_AUX
+    jz   .pc3
+    mov  eax, [rel hz_paux]
+    cmp  eax, -128
+    je   .pc3
+    add  eax, 24
+    cmp  eax, 48
+    ja   .no
+.pc3:
+    push rbx
     call .flush
     mov  eax, ','
     call hz_want
     call hz_operand
     mov  ecx, eax
-    xor  edx, edx
+    movzx edx, byte [rel hz_paux]
+    shl  edx, 8
+    or   dl, [rel hz_pplc]
+    shl  edx, 8
+    or   dl, [rel hz_pwid]
+    pop  rbx
+    mov  al, HZ_PRINTF
+    test edx, edx                        ; plain %d: gate9f's PRINT (0x14)
+    jnz  .pc4
+    test bx, bx
+    jnz  .pc4
     mov  al, HZ_PRINT
-    xor  ebx, ebx
+.pc4:
     call hz_emit
     jmp  .l
+.pk:                                     ; al = the next character (0 at the end)
+    xor  eax, eax
+    test r13d, r13d
+    jz   .pkx
+    mov  al, [r12]
+.pkx:
+    ret
+.adv:
+    inc  r12
+    dec  r13d
+    ret
+.num:                                    ; digits → eax; past edx: not given
+    xor  ecx, ecx
+.nm:call .pk
+    sub  al, '0'
+    cmp  al, 9
+    ja   .nmx
+    imul ecx, ecx, 10
+    add  ecx, eax
+    call .adv
+    cmp  ecx, edx
+    ja   .no0
+    jmp  .nm
+.nmx:
+    mov  eax, ecx
+    ret
+.no0:
+    pop  rax
+.no:                                     ; not given: shown at the string
+    mov  eax, [rel hz_fstp]
+    mov  [rel hz_tp], eax
+    jmp  hz_bad
+.star:                                   ; '*': the next argument, a constant
+    push r8                              ;   in r8d..r9d → eax
+    push r9
+    mov  eax, ','
+    call hz_want
+    call hz_tok
+    pop  r9
+    pop  r8
+    cmp  byte [rbx], HT_NUM
+    je   .st1
+    cmp  byte [rbx], HT_CH
+    jne  .no0
+.st1:
+    mov  rax, [rbx + 8]
+    movsxd r8, r8d
+    movsxd r9, r9d
+    cmp  rax, r8
+    jl   .no0
+    cmp  rax, r9
+    jg   .no0
+    call hz_next
+    ret
 .end:
     call .flush
     pop  r15
@@ -1718,6 +1978,8 @@ hz_operand:
 hz_eatom:
     call hz_tok
     cmp  byte [rbx], HT_NUM
+    je   .num
+    cmp  byte [rbx], HT_CH
     je   .num
     cmp  byte [rbx], HT_ID
     je   .id
@@ -2060,7 +2322,7 @@ hz_run:
     mov  [rel hz_w], rax
     cmp  ebx, HZ_HALT
     je   .halt
-    cmp  ebx, HZ_TEXT + 1
+    cmp  ebx, HZ_PRINTF + 1
     jae  .ebad
     cmp  ebx, HZ_WATER                   ; FIRE / WATER: each turn a step
     ja   .w
@@ -2597,6 +2859,16 @@ hz_o_jmp:
 hz_o_ioread:
     lea  rax, [rel hz_m_io]
     ret
+hz_o_printf:                             ; Josef's PRINT (0x17): a TempleOS format
+    call hz_pfmt
+    test rax, rax
+    jnz  .r
+    test r13b, PRTF_NL
+    jz   .r
+    mov  al, 10
+    call sub_putc
+    xor  eax, eax
+.r: ret
 hz_o_print:                              ; b, or a*phi+b
     push rcx
     mov  rdi, r12
@@ -2628,6 +2900,528 @@ hz_o_print:                              ; b, or a*phi+b
     mov  al, 10
     call sub_putc
 .x: xor  eax, eax
+    ret
+; hz_pfmt: a PRINT word (hz_w) on the cell r12: its b, the low 64 bits taken
+; as TempleOS's I64, shown by the steps of TempleOS's StrPrintJoin
+; (Kernel/StrPrint.HC). %h<n>d / %h?d (units) go through F64 in TempleOS;
+; here they are exact integers, rounded as the x87 rounds (to nearest, ties
+; to even). → rax 0, or the reason it stopped (past 64 bits or 20 places).
+; The host twin's tos_print does the same steps (tools/holyc_to_lz.py).
+hz_pfmt:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    movzx eax, byte [rel hz_w + 2]
+    mov  [rel hz_pwid], eax
+    movzx eax, byte [rel hz_w + 3]
+    mov  [rel hz_pplc], eax
+    movsx eax, byte [rel hz_w + 1]
+    mov  [rel hz_paux], eax
+    movzx eax, byte [rel hz_w + 6]
+    mov  [rel hz_pfl], eax
+    mov  dword [rel hz_pneg], 0
+    mov  rax, [r12 + HZ_B]
+    movzx ecx, byte [rel hz_w + 5]
+    mov  rdi, hz_pt
+    cmp  ecx, PF_C
+    je   .c
+    cmp  ecx, PF_D
+    je   .d
+    cmp  ecx, PF_U
+    je   .u
+    cmp  ecx, PF_X
+    je   .x
+    cmp  ecx, PF_B
+    je   .b
+    lea  rax, [rel hz_m_pbad]
+    jmp  .r
+.d: test rax, rax
+    jns  .u
+    neg  rax
+    mov  dword [rel hz_pneg], 1
+.u: test byte [rel hz_pfl], PRTF_AUX
+    jnz  .eng
+    mov  ecx, 10
+    mov  r9d, 3
+    jmp  .dg
+.x: mov  ecx, 16
+    jmp  .xb
+.b: mov  ecx, 2
+.xb:mov  r9d, 4
+.dg:mov  r8d, 87
+    test byte [rel hz_pfl], PRTF_UPPER
+    jz   .dg1
+    mov  r8d, 55
+.dg1:
+    test byte [rel hz_pfl], PRTF_COMMA
+    jnz  .dg2
+    xor  r9d, r9d
+.dg2:
+    call hz_pdig
+    call hz_pnum
+    jmp  .ok
+
+.c: xor  r14d, r14d                      ; %c %C: its bytes up to a 0
+.c1:test al, al
+    jz   .c2
+    test byte [rel hz_pfl], PRTF_UPPER
+    jz   .c3
+    cmp  al, 'a'
+    jb   .c3
+    cmp  al, 'z'
+    ja   .c3
+    sub  al, 32
+.c3:mov  [rdi + r14], al
+    inc  r14d
+    shr  rax, 8
+    jmp  .c1
+.c2:mov  ecx, [rel hz_pwid]
+    test byte [rel hz_pfl], PRTF_TRUNC
+    jz   .c4
+    cmp  r14d, ecx
+    jbe  .c4
+    mov  r14d, ecx
+.c4:mov  r15d, 1                         ; h<n>: n times
+    test byte [rel hz_pfl], PRTF_AUX
+    jz   .c5
+    mov  r15d, [rel hz_paux]
+.c5:test r15d, r15d
+    jle  .ok
+    mov  ebx, [rel hz_pwid]
+    sub  ebx, r14d                       ; the pad
+    test byte [rel hz_pfl], PRTF_LEFT
+    jnz  .c6
+    call .sp
+    call .str
+    jmp  .c7
+.c6:call .str
+    call .sp
+.c7:dec  r15d
+    jmp  .c5
+.sp:mov  ecx, ebx
+.sp1:
+    test ecx, ecx
+    jle  .spx
+    mov  al, ' '
+    call hz_pput
+    dec  ecx
+    jmp  .sp1
+.spx:
+    ret
+.str:
+    xor  ecx, ecx
+.st1:
+    cmp  ecx, r14d
+    jae  .spx
+    mov  al, [rdi + rcx]
+    call hz_pput
+    inc  ecx
+    jmp  .st1
+
+.eng:                                    ; %h<n>d %h?d: sp_out_eng
+    mov  [rel hz_pm], rax
+    cmp  dword [rel hz_pwid], 0
+    jne  .e0
+    mov  dword [rel hz_pwid], 12
+.e0:xor  r14d, r14d                      ; n: the power of 1000 below m
+    test rax, rax
+    jz   .e2
+    mov  r15, rax
+    xor  ebx, ebx
+    mov  ecx, 1
+.e1:push rcx
+    mov  eax, 1
+    call hz_p10m
+    pop  rcx
+    cmp  r15, rax
+    jb   .e1x
+    inc  ebx
+    inc  ecx
+    cmp  ecx, 19
+    jbe  .e1
+.e1x:
+    mov  eax, ebx
+    xor  edx, edx
+    mov  ecx, 3
+    div  ecx
+    lea  r14d, [eax + eax*2]
+.e2:mov  eax, [rel hz_paux]
+    cmp  eax, -128
+    jne  .e3
+    mov  ebx, r14d                       ; h?: e = -n, j = 0, i = n / 3
+    neg  ebx
+    xor  r15d, r15d
+    mov  eax, r14d
+    xor  edx, edx
+    mov  ecx, 3
+    div  ecx
+    jmp  .e4
+.e3:mov  ebx, eax                        ; h<n>: e = -n', j = n - n', i = n' / 3
+    neg  ebx
+    mov  r15d, r14d
+    sub  r15d, eax
+    cdq
+    mov  ecx, 3
+    idiv ecx
+.e4:mov  [rel hz_pe], ebx
+    lea  rsi, [rel hz_units]
+    movsxd rax, eax
+    mov  al, [rsi + rax + 8]
+    mov  [rdi], al
+    inc  rdi
+    mov  rax, [rel hz_pm]                ; m * 10^e past 10^18: refused
+    test rax, rax
+    jz   .e5
+    cmp  ebx, -1
+    je   .em1
+    test ebx, ebx
+    js   .e5
+    cmp  ebx, 19
+    jae  .wide
+    mov  ecx, ebx
+    call hz_p10m
+    test rdx, rdx
+    jnz  .wide
+    mov  rcx, 1000000000000000000
+    cmp  rax, rcx
+    jae  .wide
+    jmp  .e5
+.em1:
+    mov  rcx, 10000000000000000000
+    cmp  rax, rcx
+    jae  .wide
+.e5:test byte [rel hz_pfl], PRTF_DEC
+    jnz  .e8
+    mov  eax, [rel hz_pwid]              ; the places: what the width leaves
+    sub  eax, 3
+    sub  eax, [rel hz_pneg]
+    test r15d, r15d
+    jle  .e6
+    mov  ecx, r15d
+    test byte [rel hz_pfl], PRTF_COMMA
+    jz   .e5b
+    push rax
+    lea  eax, [r15d*4]
+    xor  edx, edx
+    mov  ecx, 3
+    div  ecx
+    mov  ecx, eax
+    pop  rax
+.e5b:
+    sub  eax, ecx
+.e6:cmp  eax, 20
+    jg   .wide
+    mov  [rel hz_pplc], eax
+    mov  ecx, [rel hz_pe]                ; d1 = d + 10^(1-places)/2: r =
+    add  ecx, eax                        ;   m * 10^(e+places-1), half up
+    dec  ecx
+    mov  rax, [rel hz_pm]
+    test ecx, ecx
+    js   .e6n
+    call hz_p10m
+    jmp  .e6c
+.e6n:
+    neg  ecx
+    cmp  ecx, 20
+    jae  .e6z
+    push rax
+    mov  eax, 1
+    call hz_p10m
+    mov  rcx, rax
+    pop  rax
+    mov  r8, rcx
+    shr  r8, 1
+    xor  edx, edx
+    add  rax, r8
+    adc  rdx, 0
+    div  rcx
+    xor  edx, edx
+    jmp  .e6c
+.e6z:
+    xor  eax, eax
+    xor  edx, edx
+.e6c:
+    mov  r12, rax
+    mov  r13, rdx
+    mov  ebx, [rel hz_pplc]
+    test ebx, ebx                        ; d1 >= 10 (always, places < 0)
+    js   .e7a
+    mov  ecx, ebx
+    call .ge
+    jb   .e9
+.e7a:
+    cmp  ebx, -1                         ; d1 >= 100
+    jl   .e7b
+    lea  ecx, [ebx + 1]
+    call .ge
+    jb   .e7c
+.e7b:
+    dec  dword [rel hz_pplc]
+.e7c:
+    dec  dword [rel hz_pplc]
+    jmp  .e9
+.e8:cmp  dword [rel hz_pplc], 20
+    jg   .wide
+.e9:test byte [rel hz_pfl], PRTF_COMMA
+    jz   .f
+    mov  eax, [rel hz_pplc]
+    test eax, eax
+    jle  .e9a
+    test al, 3
+    jnz  .e9a
+    mov  byte [rdi], ','
+    inc  rdi
+.e9a:
+    mov  eax, [rel hz_pplc]
+    cdq
+    mov  ecx, 4
+    idiv ecx
+    sub  [rel hz_pplc], eax
+
+.f: mov  eax, [rel hz_pplc]              ; sp_out_f: m * 10^e, places
+    test eax, eax
+    jns  .f0
+    xor  eax, eax
+    mov  [rel hz_pplc], eax
+.f0:mov  ebx, eax
+    test ebx, ebx
+    jz   .f1
+    test byte [rel hz_pfl], PRTF_COMMA
+    jz   .f1
+    mov  ecx, ebx
+    shr  ecx, 2
+    sub  ebx, ecx
+.f1:cmp  ebx, 18
+    jae  .wide
+    mov  ecx, [rel hz_pe]
+    add  ecx, ebx
+    mov  rax, [rel hz_pm]
+    test ecx, ecx
+    js   .f2
+    call hz_p10m
+    test rdx, rdx
+    jnz  .wide
+    mov  rcx, 1000000000000000000
+    cmp  rax, rcx
+    jae  .wide
+    jmp  .f3
+.f2:neg  ecx
+    cmp  ecx, 20
+    jae  .f2z
+    push rax
+    mov  eax, 1
+    call hz_p10m
+    mov  rcx, rax
+    pop  rax
+    xor  edx, edx
+    div  rcx
+    mov  r8, 1000000000000000000
+    cmp  rax, r8
+    jae  .wide
+    mov  r8, rcx                         ; ties to even
+    sub  r8, rdx
+    cmp  rdx, r8
+    jb   .f3
+    ja   .f2u
+    test al, 1
+    jz   .f3
+.f2u:
+    inc  rax
+    jmp  .f3
+.f2z:
+    xor  eax, eax
+.f3:mov  r12, rax
+    mov  ebx, [rel hz_pplc]
+    test byte [rel hz_pfl], PRTF_COMMA
+    jz   .f5
+    mov  r13d, ebx
+    and  r13d, 3
+.f4:test ebx, ebx
+    jz   .f6
+    dec  ebx
+    cmp  ebx, 2
+    jle  .f4d
+    dec  r13d
+    jns  .f4d
+    mov  byte [rdi], ','
+    inc  rdi
+    mov  r13d, 2
+    dec  ebx
+    jz   .f6
+.f4d:
+    call .dig1
+    test ebx, ebx
+    jnz  .f4
+    jmp  .f6
+.f5:test ebx, ebx
+    jz   .f6
+    call .dig1
+    dec  ebx
+    jmp  .f5
+.f6:cmp  dword [rel hz_pplc], 0
+    je   .f7
+    mov  byte [rdi], '.'
+    inc  rdi
+.f7:mov  rax, r12
+    mov  ecx, 10
+    mov  r8d, 87
+    xor  r9d, r9d
+    test byte [rel hz_pfl], PRTF_COMMA
+    jz   .f8
+    mov  r9d, 3
+.f8:call hz_pdig
+    xor  r9d, r9d
+    call hz_pnum
+.ok:xor  eax, eax
+.r: pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+.wide:
+    lea  rax, [rel hz_m_pwide]
+    jmp  .r
+.ge:                                     ; r13:r12 against 10^ecx (CF: below)
+    mov  eax, 1
+    call hz_p10m
+    cmp  r13, rdx
+    jne  .gx
+    cmp  r12, rax
+.gx:ret
+.dig1:
+    mov  rax, r12
+    xor  edx, edx
+    mov  ecx, 10
+    div  rcx
+    mov  r12, rax
+    add  dl, '0'
+    mov  [rdi], dl
+    inc  rdi
+    ret
+
+; hz_p10m: rdx:rax = rax * 10^ecx (128 bits; the callers keep it inside)
+hz_p10m:
+    xor  edx, edx
+.l: test ecx, ecx
+    jz   .x
+    mov  r8, rdx
+    mov  r9d, 10
+    mul  r9
+    imul r8, r8, 10
+    add  rdx, r8
+    dec  ecx
+    jmp  .l
+.x: ret
+
+; hz_pdig: rax in base ecx, least digit first at rdi (letters: r8d + digit),
+; a ',' every r9d (0: none) → r10d the count left (sp_out_comma_num's)
+hz_pdig:
+    mov  r10d, r9d
+.l: xor  edx, edx
+    div  rcx
+    add  dl, '0'
+    cmp  dl, '9'
+    jbe  .d
+    add  dl, r8b
+    sub  dl, '0'
+.d: mov  [rdi], dl
+    inc  rdi
+    test rax, rax
+    jz   .x
+    test r9d, r9d
+    jz   .l
+    dec  r10d
+    jnz  .l
+    mov  byte [rdi], ','
+    inc  rdi
+    mov  r10d, r9d
+    jmp  .l
+.x: ret
+
+; hz_pnum: sp_out_num (r9d 0) or sp_out_comma_num (r9d 3 or 4, r10d its
+; count): the characters hz_pt..rdi, the last first, padded to the width
+hz_pnum:
+    mov  r11, rdi
+    mov  rax, hz_pt
+    sub  r11, rax                        ; k
+    mov  r14d, [rel hz_pneg]             ; i
+    mov  r13d, r14d
+    mov  r15d, [rel hz_pwid]
+    test byte [rel hz_pfl], PRTF_TRUNC
+    jz   .t
+    lea  eax, [r11d + r14d]
+    cmp  eax, r15d
+    jle  .t
+    mov  r11d, r15d
+    sub  r11d, r14d
+    jns  .t
+    xor  r11d, r11d
+.t: mov  ebx, r15d
+    sub  ebx, r11d                       ; ln - k
+    test byte [rel hz_pfl], PRTF_ZERO
+    jz   .s1
+    test r13d, r13d
+    jz   .z0
+    mov  al, '-'
+    call hz_pput
+.z0:test r9d, r9d
+    jz   .zl
+    mov  eax, ebx
+    sub  eax, r14d
+    jle  .zl
+    add  eax, r9d
+    sub  eax, r10d
+    inc  eax
+    xor  edx, edx
+    lea  ecx, [r9d + 1]
+    div  ecx
+    lea  r10d, [edx + 1]
+.zl:cmp  r14d, ebx
+    jge  .dig
+    test r9d, r9d
+    jz   .z1
+    dec  r10d
+    jnz  .z1
+    mov  al, ','
+    call hz_pput
+    mov  r10d, r9d
+    inc  r14d
+    cmp  r14d, ebx
+    jge  .dig
+.z1:mov  al, '0'
+    call hz_pput
+    inc  r14d
+    jmp  .zl
+.s1:cmp  r14d, ebx
+    jge  .s2
+    mov  al, ' '
+    call hz_pput
+    inc  r14d
+    jmp  .s1
+.s2:test r13d, r13d
+    jz   .dig
+    mov  al, '-'
+    call hz_pput
+.dig:
+    lea  rsi, [rel hz_pt]
+.dg:test r11d, r11d
+    jz   .x
+    dec  r11d
+    mov  al, [rsi + r11]
+    call hz_pput
+    jmp  .dg
+.x: ret
+hz_pput:
+    push r8
+    push r9
+    push r10
+    call sub_putc
+    pop  r10
+    pop  r9
+    pop  r8
     ret
 hz_o_text:
     mov  rsi, [rel hz_pc]
@@ -3017,8 +3811,11 @@ hz_ops:
     dd hz_o_jmp - hz_ops, hz_o_export - hz_ops, hz_o_mov - hz_ops, hz_o_add - hz_ops
     dd hz_o_sub - hz_ops, hz_o_ldi - hz_ops, hz_o_ldh - hz_ops, hz_o_addi - hz_ops
     dd hz_o_mul - hz_ops, hz_o_neg - hz_ops, hz_o_cmp - hz_ops, hz_o_cmpi - hz_ops
-    dd hz_o_print - hz_ops, hz_o_shr - hz_ops, hz_o_text - hz_ops
+    dd hz_o_print - hz_ops, hz_o_shr - hz_ops, hz_o_text - hz_ops, hz_o_printf - hz_ops
 hz_rels:    dd '<', '<=', '>', '>=', '==', '!='
+hz_pcodes:  db 'd', PF_D, 0, 'u', PF_U, 0, 'x', PF_X, 0, 'X', PF_X, PRTF_UPPER
+            db 'b', PF_B, 0, 'B', PF_B, 0, 'c', PF_C, 0, 'C', PF_C, PRTF_UPPER, 0
+hz_units:   db "y", "z", "a", "f", "p", "n", 0xE6, "m", " KMGTPEZY"  ; [8 + i]
 hz_p2:      dw '<<', '>>', '<=', '>=', '==', '!=', '++', '--', '+=', '-=', '*=', 0
 hz_k_if:    db "if", 0
 hz_k_else:  db "else", 0
@@ -3066,6 +3863,8 @@ hz_m_io:    db "IO_READ is not given yet", 0
 hz_m_after: db " after ", 0
 hz_m_steps: db " steps", 10, 0
 hz_m_phi:   db "*phi", 0
+hz_m_pwide: db "stopped: a Print format past 64 bits", 0
+hz_m_pbad:  db "a Print format not given", 0
 
 section .bss
 alignb 8
@@ -3093,6 +3892,15 @@ hz_xvis:    resd 1                       ; whose exec+ lines hz_xcode holds
 hz_xn:      resd 1
 hz_cut:     resb 1
 hz_fbuf:    resb 264
+alignb 8
+hz_pm:      resq 1                       ; PRINT: the value (unsigned), its
+hz_pe:      resd 1                       ;   power of ten, width, places,
+hz_pwid:    resd 1                       ;   aux number, flags, minus sign
+hz_pplc:    resd 1
+hz_paux:    resd 1
+hz_pfl:     resd 1
+hz_pneg:    resd 1
+hz_pt:      resb 96                      ; its characters, the last first
 alignb 4
 hx_min:     resd 1
 hx_free:    resd 1
