@@ -856,18 +856,18 @@ section .text
 ; its IF and interrupt shadow. The machine's interrupts never reach it.
 tf_inject:
     mov  edx, 0x4016
-    vmread rax, rdx
+    GVR  rax
     bt   eax, 31
     jc   .ret                            ; an event is already on its way in
     call .ready                          ; eax = deliverable lines
     test eax, eax
     jz   .nowin
     mov  edx, 0x6820
-    vmread r8, rdx
+    GVR  r8
     bt   r8d, 9                          ; its IF
     jnc  .win
     mov  edx, 0x4824
-    vmread r8, rdx
+    GVR  r8
     test r8d, 3                          ; STI / MOV SS shadow
     jnz  .win
     bsf  ecx, eax
@@ -880,7 +880,7 @@ tf_inject:
     lea  eax, [rax + rcx - 8]
 .v: or   eax, 0x80000000                 ; external interrupt, valid
     mov  edx, 0x4016
-    vmwrite rdx, rax
+    GVW  rax
     movzx eax, word [rel tf_irq_pend]
     btr  eax, ecx
     mov  [rel tf_irq_pend], ax
@@ -890,16 +890,16 @@ tf_inject:
     jnz  .win                            ; more waiting: exit when it can take the next
 .nowin:
     mov  edx, 0x4002
-    vmread rax, rdx
+    GVR  rax
     btr  eax, 2
-    vmwrite rdx, rax
+    GVW  rax
 .ret:
     ret
 .win:
     mov  edx, 0x4002
-    vmread rax, rdx
+    GVR  rax
     bts  eax, 2                          ; interrupt-window exiting
-    vmwrite rdx, rax
+    GVW  rax
     ret
 .ready:                                  ; → eax = pending lines its controllers let through
     xor  eax, eax
@@ -922,7 +922,7 @@ tf_inject:
 ; an exit cut the delivery of an event short: hand it in again on the next entry
 tf_idtv:
     mov  edx, 0x4408
-    vmread rax, rdx
+    GVR  rax
     bt   eax, 31
     jnc  .x
     and  eax, 0x80000FFF
@@ -930,15 +930,15 @@ tf_idtv:
     bt   eax, 11
     jnc  .ne
     mov  edx, 0x440A
-    vmread rax, rdx
+    GVR  rax
     mov  edx, 0x4018
-    vmwrite rdx, rax
+    GVW  rax
 .ne:mov  edx, 0x440C
-    vmread rax, rdx
+    GVR  rax
     mov  edx, 0x401A
-    vmwrite rdx, rax
+    GVW  rax
     mov  edx, 0x4016
-    vmwrite rdx, r8
+    GVW  r8
 .x: ret
 
 ; the substrate types into the face: text → scan codes (set 1) in its key queue
@@ -1140,7 +1140,7 @@ tf_status:
     lea  rsi, [rel tf_s_at]
     call sub_puts
     mov  edx, 0x681E
-    vmread rax, rdx
+    GVR  rax
     call sub_puthex32
     lea  rsi, [rel tf_s_ex]
     call sub_puts

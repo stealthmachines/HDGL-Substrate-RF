@@ -7,13 +7,16 @@ INC  := -I $(PH)/ -I $(PH)/core/ -I $(PH)/basin/ -I $(PH)/strands/ -I $(PH)/mani
 SRC  := $(wildcard $(PH)/*.asm $(PH)/*/*.asm $(PH)/manifold/dialects/*.asm)
 B    := build
 SUB_LBA     := 256
-SUB_SECTORS := 320
+SUB_SECTORS := 384
 SQL_LBA     := 2048
 INNER_LBA   := 1024
 INNER_SECTORS := 128
 WORLD_LBA   := 1152
 WORLD_SECTORS := 64
 IMG_SECTORS := 81920
+
+# a target whose recipe failed (a size check) is not kept: the next make redoes it
+.DELETE_ON_ERROR:
 
 all: $(B)/hdgl_substrate_rf.img $(B)/substrate_standalone $(B)/substrate_linked
 

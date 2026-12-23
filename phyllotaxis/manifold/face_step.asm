@@ -53,6 +53,10 @@ face_step:
 %ifdef HDGL_METAL
     cmp  dword [rdi + FB_BACK], FB_VMX
     je   vx_step
+%ifndef NO_OVERLORD
+    cmp  dword [rdi + FB_BACK], FB_GX     ; the gateless gate: rfOS steps it
+    je   gx_step
+%endif
 %endif
     xor  eax, eax
     ret

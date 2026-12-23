@@ -19,6 +19,7 @@ section .text
 %include "vmx_face.asm"
 %ifndef NO_OVERLORD
 %include "face_firmware.asm"
+%include "face_gateless.asm"
 %endif
 %endif
 section .bss

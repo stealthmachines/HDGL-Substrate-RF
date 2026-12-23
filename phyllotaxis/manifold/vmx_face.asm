@@ -25,7 +25,49 @@ VX_EXIT_CAP equ 0x4000                   ; exits in one share before it ends any
 %macro VMW 2                             ; field, value (register or immediate)
     mov  rax, %2
     mov  edx, %1
-    vmwrite rdx, rax
+    GVW  rax
+%endmacro
+; GVR reg / GVW reg (field in rdx): the VMCS under VT-x; rfOS's own record of
+; the face when the gateless stepper runs it (face_gateless.asm)
+%macro GVR 1
+%ifndef NO_OVERLORD
+    cmp  byte [rel gx_on], 0
+    jne  %%g
+%endif
+    vmread %1, rdx
+%ifndef NO_OVERLORD
+    jmp  %%d
+%%g:
+  %ifidni %1, rax
+    call gx_vmr
+  %else
+    push rax
+    call gx_vmr
+    mov  %1, rax
+    pop  rax
+  %endif
+%%d:
+%endif
+%endmacro
+%macro GVW 1
+%ifndef NO_OVERLORD
+    cmp  byte [rel gx_on], 0
+    jne  %%g
+%endif
+    vmwrite rdx, %1
+%ifndef NO_OVERLORD
+    jmp  %%d
+%%g:
+  %ifidni %1, rax
+    call gx_vmw
+  %else
+    push rax
+    mov  rax, %1
+    call gx_vmw
+    pop  rax
+  %endif
+%%d:
+%endif
 %endmacro
 
 ; vx_ctl: eax = wanted bits, ecx = capability MSR → eax adjusted (must-be-1 in,

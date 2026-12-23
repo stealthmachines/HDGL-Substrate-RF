@@ -492,7 +492,18 @@ tf_cmd:
     mov  byte [rel tf_hd], 1
     add  rsi, 4
     jmp  .sp
-.w1:cmp  word [rsi], 'ne'                ; "new": a fresh face even if one is kept
+.w1:cmp  dword [rsi], 'gate'             ; "gateless": a fresh face, stepped by
+    jne  .w1n                            ;   rfOS itself (face_gateless.asm), no VT-x
+    mov  r13d, 1
+    mov  byte [rel tf_gxreq], 1
+.w1s:inc  rsi
+    cmp  byte [rsi], ' '
+    je   .sp
+    cmp  byte [rsi], 0
+    jne  .w1s
+    jmp  .sp
+.w1n:
+    cmp  word [rsi], 'ne'                ; "new": a fresh face even if one is kept
     jne  .w2
     cmp  byte [rsi + 2], 'w'
     jne  .w2
@@ -628,6 +639,12 @@ tf_cmd:
     lea  rsi, [rel tf_m2]
     call sub_puts
     call td_load                         ; its C: out of HDGL-SQL (once per boot)
+    cmp  byte [rel tf_gxreq], 0          ; gateless, with TempleOS's field open:
+    je   .nfi                            ;   its disk is what the field reads out
+    cmp  byte [rel ft_on], 0
+    je   .nfi
+    call gx_iso
+.nfi:
     call tf_prepare
     test eax, eax
     jz   .pp0
@@ -665,6 +682,20 @@ tf_cmd:
     call tfn_reset
     lea  rdi, [rel fs_body]
     mov  byte [rel tf_mode], 1
+    cmp  byte [rel tf_gxreq], 0
+    je   .vxo
+    call gx_open                         ; the gateless gate: rfOS's own record
+    call tf_ept                          ; (its APIC, IO-APIC and HPET pages)
+    lea  rsi, [rel tf_m_gx]
+    call sub_puts
+    mov  qword [rel vx_g + 16], 0xE0     ; DL: the CD drive
+    cmp  byte [rel tf_hd], 0
+    je   .gdl
+    mov  qword [rel vx_g + 16], 0x80
+.gdl:
+    mov  dword [rel fs_body + FB_BACK], FB_GX
+    jmp  .run
+.vxo:
     call vx_open
     test eax, eax
     jnz  .vx
@@ -787,6 +818,12 @@ tf_cmd:
     jmp  .rp
 .st:call tf_status
 .rp:
+    cmp  dword [rel fs_body + FB_BACK], FB_GX
+    jne  .rpv
+    call gx_say                          ; where it is, and why it stopped if it did
+    call gx_close
+    mov  byte [rel tf_gxreq], 0
+.rpv:
     call vx_close
     mov  byte [rel tf_mode], 0
     call td_flush                        ; C: into the table whenever the face stops
@@ -830,22 +867,22 @@ tf_report:
     lea  rsi, [rel tf_m_at]
     call sub_puts
     mov  edx, 0x0802
-    vmread rax, rdx
+    GVR  rax
     call sub_puthex32
     mov  al, ':'
     call sub_putc
     mov  edx, 0x681E
-    vmread rax, rdx
+    GVR  rax
     call sub_puthex32
     lea  rsi, [rel tf_m_cr0]
     call sub_puts
     mov  edx, 0x6800
-    vmread rax, rdx
+    GVR  rax
     call sub_puthex32
     lea  rsi, [rel tf_m_efer]
     call sub_puts
     mov  edx, 0x2806
-    vmread rax, rdx
+    GVR  rax
     call sub_puthex32
     lea  rsi, [rel tf_m_exits]
     call sub_puts
@@ -926,7 +963,7 @@ tf_report:
     lea  rsi, [rel tf_m_code]
     call sub_puts
     mov  edx, 0x681E
-    vmread rax, rdx
+    GVR  rax
     cmp  rax, 0x20000000 - 16            ; inside its RAM (identity paged)
     jae  .cd
     lea  rsi, [rax + TF_GRAM]
@@ -1022,35 +1059,35 @@ tf_win:
 
 tf_exc:
     mov  edx, 0x2806                     ; once the face runs 64-bit with its own IDT,
-    vmread rax, rdx                      ; its faults go to its own handlers
+    GVR  rax                      ; its faults go to its own handlers
     bt   eax, 10
     jnc  .stop
     mov  edx, 0x4812
-    vmread rax, rdx
+    GVR  rax
     cmp  eax, 0x3FF
     jbe  .stop
     mov  edx, 0x4404
-    vmread rax, rdx
+    GVR  rax
     mov  r8, rax
     movzx ecx, al
     cmp  ecx, 14
     jne  .np
     mov  edx, 0x6400
-    vmread rax, rdx
+    GVR  rax
     mov  cr2, rax                        ; the faulting address, as its handler reads it
 .np:bt   r8d, 11
     jnc  .ne
     mov  edx, 0x4406
-    vmread rax, rdx
+    GVR  rax
     mov  edx, 0x4018
-    vmwrite rdx, rax
+    GVW  rax
 .ne:mov  edx, 0x440C
-    vmread rax, rdx
+    GVR  rax
     mov  edx, 0x401A
-    vmwrite rdx, rax
+    GVW  rax
     and  r8d, 0x80000FFF
     mov  edx, 0x4016
-    vmwrite rdx, r8
+    GVW  r8
     inc  qword [rel tf_reflect]
     mov  eax, 1
     ret
@@ -1058,33 +1095,33 @@ tf_exc:
     lea  rsi, [rel tf_m_exc]
     call sub_puts
     mov  edx, 0x4404
-    vmread rax, rdx
+    GVR  rax
     movzx eax, al
     call sub_puthex32
     lea  rsi, [rel tf_m_err]
     call sub_puts
     mov  edx, 0x4406
-    vmread rax, rdx
+    GVR  rax
     call sub_puthex32
     lea  rsi, [rel tf_m_q]
     call sub_puts
     mov  edx, 0x6400
-    vmread rax, rdx
+    GVR  rax
     call sub_puthex32
     lea  rsi, [rel tf_m_cr3]
     call sub_puts
     mov  edx, 0x6802
-    vmread rax, rdx
+    GVR  rax
     call sub_puthex32
     lea  rsi, [rel tf_m_idt]
     call sub_puts
     mov  edx, 0x6818
-    vmread rax, rdx
+    GVR  rax
     call sub_puthex32
     mov  al, '/'
     call sub_putc
     mov  edx, 0x4812
-    vmread rax, rdx
+    GVR  rax
     call sub_puthex32
     lea  rsi, [rel tf_m_irq]
     call sub_puts
@@ -1115,11 +1152,11 @@ tf_wallclock:
 
 tf_skip:
     mov  edx, 0x440C
-    vmread rcx, rdx
+    GVR  rcx
     mov  edx, 0x681E
-    vmread rax, rdx
+    GVR  rax
     add  rax, rcx
-    vmwrite rdx, rax
+    GVW  rax
     ret
 
 tf_cpuid:
@@ -1199,7 +1236,7 @@ tf_rdmsr:
 .v: call tf_msr_field
     test edx, edx
     jz   .s
-    vmread rax, rdx
+    GVR  rax
     jmp  .r
 .s: call tf_msr_slot
     xor  eax, eax
@@ -1226,7 +1263,7 @@ tf_wrmsr:
     test edx, edx
     jz   .s
     pop  rax
-    vmwrite rdx, rax
+    GVW  rax
     jmp  .x
 .s: call tf_msr_slot
     pop  rax
@@ -1239,7 +1276,7 @@ tf_wrmsr:
 ; mov to/from CR (exit 28): CR0, CR3, CR4 kept in the VMCS for the face
 tf_cr:
     mov  edx, 0x6400
-    vmread rbx, rdx
+    GVR  rbx
     call tf_skip
     mov  ecx, ebx
     shr  ecx, 8
@@ -1259,7 +1296,7 @@ tf_cr:
     push rax
     push rdx
     mov  edx, 0x681C
-    vmread rax, rdx
+    GVR  rax
     mov  [rdi], rax
     pop  rdx
     pop  rax
@@ -1274,38 +1311,38 @@ tf_cr:
     je   .c4
     jmp  .ok                             ; CR8 and the rest: the face's own
 .c0:mov  edx, 0x6004
-    vmwrite rdx, rcx                     ; what it reads back
+    GVW  rcx                     ; what it reads back
     or   rcx, 0x20                       ; NE stays (VMX needs it)
     mov  edx, 0x6800
-    vmwrite rdx, rcx
+    GVW  rcx
     jmp  .ok
 .c3:mov  edx, 0x6802
-    vmwrite rdx, rcx
+    GVW  rcx
     jmp  .ok
 .c4:mov  edx, 0x6006
-    vmwrite rdx, rcx
+    GVW  rcx
     bts  rcx, 13                         ; VMXE stays
     mov  edx, 0x6804
-    vmwrite rdx, rcx
+    GVW  rcx
     jmp  .ok
 .from:
     xor  ecx, ecx
     cmp  eax, 3
     jne  .fz
     mov  edx, 0x6802
-    vmread rcx, rdx
+    GVR  rcx
 .fz:mov  [rdi], rcx
     cmp  rdi, rsi                        ; RSP target: back into the VMCS
     jae  .ok
     mov  edx, 0x681C
-    vmwrite rdx, rcx
+    GVW  rcx
 .ok:mov  eax, 1
     ret
 
 ; port I/O: firmware calls, console, lattice; the rest listed, reads all-ones
 tf_io:
     mov  edx, 0x6400
-    vmread rbx, rdx
+    GVR  rbx
     mov  [rel tf_lastio], ebx            ; the last port it used (screen shows)
     push r9                              ; the face's touch: the same transform
     push r10                             ;   on Omega (its own port view, key
@@ -1334,7 +1371,7 @@ tf_io:
     test eax, eax
     jnz  .ok
     mov  edx, 0x6400
-    vmread rbx, rdx
+    GVR  rbx
     mov  edx, ebx
     shr  edx, 16
     test ebx, 0x10                       ; string I/O: list it, skip it
@@ -1549,10 +1586,10 @@ tf_fw:
     push r13
     push r14
     mov  edx, 0x680A                     ; SS base
-    vmread rax, rdx
+    GVR  rax
     mov  r13, rax
     mov  edx, 0x681C
-    vmread rax, rdx
+    GVR  rax
     movzx eax, ax
     add  r13, rax
     add  r13, TF_GRAM                    ; host address of the stub's stack
@@ -1708,7 +1745,7 @@ tf_fw:
     jmp  .x
 .e820:                                   ; EBX = index, ES:DI = 20-byte entry
     mov  edx, 0x6806
-    vmread rax, rdx
+    GVR  rax
     mov  rdi, rax
     movzx eax, word [rel vx_g + 56]
     add  rdi, rax
@@ -1754,7 +1791,7 @@ tf_fw:
     jmp  .x
 .parm:
     mov  edx, 0x680C                     ; DS:SI → result buffer
-    vmread rax, rdx
+    GVR  rax
     mov  rdi, rax
     movzx eax, word [rel vx_g + 48]
     add  rdi, rax
@@ -1768,7 +1805,7 @@ tf_fw:
     jmp  .x
 .read:
     mov  edx, 0x680C
-    vmread rax, rdx
+    GVR  rax
     mov  rsi, rax
     movzx eax, word [rel vx_g + 48]
     add  rsi, rax
@@ -1802,7 +1839,7 @@ tf_fw:
     mov  eax, r14d
     call sub_puthex32
     mov  edx, 0x680C
-    vmread rax, rdx
+    GVR  rax
     movzx edx, word [rel vx_g + 48]
     add  rax, rdx
     add  rax, TF_GRAM
@@ -1843,7 +1880,7 @@ tf_fw:
     jmp  .x
 .hpar:
     mov  edx, 0x680C
-    vmread rax, rdx
+    GVR  rax
     mov  rdi, rax
     movzx eax, word [rel vx_g + 48]
     add  rdi, rax
@@ -1871,7 +1908,7 @@ tf_fw:
     lea  eax, [rcx + rax - 1]            ; LBA
     mov  r8d, eax
     mov  edx, 0x6806                     ; ES base + BX
-    vmread rax, rdx
+    GVR  rax
     mov  rdi, rax
     movzx eax, word [rel vx_g + 24]
     add  rdi, rax
@@ -1913,7 +1950,7 @@ tf_fw:
     jmp  .x
 .dap:                                    ; the disk address packet at DS:SI
     mov  edx, 0x680C
-    vmread rax, rdx
+    GVR  rax
     mov  rsi, rax
     movzx eax, word [rel vx_g + 48]
     add  rsi, rax

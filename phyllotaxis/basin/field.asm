@@ -754,5 +754,9 @@ fx_pow2_tab:      resq 32
 fx_hc:            resq 14
 fx_hs:            resq 14
 fx_atan_tab:      resd 32
+%ifdef HDGL_METAL
+fx_sin_tab        equ 0x0B00000          ; 16 KB, out of low memory (the payload grew toward the EBDA); below 128 MB
+%else
 fx_sin_tab:       resd FX_TAB
+%endif
 section .text

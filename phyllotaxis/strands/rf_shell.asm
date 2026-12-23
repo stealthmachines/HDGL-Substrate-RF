@@ -1540,7 +1540,11 @@ rf_msg:      resq 1
 rf_num:      resb 16
 rf_plain:    resb 256
 rf_dict:     resb RF_DICT_BLOCKS * 256
+%ifdef HDGL_METAL
+rf_pcm       equ 0x0B20000               ; 4 KB of samples, out of low memory (near the EBDA)
+%else
 rf_pcm:      resd 1024
+%endif
 rf_fk:       resq 1
 rf_fN:       resq 1
 rf_fr:       resq 1
