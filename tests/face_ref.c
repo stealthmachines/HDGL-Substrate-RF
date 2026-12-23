@@ -40,7 +40,11 @@ static void td_in(void*s,uint8_t k){ struct TD*t=s; t->scr[999]=k; }
 #ifndef NT
 #define NT 3000
 #endif
+/* the face operator uses K_64 as the OS grows it (gate8a): grown here too */
+extern int ph_emerge(void);
+void sub_puts(void){}
 int main(void){
+  ph_emerge();
   static struct TD ta, tb; static struct FaceNode cf; static unsigned char af[FN_SIZE];
   cf.name="c64"; cf.self=&ta; cf.basis.init=td_init; cf.basis.step=td_step; cf.basis.observe=td_obs; cf.basis.input=td_in;
   *(const char**)(af+FN_NAME)="c64"; *(void**)(af+FN_SELF)=&tb;
