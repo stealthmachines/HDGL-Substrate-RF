@@ -25,7 +25,7 @@
 TN_NAMES    equ 16
 TN_NAMEW    equ 32                       ; name bytes
 TN_VALW     equ 96                       ; value bytes
-TN_CAP      equ 4096                     ; caught text
+TN_CAP      equ 24576                    ; caught text (a visitor's run: ~70 exports)
 TN_URL      equ 96
 TN_PART     equ SAY_MAX - TN_URL - 12    ; answer text a frame
 
@@ -407,12 +407,27 @@ tn_serve:
     ret
 %endif
 
-; tn_answer: rsi = "Q <url>" → the answer, in parts, through tn_emit
+; tn_answer: rsi = "Q <url>" → the answer, in parts, through tn_emit.
+; The whole request (a world line can fill a say frame) is kept in tn_areq
+; and answered from there; tn_aurl, its first TN_URL - 1 bytes, heads each
+; part.
 tn_answer:
     push rbx
     push r12
     push r13
     add  rsi, 2
+    push rsi
+    lea  rdi, [rel tn_areq]
+    xor  ecx, ecx
+.q: mov  al, [rsi + rcx]
+    mov  [rdi + rcx], al
+    test al, al
+    jz   .qd
+    inc  ecx
+    cmp  ecx, SAY_MAX
+    jb   .q
+    mov  byte [rdi + rcx], 0
+.qd:pop  rsi
     lea  rdi, [rel tn_aurl]
     xor  ecx, ecx
 .u: mov  al, [rsi + rcx]
@@ -432,7 +447,7 @@ tn_answer:
     call sub_putc
     ; the answer's text → tn_cap / tn_capn
     mov  dword [rel tn_capn], 0
-    lea  rsi, [rel tn_aurl]
+    lea  rsi, [rel tn_areq]
     cmp  dword [rsi], 'zchg'
     jne  .h
     cmp  word [rsi + 4], ':/'
@@ -628,6 +643,7 @@ tn_mic:    resb 1
 tn_key:    resb TN_NAMEW
 tn_url:    resb TN_URL
 tn_aurl:   resb TN_URL
+tn_areq:   resb SAY_MAX + 4              ; the whole request
 tn_line:   resb 256
 tn_words:  resb SAY_MAX + 8
 tn_req:    resb SAY_MAX + 8

@@ -104,6 +104,9 @@ HZ_SRCMAX   equ 0x40000                  ; a file of T: up to 256 KB
 HZ_MAXSTEP  equ 200000000                ; a program that never halts stops here
 HZ_VSTEP    equ 4000000                  ; the same for a visitor's (exec, run)
 HZ_XMAX     equ 1024                     ; a visitor's program: 128 words at most
+HZ_NVIS     equ 8                        ; visitors sending exec+ lines at once
+HZ_XSLOT    equ 16 + HZ_XMAX + 8         ; id, bytes so far, age, cells flag, words
+HZ_NLOST    equ 16                       ; visitors whose exec+ lines were dropped
 HZ_RING     equ 16                       ; Josef's SAY1 export ring: 16 x 256 B
 
 ; tokens: 16 bytes: kind, len, punct (dword at +4), value or pointer (+8)
@@ -2428,6 +2431,7 @@ hz_run:
     mov  ecx, 256 * HZ_CELL / 8
     xor  eax, eax
     rep  stosq
+    mov  dword [rel hz_cown], -1         ; no visitor's cells now
     pop  rsi
 .kp:mov  [rel hz_base], rsi
     mov  [rel hz_pc], rsi
@@ -3916,6 +3920,7 @@ hz_a85:
 hz_wcmd:
     push rsi
     mov  r9d, eax
+    mov  [rel hz_wvis], eax
     mov  eax, [rsi]
     cmp  eax, 'seed'
     je   .seed
@@ -3937,7 +3942,14 @@ hz_wcmd:
 .exec:
     add  rsi, 4
     xor  edx, edx
-    cmp  byte [rsi], '+'
+    cmp  byte [rsi], '-'
+    jne  .e0
+    cmp  byte [rsi + 1], ' '
+    ja   .no
+    mov  eax, r9d
+    call hz_xdrop
+    jmp  .yes
+.e0:cmp  byte [rsi], '+'
     jne  .e1
     inc  rsi
     inc  edx
@@ -3954,6 +3966,7 @@ hz_wcmd:
     ret
 hz_seed:                                 ; rsi = "<hex a> <hex b>"
     push rbx
+    call hz_cfor
     call hz_hex
     jc   .bad
     mov  rbx, rax
@@ -4009,54 +4022,226 @@ hz_hex:                                  ; rsi → rax, CF if no hex digit
     ret
 .no:stc
     ret
-; hz_exec: rsi = atoms, eax = the visitor, edx = 1 if more lines follow
+; hz_exec: rsi = atoms, eax = the visitor, edx = 1 if more lines follow.
+; Each visitor's exec+ lines gather in a slot of their own (HZ_NVIS of them),
+; so visitors sending at once never mix. When more than HZ_NVIS send at once
+; the one longest quiet loses its slot; its id is kept (hz_lost) so that the
+; rest of that program is refused, up to and including its exec, instead of
+; running a program with a part missing.
 hz_exec:
     push rbx
+    push r12
     mov  ebx, edx
-    cmp  eax, [rel hz_xvis]              ; another visitor's half program: gone
-    je   .s
-    mov  [rel hz_xvis], eax
-    mov  dword [rel hz_xn], 0
+    mov  r12d, eax
+    call hz_lostq                        ; dropped earlier: refused to its end
+    jnc  .s0
+    test ebx, ebx
+    jnz  .lx
+    mov  eax, r12d
+    call hz_lostdel
+.lx:lea  rsi, [rel hz_m_xlost]
+    call sub_puts
+    jmp  .r
+.s0:push rsi
+    mov  eax, r12d
+    call hz_vslot                        ; → rdi the slot
+    pop  rsi
+    mov  r8, rdi
 .s: cmp  byte [rsi], ' '
     jne  .d
     inc  rsi
     jmp  .s
-.d: mov  edi, [rel hz_xn]
+.d: mov  edi, [r8 + 4]
     mov  ecx, HZ_XMAX
     sub  ecx, edi
-    add  rdi, hz_xcode
+    lea  rdi, [r8 + rdi + 16]
+    push r8
     call hz_a85
+    pop  r8
     test eax, eax
     js   .bad
-    add  [rel hz_xn], eax
+    add  [r8 + 4], eax
     test ebx, ebx
     jz   .go
+    mov  eax, [r8 + 4]
+    push rax
     lea  rsi, [rel hz_m_xmore]
     call sub_puts
-    mov  eax, [rel hz_xn]
+    pop  rax
     call sub_putdec
     lea  rsi, [rel hz_m_xmore2]
     call sub_puts
-    pop  rbx
-    ret
-.go:mov  ecx, [rel hz_xn]
-    mov  dword [rel hz_xn], 0
+    jmp  .r
+.go:mov  ecx, [r8 + 4]
+    mov  dword [r8 + 4], 0
     test ecx, ecx
     jz   .bad
     test ecx, 7
     jnz  .bad
+    push rcx
+    lea  rsi, [r8 + 16]                  ; the words to hz_xcode (the slot is
+    mov  rdi, hz_xcode                   ;   free again for the next program)
+    rep  movsb
+    pop  rcx
     shr  ecx, 3
     lea  rsi, [rel hz_m_xhead]
     call sub_puts
     mov  rsi, hz_xcode
+    pop  r12
     pop  rbx
     jmp  hz_xrun
 .bad:
-    mov  dword [rel hz_xn], 0
+    mov  dword [r8 + 4], 0
     lea  rsi, [rel hz_m_xbad]
     call sub_puts
+.r: pop  r12
     pop  rbx
     ret
+
+; hz_xdrop: exec- (eax = the visitor): a partial program dropped, and the
+; visitor no longer counted as cut off (ark telnet sends it when one leaves)
+hz_xdrop:
+    push rax
+    call hz_lostdel
+    pop  rax
+    call hz_vfind
+    jc   .n
+    mov  dword [rdi + 4], 0
+    mov  dword [rdi + 8], 0              ; the slot free
+    mov  byte [rdi + 12], 0
+.n: lea  rsi, [rel hz_m_xdrop]
+    jmp  sub_puts
+
+; hz_vfind: eax = a visitor → rdi its slot, or CF if it has none
+hz_vfind:
+    mov  rdi, hz_xslot
+    mov  ecx, HZ_NVIS
+.l: cmp  dword [rdi + 8], 0              ; age 0: free
+    je   .n
+    cmp  [rdi], eax
+    je   .y
+.n: add  rdi, HZ_XSLOT
+    dec  ecx
+    jnz  .l
+    stc
+    ret
+.y: clc
+    ret
+
+; hz_vslot: eax = a visitor → rdi its slot (a free one, or the one longest
+; quiet: a program half sent there is dropped and its visitor kept in
+; hz_lost), made the newest
+hz_vslot:
+    push rbx
+    mov  ebx, eax
+    call hz_vfind
+    jnc  .t
+    mov  rdi, hz_xslot                   ; the oldest (a free one is age 0)
+    mov  rdx, rdi
+    mov  ecx, HZ_NVIS
+.o: mov  eax, [rdi + 8]
+    cmp  eax, [rdx + 8]
+    jae  .o1
+    mov  rdx, rdi
+.o1:add  rdi, HZ_XSLOT
+    dec  ecx
+    jnz  .o
+    mov  rdi, rdx
+    cmp  dword [rdi + 8], 0
+    je   .new
+    cmp  dword [rdi + 4], 0
+    je   .new
+    mov  eax, [rdi]                      ; a program half sent: dropped
+    call hz_lostadd
+.new:
+    mov  [rdi], ebx
+    mov  dword [rdi + 4], 0
+    mov  byte [rdi + 12], 0
+.t: inc  dword [rel hz_xage]
+    mov  eax, [rel hz_xage]
+    mov  [rdi + 8], eax
+    pop  rbx
+    ret
+
+; hz_lostadd / hz_lostdel / hz_lostq: eax = a visitor; hz_lostq: CF if kept
+hz_lostadd:
+    mov  ecx, [rel hz_lostw]
+    and  ecx, HZ_NLOST - 1
+    lea  rdx, [rel hz_lost]
+    mov  [rdx + rcx*4], eax
+    lea  rdx, [rel hz_lostu]
+    mov  byte [rdx + rcx], 1
+    inc  dword [rel hz_lostw]
+    ret
+hz_lostdel:
+    xor  ecx, ecx
+    lea  rdx, [rel hz_lost]
+    lea  r10, [rel hz_lostu]
+.l: cmp  byte [r10 + rcx], 0
+    je   .n
+    cmp  [rdx + rcx*4], eax
+    jne  .n
+    mov  byte [r10 + rcx], 0
+.n: inc  ecx
+    cmp  ecx, HZ_NLOST
+    jb   .l
+    ret
+hz_lostq:
+    xor  ecx, ecx
+    lea  rdx, [rel hz_lost]
+    lea  r10, [rel hz_lostu]
+.l: cmp  byte [r10 + rcx], 0
+    je   .n
+    cmp  [rdx + rcx*4], eax
+    je   .y
+.n: inc  ecx
+    cmp  ecx, HZ_NLOST
+    jb   .l
+    clc
+    ret
+.y: stc
+    ret
+
+; hz_cfor: the cells for the visitor hz_wvis. If someone else (another
+; visitor, or a program run on this machine) used them since, they are
+; cleared, so no visitor sees another's numbers; a visitor who had cells
+; there is told.
+hz_cfor:
+    push rdi
+    push rsi
+    push rdx
+    push rcx
+    push rax
+    mov  eax, [rel hz_wvis]
+    cmp  eax, [rel hz_cown]
+    je   .k
+    mov  [rel hz_cown], eax
+    mov  rdi, hz_cells
+    mov  ecx, 256 * HZ_CELL / 8
+    xor  eax, eax
+    rep  stosq
+    mov  eax, [rel hz_wvis]
+    call hz_vfind
+    jc   .k0
+    cmp  byte [rdi + 12], 0
+    je   .k1
+    lea  rsi, [rel hz_m_cclr]
+    call sub_puts
+    jmp  .k1
+.k0:mov  eax, [rel hz_wvis]
+    call hz_vslot
+.k1:mov  byte [rdi + 12], 1
+    jmp  .x
+.k: mov  eax, [rel hz_wvis]
+    call hz_vslot
+    mov  byte [rdi + 12], 1
+.x: pop  rax
+    pop  rcx
+    pop  rdx
+    pop  rsi
+    pop  rdi
+    ret
+
 hz_resrun:                               ; run: the resident program
     cmp  byte [rel hz_res], 0
     jne  .r
@@ -4067,6 +4252,7 @@ hz_resrun:                               ; run: the resident program
     mov  rsi, hz_code
     mov  ecx, [rel hz_nw]
 hz_xrun:                                 ; a visitor's run: rsi, ecx words
+    call hz_cfor
     mov  byte [rel hz_keep], 1
     mov  dword [rel hz_maxw], HZ_VSTEP
     call hz_run
@@ -4193,6 +4379,9 @@ hz_m_xbad:  db "[holyc] exec <atoms>: Ascii85 gate words (groups of 5 atoms), wh
 hz_m_xmore: db "[holyc] exec: ", 0
 hz_m_xmore2: db " bytes so far", 10, 0
 hz_m_xhead: db "[holyc] exec: a visitor's gate words, run on the lattice", 10, 0
+hz_m_xlost: db "[holyc] exec: part of your program was dropped (more than 8 visitors were sending at once), so it is not run; after its exec line, send it again", 10, 0
+hz_m_xdrop: db "[holyc] exec-: your partial program is dropped", 10, 0
+hz_m_cclr:  db "[holyc] your cells were cleared: another visitor, or this machine, used them since your last line", 10, 0
 hz_m_rhead: db "[holyc] run: the resident program", 10, 0
 hz_m_nores: db "[holyc] no resident program (moire templeos holyc <program> lowers one)", 10, 0
 hz_m_over:  db "a cell passed 768 bits", 0
@@ -4226,8 +4415,12 @@ hz_work:    resq 1                       ; steps: words and FIRE / WATER turns
 hz_maxw:    resd 1
 hz_nexp:    resd 1                       ; Export()s lowered so far
 hz_ringw:   resd 1                       ; the export ring's producer index
-hz_xvis:    resd 1                       ; whose exec+ lines hz_xcode holds
-hz_xn:      resd 1
+hz_wvis:    resd 1                       ; the visitor whose world line this is
+hz_cown:    resd 1                       ; whose cells hz_cells holds (-1: a local run)
+hz_xage:    resd 1                       ; slot ages: the newest is the largest
+hz_lostw:   resd 1
+hz_lost:    resd HZ_NLOST
+hz_lostu:   resb HZ_NLOST
 hz_cut:     resb 1
 hz_fbuf:    resb 264
 alignb 8
@@ -4259,6 +4452,7 @@ HIRES hz_code, 8 * HZ_NWORD
 HIRES hz_cells, HZ_CELL * 256
 HIRES hz_ring, 256 * HZ_RING
 HIRES hz_xcode, HZ_XMAX + 8
+HIRES hz_xslot, HZ_NVIS * HZ_XSLOT
 HIRES hz_zbuf, 336
 HIRES hz_ta, 96
 HIRES hz_tb, 96

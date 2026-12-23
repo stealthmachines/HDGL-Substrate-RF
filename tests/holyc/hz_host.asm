@@ -26,6 +26,7 @@ _start:
     cmp  byte [rax + 3], 'l'
     jne  .dump
     lea  rsi, [inbuf]
+    mov  dword [visid], 1
 .wl:cmp  byte [rsi], 0
     je   .exit
     mov  rdi, rsi                        ; the line's end → 0
@@ -39,7 +40,24 @@ _start:
     inc  rdi
 .wz2:
     push rdi
-    mov  eax, 1                          ; visitor 1
+    cmp  byte [rsi], '@'                 ; "@<hex> line": as visitor <hex>
+    jne  .w1
+    inc  rsi
+    xor  eax, eax
+.wh:movzx ecx, byte [rsi]
+    cmp  ecx, ' '
+    jbe  .wv
+    sub  ecx, '0'
+    cmp  ecx, 9
+    jbe  .wd
+    sub  ecx, 'a' - '0' - 10
+.wd:shl  eax, 4
+    or   eax, ecx
+    inc  rsi
+    jmp  .wh
+.wv:inc  rsi
+    mov  [visid], eax
+.w1:mov  eax, [visid]                   ; visitor 1 unless an @ said another
     call hz_wcmd
     pop  rsi
     jmp  .wl
@@ -118,5 +136,6 @@ section .data
 outfd: db 1
 section .bss
 cb: resb 1
+visid: resd 1
 db_: resb 32
 inbuf: resb 65536

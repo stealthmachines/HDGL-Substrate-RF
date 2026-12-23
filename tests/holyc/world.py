@@ -69,5 +69,34 @@ big = encode_atoms85(w("NOP") * 129)
 o = world(["exec+ " + big[i:i + 190] for i in range(0, len(big), 190)] + ["exec "]); check("past 1024 bytes refused", "Ascii85 gate words" in o, o)
 o = world(["run"]); check("run with no resident program", "no resident program" in o, o)
 o = world(["look"]); check("other lines left to the world", o == "", o)
+# 6. several visitors at once (each line "@<visitor> <line>", as ark telnet
+#    tags them): their exec+ lines never mix, nor do their cells
+src = "I64 x = 1;\n" + "".join("x += %d;\nExport(x);\n" % i for i in range(1, 30))
+la = exec_lines(emit_bytecode(lower_holyc(src)))
+lb = exec_lines(emit_bytecode(lower_holyc(src.replace("I64 x = 1;", "I64 x = 1000;"))))
+mix = []
+for i in range(max(len(la), len(lb))):
+    if i < len(la): mix.append("@a " + la[i])
+    if i < len(lb): mix.append("@b " + lb[i])
+o = world(mix); c = zp(o)
+want_a = [1 + sum(range(1, i + 1)) for i in range(1, 30)]
+want_b = [1000 + sum(range(1, i + 1)) for i in range(1, 30)]
+got = [x["b"] for x in c]
+check("two visitors' exec+ lines interleaved: each program whole (%d + %d lines)" % (len(la), len(lb)),
+      len(la) > 1 and sorted(got) == sorted(want_a + want_b) and got[:29] in (want_a, want_b), o)
+blob = emit_bytecode(lower_holyc("Export(s);\n"))
+o = world(["@a seed 5 3", "@b " + exec_lines(blob)[0], "@a " + exec_lines(blob)[0]]); c = zp(o)
+check("a visitor never sees another's cells; the first is told theirs were cleared",
+      [(x["a"], x["b"]) for x in c] == [(5, 3), (0, 0), (0, 0)] and "your cells were cleared" in o, o)
+o = world(["@a seed 5 3", "@a " + exec_lines(blob)[0]]); c = zp(o)
+check("alone, a visitor's seed stays for their exec", [(x["a"], x["b"]) for x in c] == [(5, 3), (5, 3)] and "cleared" not in o, o)
+# 7. broken exec+ streams
+o = world(["@a " + la[0], "@a exec-"] + ["@a " + l for l in la]); c = zp(o)
+check("exec- drops a partial program; the whole one sent after it runs whole",
+      "partial program is dropped" in o and [x["b"] for x in c] == want_a, o)
+lines = ["@%x %s" % (v, la[0]) for v in range(1, 10)] + ["@1 " + l for l in la[1:]] + ["@1 " + l for l in la]
+o = world(lines); c = zp(o)
+check("9 visitors at once: the one pushed out is refused to its exec, then runs whole",
+      "part of your program was dropped" in o and [x["b"] for x in c] == want_a, o)
 print("== world line: %d passed, %d failed" % (ok, bad))
 sys.exit(1 if bad else 0)

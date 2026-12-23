@@ -69,11 +69,11 @@ Line 7 of `T:/Demo/Print.HC.Z` is `"%10h?d\n",123456789;`. TempleOS's own source
 | `%f` with SSE (`cvttsd2si`, `subsd`) | `hz_f64` (literals), `.nf`, `hz_bq` and `hz_pfmt`'s `sp_out_eng` / `sp_out_f` steps in `face_holyc.asm`; `f64_bits`, `f64_parts`, `pf_q`, `pf_eng`, `pf_f` in the twin (gate9h) | **Changed:** no SSE and no x87. An F64 literal such as `12345.0` or `.00123456789` becomes its IEEE bits, rounded to nearest with ties to even, as HolyC's compiler rounds it. The bits sit in the cell's b, the way TempleOS passes an F64 to Print in an I64 slot. `%f` and `%n` take m × 2^x apart and do StrPrintJoin's steps on that exact fraction, with one rounding at the end. TempleOS rounds after each floating multiply as well, so where a step lands exactly on a half, it can show one more in the last place: `%.1f` of 9.95 is 10.0 there and 9.9 here. Values below 2^-76 or above 2^117, infinity, NaN and subnormals stop the program with "past 64 bits". `%e` and `%g` are still not given. |
 | `%t` over 99 hours | not taken | TempleOS has no `%t` code (see Message 4). |
 | Check against `StrPrint.HC.Z` and `Print.HC.Z` on T: | done | Read from the TempleOS ISO with the same RedSea and LZW code rfOS uses. |
-| Road ahead (demos, public telnet, a mesh of cells, the desktop) and what must be tested before outsiders are let in | not code | Kept for later. The telnet visitor → ark telnet → cable → H81 → visitor loop has not been run end to end; the H81 runs went over the hatch. |
+| Road ahead (demos, public telnet, a mesh of cells, the desktop) and what must be tested before outsiders are let in | gate9i: four of the five done | The telnet visitor → ark telnet → cable → H81 → visitor loop ran end to end (see "Visitors on the real loop" below). Port 2323 stays closed until Josef says. |
 
 ## exec safety (gate9f)
 
-A visitor's words come from anyone on telnet. Before `exec` was opened to them, `hz_run` gained these checks. Each one is tested in `tests/holyc/world.py`, with 22 checks in all.
+A visitor's words come from anyone on telnet. Before `exec` was opened to them, `hz_run` gained these checks. Each one is tested in `tests/holyc/world.py`, with 27 checks in all (gate9i added visitors kept apart).
 
 | Risk | Check | Test |
 |---|---|---|
@@ -88,3 +88,24 @@ A visitor's words come from anyone on telnet. Before `exec` was opened to them, 
 | A Print format that needs more than 64 bits or 20 places | PRINT 0x17 stops the program with that reason instead of printing a wrong number | `tests/holyc/print_wide.HC` |
 
 The CRC8 is a check against damage, not against a visitor, since anyone can compute it. The bounds above are what keep a visitor's program in its place.
+
+## Visitors kept apart (gate9i)
+
+Before gate9i every visitor shared one half-sent program and one set of cells, so two visitors sending `exec+` at once mixed their words, and one visitor's `seed` changed another's numbers.
+
+| Risk | Check | Test (`tests/holyc/world.py`) |
+|---|---|---|
+| Two visitors send `exec+` lines at once | each visitor has a slot of its own for its half-sent program (8 slots, in high memory); `exec` runs only that visitor's words | two programs sent line by line, interleaved, each run whole |
+| A visitor's cells changed by another | the cells have an owner; when another visitor (or this machine) runs or seeds, the cells are cleared first, and the visitor who had them is told "your cells were cleared" | a seed, another visitor's run, then the first visitor's run sees cleared cells and the note |
+| A ninth visitor pushes out a half-sent program | the visitor who waited longest loses its slot and is remembered (16 at most); its lines are refused up to and including its own `exec`, so a program missing its start never runs | 9 visitors; the one pushed out is refused to its `exec`, then sends a whole program that runs whole |
+| A visitor leaves halfway through | `exec-` drops that visitor's half-sent program; ark telnet sends it when a visitor quits, goes or is let go | `exec-` then a whole program runs whole |
+
+## Visitors on the real loop (gate9i)
+
+Run on the H81 with a private secret set on both ends (`say key <secret>` on the H81, `--secret` on ark telnet): ark telnet 0.2 in WSL on this PC, `--hdgl` to a relay on the Windows side of the same PC that puts each frame on the cable to the H81 and back (WSL has no wire of its own; the relay stands in for ark telnet's `--cable`, and passes frames unopened).
+
+- `send_holyc_to_ark.py tests/holyc/fib_768_bench.HC`: all 5 exports came back and decode to Fibonacci numbers F(2), F(182), F(362), F(542) and F(727) exactly.
+- Two visitors at once, each sending a 4-line `exec+` program with 29 exports: each got its own 29 numbers, exact, and none of the other's.
+- The loop found two faults, both fixed in gate9i: the world line was cut at 95 bytes (tunnel.asm copied the request into the 96-byte header of the answer), so any `exec` line longer than about 73 atoms arrived broken; and an answer was cut at 4 KB, about 12 exports (it is 24 KB now).
+
+Not tested on the real loop: `--cable` from a Linux host wired to the H81 (WSL has no raw access), and the relay between two separate hosts.
