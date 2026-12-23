@@ -75,7 +75,9 @@ se_words:
 .b: cmp  byte [rsi], 0
     jne  .g
     lea  rsi, [rel se_m_dflt]
-.g: call say_init
+.g: push rsi                             ; (say_init does not keep rsi)
+    call say_init
+    pop  rsi
     jmp  say_build
 
 ; se_have: → ecx bit 0 sound, 1 cable, 2 disk, 3 screen, 4 lights, 5 timers

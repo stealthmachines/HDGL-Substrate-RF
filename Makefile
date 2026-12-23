@@ -25,6 +25,11 @@ $(B)/substrate.bin: $(PH)/omega.asm $(SRC) | $(B)
 	$(NASM) -f bin -w-other -DHDGL_METAL $(if $(NO_OVERLORD),-DNO_OVERLORD -DSTRAND_MASK=0x37,-DSTRAND_MASK=0x3F) $(INC) $< -o $@
 	@sz=$$(stat -c %s $@); max=$$(( $(SUB_SECTORS) * 512 )); \
 	  echo "  payload $$sz bytes (room $$max)"; test $$sz -le $$max
+	@echo "[map all $(B)/substrate.map]" > $(B)/map.inc
+	@$(NASM) -f bin -w-other -DHDGL_METAL $(if $(NO_OVERLORD),-DNO_OVERLORD -DSTRAND_MASK=0x37,-DSTRAND_MASK=0x3F) -P$(B)/map.inc $(INC) $< -o $(B)/substrate.chk
+	@top=$$(awk '$$NF==".bss"{print $$3}' $(B)/substrate.map); \
+	  echo "  low memory used to 0x$$top (must stay below the firmware's EBDA: 0x9C000)"; \
+	  test $$(printf %d 0x$$top) -le $$(printf %d 0x9C000)
 
 # ── our OS inside the TempleOS face (flat 64-bit, ORG 0x21100000, LBA 1024):
 #    TempleOS runs it with Call(0x21100000); output at 0x21001000

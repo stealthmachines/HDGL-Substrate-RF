@@ -666,7 +666,11 @@ wf_msg:    resb 8
 wf_cos:    resw WF_N
 wf_tpl:    resw WF_N
 wf_scr:    resw WF_SYM
+%ifdef HDGL_METAL
+wf_tx      equ 0x0E5A0000               ; out of low memory (it reached the firmware's EBDA)
+%else
 wf_tx:     resw WF_SYM * WF_MAXS
+%endif
 wf_k:      resb WF_NB
 wf_ph:     resb WF_NB
 wf_run:    resb WF_NB
