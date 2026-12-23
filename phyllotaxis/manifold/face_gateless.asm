@@ -38,7 +38,7 @@ gx_trc      equ GX_AREA + 0xC00          ; 512: its last 64 steps
 gx_tro      equ GX_AREA + 0xE00          ; 64
 gx_wk       equ GX_AREA + 0xE40          ; 64: the last page walk (debug)
 GX_RAM      equ 0x25000000               ; guest physical RAM (TF_GSIZE)
-GX_SLICE    equ 14318                    ; instructions per share: one HPET count each, so its clock runs at the pace it is stepped
+GX_SLICE    equ 200000                   ; instructions per share
 GX_NF       equ 128                      ; other VMCS fields kept
 
 section .text
@@ -3878,7 +3878,20 @@ gx_i_x87:
     mov  [rel gx_cctgt], rax
     call gx_fpin
     call [rel gx_cctgt]
+    pushfq                               ; (FCOMI and FUCOMI answer in flags)
     call gx_fpout
+    pop  rdx
+    cmp  byte [rel gx_op], 0xDB          ; DB/DF E8-F7: FUCOMI(P), FCOMI(P):
+    je   .ci                             ;   ZF PF CF are its own, OF SF AF 0
+    cmp  byte [rel gx_op], 0xDF
+    jne  gx_go
+.ci:movzx eax, byte [rel gx_mrb]
+    sub  eax, 0xE8
+    cmp  eax, 0x0F
+    ja   gx_go
+    and  edx, 0x45
+    and  qword [rel gx_fl], ~GX_FMASK
+    or   [rel gx_fl], rdx
     jmp  gx_go
 .mem:
     movzx eax, byte [rel gx_reg]
