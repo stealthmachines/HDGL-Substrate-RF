@@ -202,6 +202,9 @@ hz_let:
     push r12
     mov  r12, rsi
     mov  qword [rel hz_lpg], -1          ; live: every glyph, wrapping
+    mov  dword [rel hz_lpsz], HZ_LPAGE   ; the whole screen but its last rows
+    mov  qword [rel hz_lscr], 0xB8000
+    mov  qword [rel hz_lsteps], 0
     mov  byte [rel hz_lcells], 0
     mov  dword [rel hz_lhold], HZ_LHOLD
     cmp  dword [rsi], 'hold'
@@ -371,7 +374,7 @@ hz_lglyph:
     push rax
     mov  rax, rcx
     xor  edx, edx
-    mov  edi, HZ_LPAGE
+    mov  edi, [rel hz_lpsz]
     div  rdi
     cmp  rax, [rel hz_lpg]               ; only that page's glyphs
     pop  rax
@@ -381,7 +384,7 @@ hz_lglyph:
 .put:push rax
     mov  rax, rcx
     xor  edx, edx
-    mov  edi, HZ_LPAGE
+    mov  edi, [rel hz_lpsz]
     div  rdi
     mov  rcx, rdx
     pop  rax
@@ -390,7 +393,8 @@ hz_lglyph:
     cmp  qword [rel hz_lpos], 0
     je   .pw
     call hz_lturn
-.pw:mov  [0xB8000 + rcx*2], al
+.pw:mov  rdi, [rel hz_lscr]
+    mov  [rdi + rcx*2], al
 .adv:inc qword [rel hz_lpos]
     jmp  .x
 .nl:mov  rax, rcx
@@ -417,16 +421,16 @@ hz_lturn:
     mov  rax, [rel hz_lpos]
     dec  rax
     xor  edx, edx
-    mov  ecx, HZ_LPAGE
+    mov  ecx, [rel hz_lpsz]
     div  rcx
     inc  rax                             ; this page's number, from 1
     push rax
-    mov  edi, 0xB8000 + HZ_LPAGE * 2     ; "[let] page N", on row 22
+    call hz_lsrow                        ; "[let] page N", on the status row
     mov  ecx, 80
 .c: mov  byte [rdi], ' '
     add  rdi, 2
     loop .c
-    mov  edi, 0xB8000 + HZ_LPAGE * 2
+    call hz_lsrow
     lea  rsi, [rel hz_m_lpage]
 .m: lodsb
     test al, al
@@ -455,8 +459,8 @@ hz_lturn:
     test ecx, ecx
     jz   .cl
     call xh_delay_ms
-.cl:mov  edi, 0xB8000
-    mov  ecx, HZ_LPAGE
+.cl:mov  rdi, [rel hz_lscr]
+    mov  ecx, [rel hz_lpsz]
 .cc:mov  byte [rdi], ' '
     add  rdi, 2
     loop .cc
@@ -466,6 +470,125 @@ hz_lturn:
     pop  rcx
     pop  rax
     ret
+
+; hz_lsrow: rdi = the status row, below the glyphs
+hz_lsrow:
+    mov  edi, [rel hz_lpsz]
+    add  rdi, rdi
+    add  rdi, [rel hz_lscr]
+    ret
+
+; ── moire templeos both: the stepper and the gate at the same time ────────
+; TempleOS's face is stepped by rfOS (gateless) and, in the same turns, the
+; gate takes the same ISO's bytes as they are (as `let`): each turn of the
+; face, HZ_BTURN more gate words. TempleOS's screen shows on rows 0..11, the
+; gate's glyphs on rows 12..21, wrapping in place, row 22 their status.
+HZ_BTURN    equ 200                      ; gate words a turn of the face
+HZ_BROW     equ 12
+HZ_BROWS    equ 10
+hz_bopen:
+    mov  qword [rel hz_lpg], -1
+    mov  dword [rel hz_lpsz], 80 * HZ_BROWS
+    mov  qword [rel hz_lscr], 0xB8000 + HZ_BROW * 160
+    mov  dword [rel hz_lhold], 0         ; no holding: the face goes on
+    mov  qword [rel hz_lpos], 0
+    mov  qword [rel hz_lsteps], 0
+    mov  byte [rel hz_ldone], 0
+    mov  byte [rel hz_lfirst], 1
+    mov  edi, 0xB8000 + HZ_BROW * 160
+    mov  ecx, 80 * (HZ_BROWS + 1)
+.c: mov  byte [rdi], ' '
+    add  rdi, 2
+    loop .c
+    ret
+
+; hz_bturn: one turn of the gate beside the face (caller's registers kept)
+hz_bturn:
+    cmp  byte [rel tf_both], 0
+    je   .r
+    cmp  byte [rel hz_ldone], 0
+    jne  .r
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    lea  rax, [rel hz_lglyph]
+    mov  [rel io_lcapf], rax
+    mov  byte [rel io_lcap], 1
+    mov  byte [rel hz_letb], 1
+    xor  eax, eax
+    cmp  byte [rel hz_lfirst], 0
+    sete al                              ; the first turn: a fresh lattice
+    mov  [rel hz_keep], al
+    mov  [rel hz_lres], al
+    mov  eax, HZ_BTURN
+    cmp  byte [rel hz_lfirst], 0
+    jne  .m
+    add  eax, [rel hz_work]
+.m: mov  [rel hz_maxw], eax
+    mov  eax, [TF_ISO + 16*2048 + 80]
+    shl  rax, 11
+    mov  rcx, rax
+    shr  rcx, 3
+    mov  rsi, TF_ISO
+    call hz_run
+    mov  byte [rel hz_letb], 0
+    mov  byte [rel io_lcap], 0
+    mov  byte [rel hz_lres], 0
+    mov  byte [rel hz_keep], 0
+    mov  byte [rel hz_lfirst], 0
+    lea  rax, [rel hz_m_long]            ; only its turn's share ended: on
+    cmp  [rel hz_lwhy], rax              ;   next turn
+    jne  .d
+    cmp  qword [rel hz_work], HZ_LSTEP
+    jb   .x
+.d: mov  byte [rel hz_ldone], 1          ; the gate's run ended: said on its row
+    call hz_lsrow
+    mov  ecx, 80
+    push rdi
+.cl:mov  byte [rdi], ' '
+    add  rdi, 2
+    loop .cl
+    pop  rdi
+    lea  rsi, [rel hz_m_bdone]
+.p: lodsb
+    test al, al
+    jz   .n
+    mov  [rdi], al
+    add  rdi, 2
+    jmp  .p
+.n: mov  rax, [rel hz_lsteps]
+    lea  rsi, [rel dec_buf + 31]
+    mov  byte [rsi], 0
+    mov  ecx, 10
+.dd:xor  edx, edx
+    div  rcx
+    add  dl, '0'
+    dec  rsi
+    mov  [rsi], dl
+    test rax, rax
+    jnz  .dd
+.dp:lodsb
+    test al, al
+    jz   .x
+    mov  [rdi], al
+    add  rdi, 2
+    jmp  .dp
+.x: pop  r11
+    pop  r10
+    pop  r9
+    pop  r8
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rax
+.r: ret
 
 ; hz_dec: rsi → rax = a decimal number, CF if none
 hz_dec:
@@ -2741,11 +2864,13 @@ hz_run:
     rep  stosq
     mov  dword [rel hz_cown], -1         ; no visitor's cells now
     pop  rsi
-.kp:mov  [rel hz_base], rsi
+.kp:cmp  byte [rel hz_lres], 0           ; both: the gate goes on where it was
+    jne  .kr
+    mov  [rel hz_base], rsi
     mov  [rel hz_pc], rsi
     mov  byte [rel hz_flag], 0
     mov  qword [rel hz_work], 0
-    xor  r15d, r15d                      ; steps
+.kr:xor  r15d, r15d                      ; steps
 .f: mov  rsi, [rel hz_pc]
     cmp  rsi, [rel hz_base]
     jb   .out
@@ -2861,7 +2986,7 @@ hz_run:
     cmp  byte [rel hz_letb], 0           ; let be: its end kept for the status
     je   .sy
     mov  [rel hz_lwhy], rsi
-    mov  [rel hz_lsteps], r15
+    add  [rel hz_lsteps], r15
     jmp  .sx
 .sy:push rsi
     lea  rsi, [rel hz_m_end]
@@ -4722,6 +4847,7 @@ hz_m_lmoved: db "[templeos let] cells off (0,0): ", 0
 hz_m_lmoved2: db " of 256 (the low 64 bits shown)", 10, 0
 hz_m_ls1:   db "[let] ", 0
 hz_m_lpage: db "[let] page ", 0
+hz_m_bdone: db "[let] the gate's run ended, steps: ", 0
 hz_m_lof:   db " of ", 0
 hz_m_ls2:   db " pages, ", 0
 hz_m_ls3:   db " steps; let show <n> | cells | hold <ms>", 0
@@ -4757,6 +4883,13 @@ hz_letb:    resb 1
 hz_lcells:  resb 1
 alignb 8
 hz_lhold:   resd 1
+hz_lres:    resb 1                       ; both: hz_run goes on where it was
+hz_ldone:   resb 1
+hz_lfirst:  resb 1
+tf_both:    resb 1                       ; moire templeos both
+alignb 4
+hz_lpsz:    resd 1                       ; glyph places a page
+hz_lscr:    resq 1                       ; where its page starts on the screen
 hz_lpg:     resq 1                       ; the page kept (-1: live, wrapping)
 hz_lpos:    resq 1                       ; glyph places so far
 hz_lsteps:  resq 1

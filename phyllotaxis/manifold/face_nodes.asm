@@ -1065,6 +1065,9 @@ tf_view:                                 ; copy the cells that changed
     mov  esi, TF_GRAM + 0xB8000
     mov  edi, 0xB8000
     mov  ecx, TF_VIEW_ROWS * 80
+    cmp  byte [rel tf_both], 0           ; both: its top rows, the gate's below
+    je   .c
+    mov  ecx, HZ_BROW * 80
 .c: mov  ax, [rsi]
     cmp  ax, [rdi]
     je   .n

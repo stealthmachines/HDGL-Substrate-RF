@@ -492,7 +492,12 @@ tf_cmd:
     mov  byte [rel tf_hd], 1
     add  rsi, 4
     jmp  .sp
-.w1:cmp  dword [rsi], 'gate'             ; "gateless": a fresh face, stepped by
+.w1:cmp  dword [rsi], 'both'             ; "both": gateless, and the gate beside
+    jne  .w1b                            ;   it on the same ISO (face_holyc.asm)
+    mov  byte [rel tf_both], 1
+    mov  dword [rsi], 'gate'
+.w1b:
+    cmp  dword [rsi], 'gate'             ; "gateless": a fresh face, stepped by
     jne  .w1n                            ;   rfOS itself (face_gateless.asm), no VT-x
     mov  r13d, 1
     mov  byte [rel tf_gxreq], 1
@@ -694,6 +699,11 @@ tf_cmd:
     mov  qword [rel vx_g + 16], 0x80
 .gdl:
     mov  dword [rel fs_body + FB_BACK], FB_GX
+    cmp  byte [rel tf_both], 0
+    je   .run
+    lea  rsi, [rel tf_m_both]
+    call sub_puts
+    call hz_bopen
     jmp  .run
 .vxo:
     call vx_open
@@ -741,6 +751,7 @@ tf_cmd:
     lea  rdi, [rel fs_body]
     mov  ecx, 1
     call face_step
+    call hz_bturn                        ; both: the gate's turn (else nothing)
     cmp  dword [rel tf_sqlgo], 0         ; the OS inside asked the store
     je   .nq
     cmp  byte [rel vx_alive], 0          ; (a kept face: pause it, answer, resume)
@@ -827,6 +838,7 @@ tf_cmd:
     call gx_say                          ; where it is, and why it stopped if it did
     call gx_close
     mov  byte [rel tf_gxreq], 0
+    mov  byte [rel tf_both], 0
 .rpv:
     call vx_close
     mov  byte [rel tf_mode], 0
@@ -2015,6 +2027,7 @@ hd_dbgm:    db "[fw13 AX,LBA] ",0
 hd_dbgk:    db "[fw16 key,ah / i / n] ",0
 tf_m_nohd:  db "[templeos] its C: has no boot sector yet (install TempleOS onto C: first, then 'moire templeos boot')",10,0
 tf_m_noboot:db "[templeos] the ISO has no El Torito no-emulation boot image",10,0
+tf_m_both:  db "[templeos] both: the stepper and the L_i(z) gate at the same time, on the same ISO",10,0
 tf_m_novmx: db "[templeos] no usable VT-x here: this face needs the accelerator for now (stepper covers only the demo subset)",10,0
 tf_m_at:    db 10,"[templeos] face at CS:RIP ",0
 tf_m_cr0:   db "  CR0 ",0
