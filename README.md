@@ -4,6 +4,38 @@ One bare-metal x86-64 image built from the HDGL repos: the Router64 boot
 chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
 layers as one flat payload. Built with `nasm` and `ld` only.
 
+## Status (2026-12-23, gate9j)
+
+What runs today on the H81 Pro BTC and in QEMU, newest first. Every gate, with
+what it added, is listed in [docs/VERSIONS.md](docs/VERSIONS.md).
+
+- **F12 works on real hardware (gate9j).** The faces kept a picture of each screen
+  in RAM and read some of it before writing it. QEMU zeroes RAM, so tests passed
+  there and the H81 crashed or hung. gate9j fixes it, and the same fix is one commit
+  on top of each of gate8w to gate9i (see the repair in docs/VERSIONS.md).
+- **The faces.** One rfOS runs. Face 0 is the immutable rfOS (green on black). Each
+  `moire rfos` opens a mutable face of the same rfOS in its own screen, colours and
+  prompt, nested inside the face it was opened from, up to 255.
+  - **F12** (tap) goes to the next face at this level; **Shift+F12** steps into the
+    faces inside this one; **holding F12** shows the face full screen. The outer
+    shells show as slivers along the bottom.
+  - `view`, `view in`, `view up`, `view down` do the same from the shell or over the
+    hatch.
+- **TempleOS as a face.** Its released ISO (V5.03) boots inside a VT-x face
+  (`moire templeos new`); `moire templeos` comes back to it from any face. One
+  TempleOS runs at a time; it takes its turn in the F12 round of the level it
+  started in. Its C: is kept in the block store, so it is rebootable.
+- **HolyC on the lattice (gate9e to gate9h).** `moire templeos holyc` reads a file
+  from TempleOS's own disc (RedSea, its LZW) and runs it as gate words on 768-bit
+  Z[φ] cells. TempleOS's `Print` runs with its own formats, F64 included
+  (`%e` and `%g` not yet).
+- **Visitors over telnet (gate9f, gate9i).** Josef's HolyC opcodes (EXPORT, COPY,
+  ADD_CELL, SUB_CELL, PRINT) come in over the world line; each visitor has its own
+  slots and cells. Port 2323 stays closed until Josef says.
+- **The hatch.** Overlord over raw Ethernet (0x88B5) opens at boot: remote shell,
+  memory reads, disk writes, so a new build can be put on the stick without Rufus.
+  It can be sealed (`overlord seal`, off by default).
+
 ## Status (2026-12-22, gate8n)
 
 What runs today, on the H81 Pro BTC and in QEMU:
