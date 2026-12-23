@@ -193,14 +193,26 @@ hz_cmd:
 ; What it prints is laid on the screen in place, 80 x 23, wrapping to the top
 ; instead of scrolling, so it can be looked at; the run is the same every
 ; time, so `show <page>` runs it again and keeps only that page's glyphs, and
-; `cells` lists the cells it moved.
-HZ_LPAGE    equ 80 * 23
+; `cells` lists the cells it moved. Live, each full page is held on screen
+; (1 s, or `hold <ms>`) before the next one is laid, so every glyph is seen.
+HZ_LPAGE    equ 80 * 22                  ; rows 0..21; row 22 the status
+HZ_LHOLD    equ 1000                     ; ms each full page is held (live)
 hz_let:
     push rbx
     push r12
     mov  r12, rsi
     mov  qword [rel hz_lpg], -1          ; live: every glyph, wrapping
     mov  byte [rel hz_lcells], 0
+    mov  dword [rel hz_lhold], HZ_LHOLD
+    cmp  dword [rsi], 'hold'
+    jne  .h1
+    add  rsi, 4
+    call hz_dec
+    jc   .h0
+    mov  [rel hz_lhold], eax
+.h0:mov  r12, rsi
+    jmp  .go
+.h1:
     cmp  dword [rsi], 'show'
     jne  .c1
     add  rsi, 4
@@ -261,7 +273,7 @@ hz_let:
     mov  byte [rel io_lcap], 0
     cmp  byte [rel hz_lcells], 0
     jne  .cells
-    mov  word [0x450], 23 << 8           ; the status on the row below them
+    mov  word [0x450], 22 << 8           ; the status on the row below them
     lea  rsi, [rel hz_m_ls1]
     call sub_puts
     mov  rax, [rel hz_lpg]
@@ -373,6 +385,11 @@ hz_lglyph:
     div  rdi
     mov  rcx, rdx
     pop  rax
+    test rcx, rcx                        ; a new page: the last one held, then
+    jnz  .pw                             ;   cleared for this one
+    cmp  qword [rel hz_lpos], 0
+    je   .pw
+    call hz_lturn
 .pw:mov  [0xB8000 + rcx*2], al
 .adv:inc qword [rel hz_lpos]
     jmp  .x
@@ -382,8 +399,69 @@ hz_lglyph:
     div  rdi
     inc  rax
     imul rax, rax, 80
-    mov  [rel hz_lpos], rax
+    mov  [rel hz_lpos], rax              ; (a page it fills turns at the next glyph)
 .x: pop  rdi
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+
+; hz_lturn: a full page laid (live): its number on the status row, held
+; hz_lhold ms, then the page rows cleared for the next
+hz_lturn:
+    push rax
+    push rcx
+    push rdx
+    push rdi
+    push rsi
+    mov  rax, [rel hz_lpos]
+    dec  rax
+    xor  edx, edx
+    mov  ecx, HZ_LPAGE
+    div  rcx
+    inc  rax                             ; this page's number, from 1
+    push rax
+    mov  edi, 0xB8000 + HZ_LPAGE * 2     ; "[let] page N", on row 22
+    mov  ecx, 80
+.c: mov  byte [rdi], ' '
+    add  rdi, 2
+    loop .c
+    mov  edi, 0xB8000 + HZ_LPAGE * 2
+    lea  rsi, [rel hz_m_lpage]
+.m: lodsb
+    test al, al
+    jz   .d
+    mov  [rdi], al
+    add  rdi, 2
+    jmp  .m
+.d: pop  rax
+    lea  rsi, [rel dec_buf + 31]         ; the number, digit by digit
+    mov  byte [rsi], 0
+    mov  ecx, 10
+.dd:xor  edx, edx
+    div  rcx
+    add  dl, '0'
+    dec  rsi
+    mov  [rsi], dl
+    test rax, rax
+    jnz  .dd
+.dp:lodsb
+    test al, al
+    jz   .h
+    mov  [rdi], al
+    add  rdi, 2
+    jmp  .dp
+.h: mov  ecx, [rel hz_lhold]
+    test ecx, ecx
+    jz   .cl
+    call xh_delay_ms
+.cl:mov  edi, 0xB8000
+    mov  ecx, HZ_LPAGE
+.cc:mov  byte [rdi], ' '
+    add  rdi, 2
+    loop .cc
+    pop  rsi
+    pop  rdi
     pop  rdx
     pop  rcx
     pop  rax
@@ -4642,10 +4720,11 @@ hz_m_lbv:   db "  b ", 0
 hz_m_nl:    db 10, 0
 hz_m_lmoved: db "[templeos let] cells off (0,0): ", 0
 hz_m_lmoved2: db " of 256 (the low 64 bits shown)", 10, 0
-hz_m_ls1:   db "[templeos let] ", 0
+hz_m_ls1:   db "[let] ", 0
+hz_m_lpage: db "[let] page ", 0
 hz_m_lof:   db " of ", 0
-hz_m_ls2:   db " pages of glyphs, ", 0
-hz_m_ls3:   db " steps (moire templeos let show <page> | cells)", 0
+hz_m_ls2:   db " pages, ", 0
+hz_m_ls3:   db " steps; let show <n> | cells | hold <ms>", 0
 hz_m_ls3c:  db " steps", 10, 0
 hz_m_nores: db "[holyc] no resident program (moire templeos holyc <program> lowers one)", 10, 0
 hz_m_over:  db "a cell passed 768 bits", 0
@@ -4677,6 +4756,7 @@ hz_keep:    resb 1
 hz_letb:    resb 1
 hz_lcells:  resb 1
 alignb 8
+hz_lhold:   resd 1
 hz_lpg:     resq 1                       ; the page kept (-1: live, wrapping)
 hz_lpos:    resq 1                       ; glyph places so far
 hz_lsteps:  resq 1
