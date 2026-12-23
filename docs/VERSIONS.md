@@ -151,6 +151,7 @@ tip is known here.
 | gate | date | commit | repair | what it added |
 |---|---|---|---|---|
 | gate9j | 2026-12-23 | `c1655f0` |  | F12 and moire rfos on real hardware |
+| gate9k | 2026-12-23 | | | `moire templeos let`: TempleOS's ISO let be, its bytes into the L_i(z) gate as they are |
 
 ## The repair of 23 December 2026
 

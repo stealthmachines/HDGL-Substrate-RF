@@ -186,17 +186,37 @@ hz_cmd:
     ret
 
 %ifdef HDGL_METAL
-; ── moire templeos let [steps]: TempleOS's ISO let be ──────────────────────
+; ── moire templeos let [show <page> | cells] [steps]: TempleOS's ISO let be
 ; Its bytes, all of them, from the first, go into the gate as its words just
 ; as they are: no CRC check, nothing refused, ORACLE not held; a byte the gate
-; has no op for does nothing. 256 cells, 768-bit. Whatever comes out is shown.
+; has no op for does nothing, HALT is only a byte. 256 cells, 768-bit.
+; What it prints is laid on the screen in place, 80 x 23, wrapping to the top
+; instead of scrolling, so it can be looked at; the run is the same every
+; time, so `show <page>` runs it again and keeps only that page's glyphs, and
+; `cells` lists the cells it moved.
+HZ_LPAGE    equ 80 * 23
 hz_let:
     push rbx
     push r12
     mov  r12, rsi
-    lea  rsi, [rel hz_m_lhead]
-    call sub_puts
-    cmp  byte [rel tf_iso_ok], 0         ; the ISO, read once per boot
+    mov  qword [rel hz_lpg], -1          ; live: every glyph, wrapping
+    mov  byte [rel hz_lcells], 0
+    cmp  dword [rsi], 'show'
+    jne  .c1
+    add  rsi, 4
+    call hz_dec
+    jc   .c0
+    dec  rax                             ; pages count from 1
+    js   .c0
+    mov  [rel hz_lpg], rax
+.c0:mov  r12, rsi
+    jmp  .go
+.c1:cmp  dword [rsi], 'cell'
+    jne  .go
+    mov  byte [rel hz_lcells], 1
+    call ff_skip
+    mov  r12, rsi
+.go:cmp  byte [rel tf_iso_ok], 0         ; the ISO, read once per boot
     jne  .in
     call tf_load_iso
     test eax, eax
@@ -218,12 +238,19 @@ hz_let:
 .sz:mov  eax, [TF_ISO + 16*2048 + 80]    ; its size, from its own PVD
     shl  rax, 11
     mov  rbx, rax
-    lea  rsi, [rel hz_m_lb]
-    call sub_puts
-    mov  rax, rbx
-    call sub_putdec
-    lea  rsi, [rel hz_m_lb2]
-    call sub_puts
+    cmp  byte [rel hz_lcells], 0
+    jne  .run
+    mov  edi, 0xB8000                    ; its rows cleared, the colours kept
+    mov  ecx, HZ_LPAGE
+.cl:mov  byte [rdi], ' '
+    add  rdi, 2
+    dec  ecx
+    jnz  .cl
+.run:
+    mov  qword [rel hz_lpos], 0
+    lea  rax, [rel hz_lglyph]
+    mov  [rel io_lcapf], rax
+    mov  byte [rel io_lcap], 1
     mov  byte [rel hz_keep], 0           ; a fresh lattice
     mov  byte [rel hz_letb], 1
     mov  rsi, TF_ISO
@@ -231,6 +258,43 @@ hz_let:
     shr  rcx, 3
     call hz_run
     mov  byte [rel hz_letb], 0
+    mov  byte [rel io_lcap], 0
+    cmp  byte [rel hz_lcells], 0
+    jne  .cells
+    mov  word [0x450], 23 << 8           ; the status on the row below them
+    lea  rsi, [rel hz_m_ls1]
+    call sub_puts
+    mov  rax, [rel hz_lpg]
+    test rax, rax
+    js   .s1
+    inc  rax
+    call sub_putdec
+    lea  rsi, [rel hz_m_lof]
+    call sub_puts
+.s1:mov  rax, [rel hz_lpos]
+    add  rax, HZ_LPAGE - 1
+    xor  edx, edx
+    mov  ecx, HZ_LPAGE
+    div  rcx
+    call sub_putdec
+    lea  rsi, [rel hz_m_ls2]
+    call sub_puts
+    mov  rax, [rel hz_lsteps]
+    call sub_putdec
+    lea  rsi, [rel hz_m_ls3]
+    call sub_puts
+    jmp  .x
+.cells:
+    lea  rsi, [rel hz_m_lb]
+    call sub_puts
+    mov  rax, rbx
+    call sub_putdec
+    lea  rsi, [rel hz_m_lb2]
+    call sub_puts
+    mov  rax, [rel hz_lsteps]
+    call sub_putdec
+    lea  rsi, [rel hz_m_ls3c]
+    call sub_puts
     xor  ebx, ebx                        ; the cells it moved
     xor  ecx, ecx
 .c: mov  rdi, rcx
@@ -245,7 +309,7 @@ hz_let:
     test rax, rax
     jz   .n
     inc  ebx
-    cmp  ebx, 8                          ; the first eight shown
+    cmp  ebx, 16                         ; the first sixteen shown
     ja   .n
     lea  rsi, [rel hz_m_lcell]
     call sub_puts
@@ -272,6 +336,57 @@ hz_let:
     call sub_puts
 .x: pop  r12
     pop  rbx
+    ret
+
+; hz_lglyph: al = one byte it printed (from sub_putc) → laid in place
+hz_lglyph:
+    push rax
+    push rcx
+    push rdx
+    push rdi
+    mov  rcx, [rel hz_lpos]
+    cmp  al, 10                          ; a new line: to the next row's start
+    je   .nl
+    cmp  al, 13
+    je   .nl
+    cmp  al, 0x0B
+    je   .nl
+    test al, al
+    jz   .x
+    mov  rdx, [rel hz_lpg]
+    test rdx, rdx
+    js   .put                            ; live: wrapping over the page
+    push rax
+    mov  rax, rcx
+    xor  edx, edx
+    mov  edi, HZ_LPAGE
+    div  rdi
+    cmp  rax, [rel hz_lpg]               ; only that page's glyphs
+    pop  rax
+    jne  .adv
+    mov  rcx, rdx
+    jmp  .pw
+.put:push rax
+    mov  rax, rcx
+    xor  edx, edx
+    mov  edi, HZ_LPAGE
+    div  rdi
+    mov  rcx, rdx
+    pop  rax
+.pw:mov  [0xB8000 + rcx*2], al
+.adv:inc qword [rel hz_lpos]
+    jmp  .x
+.nl:mov  rax, rcx
+    xor  edx, edx
+    mov  edi, 80
+    div  rdi
+    inc  rax
+    imul rax, rax, 80
+    mov  [rel hz_lpos], rax
+.x: pop  rdi
+    pop  rdx
+    pop  rcx
+    pop  rax
     ret
 
 ; hz_dec: rsi → rax = a decimal number, CF if none
@@ -2665,7 +2780,12 @@ hz_run:
 .stop:
     mov  rsi, rax
 .say:
-    push rsi
+    cmp  byte [rel hz_letb], 0           ; let be: its end kept for the status
+    je   .sy
+    mov  [rel hz_lwhy], rsi
+    mov  [rel hz_lsteps], r15
+    jmp  .sx
+.sy:push rsi
     lea  rsi, [rel hz_m_end]
     call sub_puts
     pop  rsi
@@ -2676,7 +2796,7 @@ hz_run:
     call sub_putdec
     lea  rsi, [rel hz_m_steps]
     call sub_puts
-    pop  r15
+.sx:pop  r15
     pop  r14
     pop  r13
     pop  r12
@@ -4515,13 +4635,18 @@ hz_m_cclr:  db "[holyc] your cells were cleared: another visitor, or this machin
 hz_m_rhead: db "[holyc] run: the resident program", 10, 0
 hz_m_lhead: db "[templeos let] TempleOS's ISO let be: its bytes into the L_i(z) gate as they are", 10, 0
 hz_m_lb:    db "[templeos let] ", 0
-hz_m_lb2:   db " bytes, from its first, as 8-byte gate words; no CRC check, nothing refused", 10, 0
+hz_m_lb2:   db " bytes as 8-byte gate words, as they are; ", 0
 hz_m_lcell: db "[templeos let] cell ", 0
 hz_m_la:    db "  a ", 0
 hz_m_lbv:   db "  b ", 0
 hz_m_nl:    db 10, 0
 hz_m_lmoved: db "[templeos let] cells off (0,0): ", 0
 hz_m_lmoved2: db " of 256 (the low 64 bits shown)", 10, 0
+hz_m_ls1:   db "[templeos let] ", 0
+hz_m_lof:   db " of ", 0
+hz_m_ls2:   db " pages of glyphs, ", 0
+hz_m_ls3:   db " steps (moire templeos let show <page> | cells)", 0
+hz_m_ls3c:  db " steps", 10, 0
 hz_m_nores: db "[holyc] no resident program (moire templeos holyc <program> lowers one)", 10, 0
 hz_m_over:  db "a cell passed 768 bits", 0
 hz_m_wide:  db "a product or comparison past 64 bits (not given yet)", 0
@@ -4549,7 +4674,13 @@ hz_fstp:    resd 1
 hz_flag:    resb 1
 hz_res:     resb 1                       ; a resident program is in hz_code
 hz_keep:    resb 1
-hz_letb:    resb 1                       ; moire templeos let: the ISO as it is                       ; the cells kept (a visitor's run)
+hz_letb:    resb 1
+hz_lcells:  resb 1
+alignb 8
+hz_lpg:     resq 1                       ; the page kept (-1: live, wrapping)
+hz_lpos:    resq 1                       ; glyph places so far
+hz_lsteps:  resq 1
+hz_lwhy:    resq 1                       ; moire templeos let: the ISO as it is                       ; the cells kept (a visitor's run)
 hz_end:     resq 1                       ; the end of the words running
 hz_work:    resq 1                       ; steps: words and FIRE / WATER turns
 hz_maxw:    resd 1

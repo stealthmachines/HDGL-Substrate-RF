@@ -239,7 +239,10 @@ sub_sys:
 
 ; sub_putc: al = byte. Honors the quiet flag. METAL turns \n into \r\n.
 sub_putc:
-    cmp  byte [rel io_catch], 0          ; a tunnel answer being caught
+    cmp  byte [rel io_lcap], 0           ; moire templeos let: its glyphs laid
+    je   .lc                             ;   on the screen in place, not scrolled
+    jmp  [rel io_lcapf]
+.lc:cmp  byte [rel io_catch], 0          ; a tunnel answer being caught
     jne  tn_capc
     mov  [rel io_last], al               ; the column, for whole words (sub_puts)
     cmp  al, 10
@@ -1483,7 +1486,9 @@ io_catch:         resb 1
 io_col:           resb 1
 io_last:          resb 1
 io_byte:          resb 1
+io_lcap:          resb 1
                   alignb 8
+io_lcapf:         resq 1
 dec_buf:          resb 32
 ring_code:        resq 1
 boot_mask:        resd 1
