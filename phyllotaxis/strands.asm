@@ -20,5 +20,6 @@ section .text
 %include "bios_store.asm"
 %include "storage.asm"
 %include "blocks.asm"
+%include "senses.asm"
 %endif
 %endif

@@ -344,6 +344,7 @@ runtime_entry:
 ;    it; USB keyboards appear here through the BIOS's legacy emulation).
 ;    al = ASCII, or 0 if no key is ready. No IRQ.
 .kbd_shift  db 0
+.kbd_f12    db 0             ; F12 held down (its repeats dropped)
 .kbd_e0     db 0
 .kbd_poll:
     push rbx
@@ -395,9 +396,11 @@ runtime_entry:
     je   .kp_su
     cmp  al, 0xB6
     je   .kp_su
+    cmp  al, 0xD8               ; F12 let go: a tap or a hold (the payload
+    je   .kp_f12u               ;   times it from the press)
     test al, 0x80               ; other releases, E0 prefixes
     jnz  .kp_none
-    cmp  al, 0x58               ; F12: the next picture (view)
+    cmp  al, 0x58               ; F12 pressed
     je   .kp_f12
     cmp  al, 0x3A               ; Caps Lock: toggles letters only
     je   .kp_caps
@@ -429,7 +432,16 @@ runtime_entry:
     xor  byte [.kbd_caps], 1
     jmp  .kp_none
 .kp_f12:
-    mov  eax, 0x84
+    cmp  byte [.kbd_f12], 0     ; held: its repeats are dropped
+    jne  .kp_none
+    mov  byte [.kbd_f12], 1
+    mov  eax, 0x86              ; pressed: the payload notes the time
+    jmp  .kp_x
+.kp_f12u:
+    cmp  byte [.kbd_f12], 0
+    je   .kp_none
+    mov  byte [.kbd_f12], 0
+    mov  eax, 0x84              ; let go: F12
     cmp  byte [.kbd_shift], 0   ; Shift+F12: one face inward
     je   .kp_x
     inc  eax
@@ -498,6 +510,7 @@ runtime_entry:
     mov  byte [0x4F1], 0xC5
     mov  byte [0x4F2], 0x71
     mov  byte [0x4F3], 0x00
+    mov  byte [0x4F5], 0         ; the console to the bottom row
 .vg_pk:
     mov  dx, 0x3DA               ; attribute controller: bit 3 of mode (0x10)
     in   al, dx                  ;   off, so bit 7 of a colour is a bright
@@ -539,9 +552,16 @@ runtime_entry:
     xor  ecx, ecx
 .vg_t:
     cmp  [.vga_row], cl
-    jae  .vg_in
-    mov  byte [.vga_row], 24
+    jae  .vg_tb
+    mov  ch, [0x4F5]             ; (its last row, below)
+    call .vg_bot
+    mov  [.vga_row], ch
     mov  byte [.vga_col], 0
+.vg_tb:
+    call .vg_bot                 ; console last row (BDA application byte 0x4F5):
+    cmp  [.vga_row], ch          ;   rows below it show immutable rfOS's shell
+    jbe  .vg_in                  ;   while a face's shell has the rows above
+    mov  [.vga_row], ch
 .vg_in:
     cmp  al, 0x0B                ; the screen's own fold: a new line
     jne  .vg_nf
@@ -578,10 +598,12 @@ runtime_entry:
 .vg_lf:
     mov  byte [.vga_col], 0
 .vg_nl:
+    call .vg_bot                 ; ch = the console's last row
     inc  byte [.vga_row]
-    cmp  byte [.vga_row], 25
-    jb   .vg_cur
-    mov  byte [.vga_row], 24
+    cmp  [.vga_row], ch
+    jbe  .vg_cur
+    mov  [.vga_row], ch
+    movzx edx, ch
     movzx ecx, byte [0x4F0]      ; scroll only the console's own rows
     cmp  ecx, 24
     jb   .vg_s
@@ -592,13 +614,25 @@ runtime_entry:
     call .sb_keep               ; the row leaving the screen joins the scrollback
     lea  esi, [edi + 160]
     neg  ecx
-    add  ecx, 24
+    add  ecx, edx
     imul ecx, ecx, 80*2/8
     rep  movsq
     mov  rax, [0x4F8]           ; a blank in this face's colours
     mov  ecx, 80*2/8
     rep  stosq
 .vg_cur:
+    jmp  .vg_cur0
+.vg_bot:                         ; → ch = the console's last row (0x4F5, else 24)
+    mov  ch, [0x4F5]
+    cmp  ch, 4
+    jb   .vg_b24
+    cmp  ch, 24
+    jbe  .vg_bx
+.vg_b24:
+    mov  ch, 24
+.vg_bx:
+    ret
+.vg_cur0:
     mov  cl, [.vga_col]          ; the cursor in the BDA too (a face's picture
     mov  [0x450], cl             ;   is kept with it)
     mov  cl, [.vga_row]
@@ -1123,6 +1157,8 @@ runtime_entry:
     je   .sh_f12
     cmp  al, 0x85
     je   .sh_sf12
+    cmp  al, 0x86
+    je   .sh_f12dn
     cmp  qword [.vga_off], 0     ; any other key: back to the live screen
     je   .sh_rk
     call .sb_live
@@ -1164,6 +1200,18 @@ runtime_entry:
 .sh_pgdn:
     call .sb_down
     jmp  .sh_read
+.sh_f12dn:                       ; F12 pressed: `view down` (the time noted)
+    call .sub_present
+    jne  .sh_read
+    cmp  qword [SUB_BASE+48], 0
+    jne  .sh_read
+    push rdi
+    push rcx
+    mov  rsi, .sh_vdn_s
+    call [SUB_BASE+16]
+    pop  rcx
+    pop  rdi
+    jmp  .sh_read
 .sh_sf12:                       ; Shift+F12: `view in`
     mov  qword [.sh_vp], .sh_vin_s
     jmp  .sh_fv
@@ -1203,8 +1251,9 @@ runtime_entry:
 .sh_f12d:
     pop  rcx
     jmp  .sh_read
-.sh_view_s db 'view',0
-.sh_vin_s  db 'view in',0
+.sh_view_s db 'view up',0
+.sh_vin_s  db 'view upin',0
+.sh_vdn_s  db 'view down',0
 .sh_vp     dq 0
 .sh_up:
     mov  rax, [.hist_pos]

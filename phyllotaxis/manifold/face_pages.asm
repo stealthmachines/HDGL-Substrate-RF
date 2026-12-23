@@ -8,6 +8,8 @@
 ;   moire rfos           the newest mutable rfOS (a new one if there is none)
 ;   moire rfos new       one more mutable rfOS, opened inside the face on screen
 ;   view [console|rfos [n]|templeos]   that picture; no word: the next (F12)
+;   view split           F12 held: the face full screen, or with each greater
+;                        shell (down to immutable rfOS) a sliver at the bottom
 ;   view in              Shift+F12: one face inward (the newest opened inside
 ;                        this one); with nothing inside, the outermost again
 ; Faces nest like dolls: F12 goes round one level (the face it was opened in,
@@ -22,6 +24,8 @@ FP_PG       equ 0x0E480000               ; picture k at FP_PG + k·4 KB
 FP_MAX      equ 255
 FP_CUR      equ 4000                     ; +4000 col, row  +4002 colours, cursor
 FP_PAR      equ 4004                     ; +4004 the face it was opened in
+FP_LAY      equ 4064                     ; +4064 the face's own rows when split (0: all 25)
+FP_SLV      equ 8                        ; at most this many slivers below a face
 FP_PROMPT   equ 4008                     ; +4008 prompt (qword)  +4016 its text
 
 section .text
@@ -77,12 +81,213 @@ fp_load:
     mov  [0x4F2], ax
     mov  rax, [rsi + 8]
     mov  [rel sub_prompt], rax
+    call fp_lay                          ; full screen, or immutable rfOS below
     mov  byte [0x4F4], 0xA5              ; the runtime takes cursor and colours again
     pop  rax
     pop  rdi
     pop  rsi
     pop  rcx
     ret
+
+; fp_lay: the picture on screen (fp_cur) into the layout wanted. Split (the
+; first way, fp_full 0): each greater shell, the faces this one was opened in
+; down to immutable rfOS, keeps a sliver of two rows at the bottom, the closer
+; to the metal the lower, each in its own colours: a line naming it, then its
+; prompt line as it left it. Full screen: only the face's own shell.
+fp_lay:
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    mov  ecx, [rel fp_cur]
+    call fp_base
+    mov  r9, rdi                         ; this picture
+    xor  ebx, ebx                        ; greater shells in fp_chain
+    test ecx, ecx
+    jz   .cnt
+    cmp  byte [rel fp_full], 0
+    jne  .cnt
+.walk:
+    call fp_par                          ; eax = the face ecx was opened in
+    test eax, eax
+    jz   .zero
+    cmp  ebx, FP_SLV - 1                 ; (deeper ones: only the nearest kept)
+    jae  .skip
+    lea  rdx, [rel fp_chain]
+    mov  [rdx + rbx*4], eax
+    inc  ebx
+.skip:
+    mov  ecx, eax
+    jmp  .walk
+.zero:
+    lea  rdx, [rel fp_chain]
+    mov  dword [rdx + rbx*4], 0          ; immutable rfOS, at the very bottom
+    inc  ebx
+.cnt:
+    movzx edx, byte [r9 + FP_LAY]        ; rows the face had (0: all 25)
+    test ebx, ebx
+    jnz  .split
+    mov  byte [0x4F5], 0                 ; full screen
+    mov  byte [r9 + FP_LAY], 0
+    test edx, edx
+    jz   .x
+    imul edi, edx, 160                   ; the slivers' rows cleared
+    add  edi, 0xB8000
+    mov  ecx, 25
+    sub  ecx, edx
+    imul ecx, ecx, 80
+    movzx eax, byte [0x4F2]
+    shl  eax, 8
+    mov  al, ' '
+    rep  stosw
+    jmp  .x
+.split:
+    mov  r8d, 25                         ; the face's rows
+    sub  r8d, ebx
+    sub  r8d, ebx
+    mov  [r9 + FP_LAY], r8b
+    lea  eax, [r8 - 1]
+    mov  [0x4F5], al                     ; its console's last row
+    movzx ecx, byte [0x451]              ; the cursor below it: the text up
+    sub  ecx, eax
+    jbe  .draw
+    sub  [0x451], cl
+    imul esi, ecx, 160
+    add  esi, 0xB8000
+    mov  edi, 0xB8000
+    imul ecx, r8d, 160 / 8
+    rep  movsq
+.draw:                                   ; sliver j from the bottom: fp_chain[n-1-j]
+    xor  r8d, r8d                        ; j
+.d: cmp  r8d, ebx
+    jae  .x
+    mov  eax, ebx
+    sub  eax, r8d
+    dec  eax
+    lea  rdx, [rel fp_chain]
+    mov  ecx, [rdx + rax*4]
+    mov  eax, 23                         ; its top row: 23 − 2j
+    sub  eax, r8d
+    sub  eax, r8d
+    call fp_sliver
+    inc  r8d
+    jmp  .d
+.x: pop  r9
+    pop  r8
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+    ret
+
+; fp_sliver: ecx = picture, eax = top row → its two rows drawn there
+fp_sliver:
+    push rbx
+    imul ebx, eax, 160
+    add  ebx, 0xB8000                    ; the naming line
+    call fp_base
+    mov  dh, [rdi + 4002]                ; its colours
+    lea  rsi, [rel fp_s_imm]
+    test ecx, ecx
+    jz   .n0
+    lea  rsi, [rdi + FP_PROMPT + 8]      ; its prompt's text, to the '>'
+.n0:push rdi
+    mov  rdi, rbx
+    mov  ah, dh
+    mov  al, 0xC4
+    stosw
+    stosw
+    mov  al, ' '
+    stosw
+    mov  ecx, 70
+.c: lodsb
+    test al, al
+    jz   .f
+    cmp  al, '>'
+    je   .f
+    stosw
+    loop .c
+.f: mov  al, ' '
+    stosw
+    mov  al, 0xC4
+    lea  rdx, [rbx + 160]
+.r: cmp  rdi, rdx
+    jae  .ln
+    stosw
+    jmp  .r
+.ln:pop  rsi                             ; its last line with words on it, at
+    movzx eax, byte [rsi + 4001]         ;   or above its cursor, as it left it
+    cmp  eax, 24
+    jbe  .lr
+    mov  eax, 24
+.lr:imul edx, eax, 160
+    xor  ecx, ecx
+.lc:lea  rax, [rsi + rdx]
+    cmp  byte [rax + rcx*2], ' '
+    ja   .lf
+    inc  ecx
+    cmp  ecx, 80
+    jb   .lc
+    sub  edx, 160                        ; a blank row: the one above
+    jae  .lr2
+    xor  edx, edx
+    jmp  .lf
+.lr2:xor ecx, ecx
+    jmp  .lc
+.lf:add  rsi, rdx
+    lea  rdi, [rbx + 160]
+    mov  ecx, 160 / 8
+    rep  movsq
+    pop  rbx
+    ret
+
+; fp_down / fp_up: F12 pressed, then let go. Held half a second or more: the
+; face full screen or with the greater shells below (fp_split); a tap: the next
+; face (F12) or the one inside (Shift+F12, "upin")
+fp_down:
+    call wd_hourcal
+    call hw_rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    mov  [rel fp_t12], rax
+    ret
+fp_up:
+    push rsi
+    call hw_rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    sub  rax, [rel fp_t12]
+    mov  rcx, [rel wd_hour]              ; an hour's ticks / 8192 ≈ 0.44 s
+    shr  rcx, 13
+    pop  rsi
+    cmp  qword [rel fp_t12], 0
+    je   .tap
+    mov  qword [rel fp_t12], 0
+    cmp  rax, rcx
+    jae  fp_split
+.tap:
+    cmp  word [rsi + 2], 'in'
+    je   fp_in
+    jmp  fp_next
+
+; fp_split: F12 held, the face full screen or with the greater shells below
+fp_split:
+    xor  byte [rel fp_full], 1
+    cmp  byte [0x4F0], TF_VIEW_ROWS      ; (TempleOS above: as it is)
+    je   .s
+    call fp_lay
+    mov  byte [0x4F4], 0xA5
+.s: lea  rsi, [rel fp_m_fs]
+    cmp  byte [rel fp_full], 0
+    jne  .p
+    lea  rsi, [rel fp_m_split]
+.p: jmp  sub_puts
 
 ; fp_home: the prompt of the picture on screen (after world or a face shell)
 fp_home:
@@ -137,6 +342,10 @@ fp_new:
     mov  ecx, 2000
     rep  stosw
     mov  word [0x450], 0
+    mov  ecx, ebx
+    call fp_base
+    mov  byte [rdi + FP_LAY], 0          ; (a clear screen: either way)
+    call fp_lay
     mov  byte [0x4F4], 0xA5
     mov  ecx, ebx                        ; its prompt: "rfOS mutable <n>> "
     call fp_base
@@ -358,6 +567,9 @@ fp_say:
     jmp  sub_puts
 
 fp_s_pr:   db "rfOS mutable ",0
+fp_s_imm:  db "immutable rfOS",0
+fp_m_fs:   db "[view] full screen: only this face's shell (hold F12: the greater shells below again)",10,0
+fp_m_split:db "[view] the greater shells kept as slivers at the bottom, immutable rfOS lowest (hold F12: full screen)",10,0
 fp_m_new:  db "[rfos] mutable rfOS ",0
 fp_m_new2: db ": a face of this rfOS in its own screen and colours, no VT-x (F12: the next face)",10,0
 fp_m_on:   db "[view] mutable rfOS ",0
@@ -372,4 +584,8 @@ fp_cur:    resd 1
 fp_lvl:    resd 1                        ; the face whose level F12 goes round
 fp_tpar:   resd 1                        ; the face TempleOS was started in
 fp_lvlnew: resd 1
+fp_full:   resb 1                        ; 1: faces full screen (F12 held)
+alignb 8
+fp_t12:    resq 1                        ; when F12 went down
+fp_chain:  resd FP_SLV                   ; the greater shells, nearest first
 section .text

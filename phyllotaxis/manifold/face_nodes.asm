@@ -1048,6 +1048,7 @@ tf_view_on:
     cmp  byte [0x4F0], TF_VIEW_ROWS
     je   .x
     mov  byte [0x4F0], TF_VIEW_ROWS
+    mov  byte [0x4F5], 0                 ; the console to the bottom row
     mov  edi, 0xB8000                    ; clear the face's rows once
     mov  eax, [0x4F8]                    ; blank, in this face's colours
     mov  ecx, TF_VIEW_ROWS * 80 / 2
@@ -1090,6 +1091,12 @@ view_cmd:
     je   fp_tem
     cmp  dword [rsi], 'rfos'             ; a mutable rfOS: "rfos [n]"
     je   .rf
+    cmp  dword [rsi], 'spli'             ; full screen, or the greater shells below
+    je   fp_split
+    cmp  dword [rsi], 'down'             ; F12 pressed: the time noted
+    je   fp_down
+    cmp  word [rsi], 'up'                ; F12 let go: a tap or a hold
+    je   fp_up
     cmp  word [rsi], 'in'                ; Shift+F12: one face inward
     jne  fp_next                         ; no word: the next picture (F12)
     cmp  byte [rsi + 2], ' '

@@ -1000,6 +1000,17 @@ sub_dispatch:
     call tn_cmd
     jmp  .done
 .ftn:
+%ifdef HDGL_METAL
+%ifndef NO_OVERLORD
+    lea  rdi, [rel c_senses]
+    call sub_word
+    test eax, eax
+    jz   .fse
+    call se_cmd
+    jmp  .done
+.fse:
+%endif
+%endif
     lea  rdi, [rel c_say]
     call sub_word
     test eax, eax
@@ -1289,6 +1300,7 @@ c_field:     db "field",0
 c_audio:     db "audio",0
 c_rf:        db "rf",0
 c_say:       db "say",0
+c_senses:    db "senses",0
 c_tunnel:    db "tunnel",0
 c_hear:      db "hear",0
 c_help:      db "help",0
@@ -1312,7 +1324,7 @@ hp_unk:      db "no such branch",10,0
 hp_top:      db "help <branch> shows one branch:",10
              db "  faces     moire templeos ..., moire rfos ..., view (F12), c64, alpine, world, face",10
              db "  disks     disk, sql, identity, ls, cat, sectors, exec",10
-             db "  hardware  hw, usb, cores, info, dna, nic, uart, audio, vmx",10
+             db "  hardware  hw, senses, usb, cores, info, dna, nic, uart, audio, vmx",10
              db "  hatch     overlord: the cable to this machine",10
              db "  lattice   omega, tick, ring, f4096, field, lattice, flash, genome, substrate",10
              db "  radio     rf, say, hear, tunnel, zchg://, hdgl://, boot",10
@@ -1345,6 +1357,7 @@ hp_disks:    db "disks:",10
              db "  cat S                hex dump of sector S",10
              db "  exec S               load and run sector S",10,0
 hp_hw:       db "hardware: all of it one lattice",10
+             db "  senses [loop|say|read]   every device a sense; the same sealed frame rides each",10
              db "  hw [claim|release kbd]   census, Omega, claims",10
              db "  usb [watch]              keyboards, mice, the stick",10
              db "  cores                    every core more steps of the one Omega",10
