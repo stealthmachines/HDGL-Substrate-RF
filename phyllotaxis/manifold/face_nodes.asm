@@ -195,6 +195,16 @@ com_io:
     push r9
     push r10
     push r11
+%ifndef NO_OVERLORD
+    cmp  byte [rel ov_eye + 4], 0        ; the eye open (only at this keyboard):
+    je   .ne                             ;   the line kept in its ring as well
+    mov  ecx, [rel ov_eye]
+    and  ecx, OV_EYEN - 1
+    lea  rdx, [rel ov_eye + 8]
+    mov  [rdx + rcx], al
+    inc  dword [rel ov_eye]
+.ne:
+%endif
     call [rel io_putc]
     pop  r11
     pop  r10

@@ -956,6 +956,13 @@ sub_dispatch:
     call ov_cmd
     jmp  .done
 .fo:
+    lea  rdi, [rel c_eye]
+    call sub_word
+    test eax, eax
+    jz   .fe
+    call eye_cmd
+    jmp  .done
+.fe:
     lea  rdi, [rel c_sql]
     call sub_word
     test eax, eax
@@ -1355,6 +1362,7 @@ c_ident:     db "identity",0
 c_world:     db "world",0
 c_alpine:    db "alpine",0
 c_overlord:  db "overlord",0
+c_eye:       db "eye",0
 c_vmx:       db "vmx",0
 c_face:      db "face",0
 c_genome:    db "genome",0

@@ -777,8 +777,9 @@ ov_serve:
 ; come in are answered (ping, READ32 of done/output, ...); a new doorbell
 ; waits until the running line is done.
 ov_tick:
+    call ov_halo
     cmp  byte [rel ov_busy], 0
-    je   .x
+    je   ov_eye_tick
     push rax
     push rbx
     push rcx
@@ -1061,6 +1062,8 @@ ov_status:
 
 ; ov_frame: one received frame at OV_RXB → act, reply
 ov_frame:
+    cmp  word [OV_RXB + 12], 0xB688      ; the eye: its own hatch
+    je   ov_eye_frame
     cmp  word [OV_RXB + 12], 0xB588      ; ours only
     jne  .x
     cmp  byte [rel ov_seal], 0           ; sealed: a frame without the right
@@ -1120,14 +1123,24 @@ ov_said:
 
 ov_read32:
     mov  ebx, [OV_RXB + 15]
+    xor  eax, eax
+    mov  ecx, 4
+    call ov_noeye                        ; the eye's ring: not through this hatch
+    jc   .z
     HWLD 32, eax, [rbx]
+.z:
     mov  r12d, eax
     mov  al, 0x81
     jmp  ov_reply_av
 ov_write32:
     mov  ebx, [OV_RXB + 15]
     mov  eax, [OV_RXB + 19]
-    HWST 32, [rbx], eax
+    mov  ecx, 4
+    call ov_noeye                        ; the eye can't be opened from here
+    jnc  .wr
+    xor  r12d, r12d
+    jmp  .r
+.wr:HWST 32, [rbx], eax
     HWLD 32, r12d, [rbx]
     cmp  ebx, OV_CON                     ; the remote-shell doorbell
     jne  .r
@@ -1159,7 +1172,11 @@ ov_readblk:
     cmp  ebx, 0xC0000                    ;   so the H81's screen shows that
     jae  .nh                             ;   someone is looking at it
     call ov_halo_on
-.nh:mov  al, 0x83
+.nh:lea  ecx, [r12*4]
+    call ov_noeye
+    jnc  .ne
+    xor  r12d, r12d                      ; the eye's ring: nothing of it here
+.ne:mov  al, 0x83
     call ov_hdr
     mov  [OV_TXB + 15], ebx
     mov  [OV_TXB + 19], r12w
@@ -1174,10 +1191,177 @@ ov_readblk:
     lea  ecx, [r12*4 + 21]
     jmp  ov_send
 
-; ov_halo_on / ov_halo: the VGA overscan colour (attribute register 0x11),
-; red while the screen is read over the hatch, back to black ~2 s after the
-; last read
-HIRES ov_halot, 8
+; ── the eye: a second hatch, read-only, opened and closed only at this
+; keyboard ("eye open" / "eye close"; refused when the line came over the
+; hatch). While open, the face's serial line is kept in a ring (ov_eye + 8)
+; and served on its own EtherType 0x88B6: a request [14] = 1, [15] = offset →
+; reply [14] = 0x81, [15] bytes so far, [19] offset, [23] count, [25..] bytes.
+; The main hatch can neither read nor write the ring or the switch.
+OV_EYEN     equ 65536
+HIRES ov_eye, OV_EYEN + 8                ; +0 bytes so far, +4 open, +8 the ring
+ov_noeye:                                ; ebx = address, ecx = bytes → CF if it
+    push rax                             ;   touches the eye
+    push rdx
+    lea  rax, [rel ov_eye]
+    mov  edx, ebx
+    add  edx, ecx
+    cmp  edx, eax
+    jbe  .n
+    add  eax, OV_EYEN + 8
+    cmp  ebx, eax
+    jae  .n
+    pop  rdx
+    pop  rax
+    stc
+    ret
+.n: pop  rdx
+    pop  rax
+    clc
+    ret
+ov_eye_frame:
+    cmp  byte [rel ov_eye + 4], 0
+    je   .x
+    cmp  byte [OV_RXB + 14], 1
+    jne  .x
+    call ov_halo_on
+    mov  al, 0x81
+    call ov_hdr
+    mov  word [OV_TXB + 12], 0xB688
+    mov  eax, [rel ov_eye]
+    mov  [OV_TXB + 15], eax
+    mov  edx, [OV_RXB + 15]              ; from where it asks: not older than
+    mov  ecx, eax                        ;   the ring holds, not past the end
+    sub  ecx, OV_EYEN
+    jae  .o
+    xor  ecx, ecx
+.o: cmp  edx, ecx
+    jae  .o2
+    mov  edx, ecx
+.o2:mov  [OV_TXB + 19], edx
+    sub  eax, edx
+    jae  .o3
+    xor  eax, eax
+.o3:cmp  eax, 1400
+    jbe  .o4
+    mov  eax, 1400
+.o4:mov  [OV_TXB + 23], ax
+    push rsi
+    push rdi
+    push rax
+    mov  ecx, eax
+    lea  rdi, [OV_TXB + 25]
+    lea  rsi, [rel ov_eye + 8]
+.cp:test ecx, ecx
+    jz   .cd
+    mov  eax, edx
+    and  eax, OV_EYEN - 1
+    mov  al, [rsi + rax]
+    mov  [rdi], al
+    inc  rdi
+    inc  edx
+    dec  ecx
+    jmp  .cp
+.cd:pop  rax
+    pop  rdi
+    pop  rsi
+    lea  ecx, [rax + 25]
+    cmp  ecx, 60
+    jae  .s
+    mov  ecx, 60
+.s: jmp  ov_send
+.x: ret
+ov_eye_tick:                             ; no line running: only the eye's
+    cmp  byte [rel ov_eye + 4], 0        ;   frames are taken (the hatch itself
+    je   .x                              ;   stays as it is: closed or open)
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+.t: call ov_rx_take
+    test eax, eax
+    jz   .p
+    cmp  word [OV_RXB + 12], 0xB688
+    jne  .t                              ; anything else: not now
+    call ov_eye_frame
+    jmp  .t
+.p: pop  r13
+    pop  r12
+    pop  r11
+    pop  r10
+    pop  r9
+    pop  r8
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+.x: ret
+; eye_cmd: rsi = "eye open|close|show"
+eye_cmd:
+    cmp  byte [rel ov_busy], 0           ; a line that came over the hatch
+    je   .k
+    lea  rsi, [rel ov_m_eyeno]
+    jmp  sub_puts
+.k: add  rsi, 3
+.sp:cmp  byte [rsi], ' '
+    jne  .w
+    inc  rsi
+    jmp  .sp
+.w: cmp  dword [rsi], 'open'
+    jne  .c
+    call ov_init                         ; the card ready (it may be already)
+    mov  byte [rel ov_eye + 4], 1
+    lea  rsi, [rel ov_m_eyeo]
+    jmp  sub_puts
+.c: cmp  dword [rsi], 'clos'
+    jne  .s
+    mov  byte [rel ov_eye + 4], 0
+    lea  rsi, [rel ov_m_eyec]
+    jmp  sub_puts
+.s: cmp  dword [rsi], 'show'             ; the ring here, as the eye serves it
+    jne  .h
+    mov  ecx, [rel ov_eye]
+    mov  edx, ecx
+    sub  edx, 1600                       ; its last screenful
+    jae  .s1
+    xor  edx, edx
+.s1:cmp  edx, ecx
+    jae  .sx
+    mov  eax, edx
+    and  eax, OV_EYEN - 1
+    lea  rsi, [rel ov_eye + 8]
+    movzx eax, byte [rsi + rax]
+    push rcx
+    push rdx
+    cmp  al, 10
+    je   .s2
+    cmp  al, 32
+    jb   .s3
+    cmp  al, 126
+    ja   .s3
+.s2:call sub_putc
+.s3:pop  rdx
+    pop  rcx
+    inc  edx
+    jmp  .s1
+.sx:mov  al, 10
+    jmp  sub_putc
+.h: lea  rsi, [rel ov_m_eyeh]
+    jmp  sub_puts
+
+; ov_halo_on / ov_halo: the VGA overscan colour (attribute register 0x11):
+; red while the screen or the eye is being read, yellow for at least 60 s after
+; the last look (a new look turns it red again), then black
+HIRES ov_halot, 16                       ; +0 last look (TSC), +8 the colour shown
 ov_halo_on:
     push rax
     push rdx
@@ -1187,10 +1371,16 @@ ov_halo_on:
     or   rax, 1
     mov  [rel ov_halot], rax
     mov  al, 4
-    call ov_overscan
+    call ov_halo_c
     pop  rdx
     pop  rax
     ret
+ov_halo_c:                               ; al = colour, written only on a change
+    cmp  al, [rel ov_halot + 8]
+    je   .s
+    mov  [rel ov_halot + 8], al
+    call ov_overscan
+.s: ret
 ov_halo:
     cmp  qword [rel ov_halot], 0
     je   .x
@@ -1200,12 +1390,18 @@ ov_halo:
     shl  rdx, 32
     or   rax, rdx
     sub  rax, [rel ov_halot]
-    mov  rdx, 6000000000
+    mov  rdx, 8000000000                 ; ~2 s: still being looked at
     cmp  rax, rdx
     jb   .k
-    mov  qword [rel ov_halot], 0
+    mov  rdx, 250000000000               ; ≥ 60 s at this CPU's clock: yellow
+    cmp  rax, rdx
+    jae  .b
+    mov  al, 0x3E
+    call ov_halo_c
+    jmp  .k
+.b: mov  qword [rel ov_halot], 0
     xor  eax, eax
-    call ov_overscan
+    call ov_halo_c
 .k: pop  rdx
     pop  rax
 .x: ret
@@ -1635,6 +1831,10 @@ ov_m_l6:     db ", replies the NIC never took ",0
 ov_m_l7:     db 10,"[overlord] at the reset it was ",0
 ov_m_l8:     db "waiting for a frame",10,0
 ov_m_l9:     db "serving opcode ",0
+ov_m_eyeno:  db "[eye] opens and closes only at this keyboard, not over the hatch",10,0
+ov_m_eyeo:   db "[eye] open: the face's serial line kept and served read-only (red border while read, yellow after)",10,0
+ov_m_eyec:   db "[eye] closed",10,0
+ov_m_eyeh:   db "eye open | close | show",10,0
 ov_m_la:     db "  t=",0
 ov_m_lb:     db " op ",0
 ov_m_lc:     db " ",0

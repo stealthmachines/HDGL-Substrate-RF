@@ -2464,5 +2464,5 @@ xh_tag:     resd 1
 xh_serr:    resd 1
 xh_bo:      resb 32                      ; bulk ring states (+3 cycle, +4 enq)
 xh_bi:      resb 32
-xh_mbr:     resb 512
 section .text
+HIRES xh_mbr, 512                        ; (high bss: low memory is full)
