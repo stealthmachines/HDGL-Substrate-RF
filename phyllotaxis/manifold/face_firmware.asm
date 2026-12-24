@@ -22,8 +22,8 @@
 ;                              (0x80, iso, start_lba=81920))
 
 TF_ISO_LBA  equ 81920                    ; 512-byte sectors on the boot drive
-TF_ISO      equ 0x08000000               ; ISO node in substrate RAM (≤ 64 MB)
-TF_ISOMAX   equ 0x04000000
+TF_ISO      equ 0x08000000               ; ISO node in substrate RAM (≤ 96 MB, to TF_INNK)
+TF_ISOMAX   equ 0x06000000
 TF_GRAM     equ 0x10000000               ; the face's 512 MB (host physical)
 TF_GSIZE    equ 0x25000000               ; 592 MB: 528 for TempleOS, 64 for our OS
 TF_INNER    equ 0x21000000               ; guest: our own OS inside TempleOS (top 64 MB, kept from it)
