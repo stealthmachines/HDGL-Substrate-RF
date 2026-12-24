@@ -46,6 +46,7 @@ GX_RAM      equ 0x25000000               ; guest physical RAM (TF_GSIZE)
 ; reset does not clear, and the main hatch can read it. Remove it, or narrow
 ; it to the user-only eye, before any release. (Josef, 24 Dec, list item 11)
 ;!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
+GX_MS       equ 20                       ; a slice's most machine time, ms (castle law)
 GX_CRUMB    equ 0x36F80000               ; 256 × (RIP, steps), kept through a reset
 GX_SLICE    equ 200000                   ; instructions per share
 GX_NF       equ 128                      ; other VMCS fields kept
@@ -177,7 +178,20 @@ gx_step:
     test r15d, r15d
     jnz  .g1
 .g0:mov  r15d, GX_SLICE
-.g1:mov  [rel gx_shst], r15d
+.g1:cmp  r15d, GX_SLICE * 2              ; the user's castle: a share is never
+    jbe  .g2                             ;   more than two slices, whatever
+    mov  r15d, GX_SLICE * 2              ;   𝓛ᵢ(z)'s phase came to
+.g2:mov  [rel gx_shst], r15d
+    rdtsc                                ; and never longer than GX_MS of the
+    shl  rdx, 32                         ;   machine's time: the keyboard
+    or   rax, rdx                        ;   (Scroll Lock) is read again
+    mov  rcx, [rel hz_tscms]             ;   between slices, so no face can
+    test rcx, rcx                        ;   keep it from the user
+    jnz  .g3
+    mov  ecx, 4000000                    ; (not measured yet: 4 GHz)
+.g3:imul rcx, rcx, GX_MS
+    add  rax, rcx
+    mov  [rel gx_dl], rax
     cmp  dword [r12 + FB_STATE], 2
     je   .out
     call gx_events
@@ -187,6 +201,11 @@ gx_step:
     test r15d, 63                        ; its interrupts, now and then (and after
     jnz  .one                            ;   anything that lets them in)
     call gx_events
+    rdtsc                                ; the slice's time is up: back to rfOS
+    shl  rdx, 32
+    or   rax, rdx
+    cmp  rax, [rel gx_dl]
+    jae  .out
 .one:
     cmp  byte [rel gx_evnow], 0
     je   .o2
@@ -5791,6 +5810,8 @@ gx_tmp2:    resq 1
 gx_tmp3:    resq 1
 gx_share:   resd 1
 gx_shst:    resd 1
+alignb 8
+gx_dl:      resq 1                       ; this slice ends by this TSC count
 gx_sxfl:    resq 1
 gx_sxi:     resb 1
 gx_sxh:     resb 1
