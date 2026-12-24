@@ -1910,7 +1910,6 @@ ad_hexd:   db "0123456789ABCDEF"
 section .bss
 alignb 4
 ad_trn:    resd 1
-ad_trbuf:  resd AD_TRN
 ad_trline: resb 32
 ad_trlast: resb 1
 ad_cmdb:   resb 1
@@ -2031,6 +2030,7 @@ ad_lba:      resd 1
 ad_left:     resd 1
 ad_pos:      resd 1
 HIRES ad_buf, 512                     ; (high bss)
+HIRES ad_trbuf, AD_TRN * 4             ; (high bss: low memory is full)
 ad_state_end:
 
 section .text
