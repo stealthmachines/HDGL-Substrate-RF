@@ -3813,8 +3813,9 @@ gx_i_cpuid:
 ; SSE and MMX (0F 10-17 28-2F 50-7F C2-C6 D0-FF, with 66 F2 F3 and REX): the
 ; same instruction runs on this CPU's unit with the face's own registers in it
 ; (gx_fpin: its XMM, MMX, MXCSR; its general registers but RSP), its memory
-; operand a 16-byte copy addressed RIP-relative; bytes the instruction changed
-; there go back to the face's memory. Flags from COMIS/UCOMIS go to its own.
+; operand a copy addressed RIP-relative, of just the bytes the instruction
+; names (gx_sxwid): one more could lie past the end of its memory; what it changed
+; there goes back to the face's memory. Flags from COMIS/UCOMIS go to its own.
 gx_i_sse:
     call gx_modrm
     mov  rax, [rel gx_rip]               ; its bytes so far, from the start
@@ -3893,23 +3894,28 @@ gx_i_sse:
     mov  byte [rdi], 0x90
     inc  rdi
     jmp  .pn
-.mm:cmp  byte [rel gx_mod], 3            ; the memory operand: 16 bytes (the
-    je   .run                            ;   second 8 only if they can be read)
+.mm:cmp  byte [rel gx_mod], 3            ; the memory operand
+    je   .run
+    call gx_sxwid
+    mov  [rel gx_sxw], al
     call gx_ea
     mov  [rel gx_tmp], rax
+    mov  cl, [rel gx_sxw]
+    cmp  cl, 16
+    jne  .m1
     mov  cl, 8
-    call gx_rd
+.m1:call gx_rd
     jc   gx_mfail
     mov  [gx_sxm], rax
     mov  [gx_sxm0], rax
-    mov  byte [rel gx_sxh], 0
+    xor  eax, eax
+    cmp  byte [rel gx_sxw], 16
+    jne  .m2
     mov  rax, [rel gx_tmp]
     add  rax, 8
     mov  cl, 8
     call gx_rd
-    jnc  .m2
-    xor  eax, eax
-    mov  byte [rel gx_sxh], 1            ; (not there: never written back)
+    jc   gx_mfail
 .m2:mov  [gx_sxm + 8], rax
     mov  [gx_sxm0 + 8], rax
 .run:
@@ -3920,10 +3926,13 @@ gx_i_sse:
     cmp  rdx, [gx_sxm0]
     je   .w2
     mov  rax, [rel gx_tmp]
+    mov  cl, [rel gx_sxw]
+    cmp  cl, 16
+    jne  .w1
     mov  cl, 8
-    call gx_wr
+.w1:call gx_wr
     jc   gx_mfail
-.w2:cmp  byte [rel gx_sxh], 0
+.w2:cmp  byte [rel gx_sxw], 16
     jne  .fl
     mov  rdx, [gx_sxm + 8]
     cmp  rdx, [gx_sxm0 + 8]
@@ -3941,6 +3950,118 @@ gx_i_sse:
 .ff:mov  rdx, [rel gx_sxfl]
     call gx_mrg
     jmp  gx_go
+
+; gx_sxwid: → al = how many bytes of memory this instruction names, by its
+; opcode (gx_op2), its prefixes and REX.W (gx_sxr)
+gx_sxwid:
+    push rsi
+    xor  ecx, ecx                        ; cl: 0 none, 1 66, 2 F3, 3 F2
+    xor  edx, edx                        ; dl: REX.W
+    lea  rsi, [rel gx_sxr]
+.p: mov  al, [rsi]
+    inc  rsi
+    cmp  al, 0x0F
+    je   .o
+    cmp  al, 0xF2
+    jne  .p1
+    mov  cl, 3
+    jmp  .p
+.p1:cmp  al, 0xF3
+    jne  .p2
+    mov  cl, 2
+    jmp  .p
+.p2:cmp  al, 0x66
+    jne  .p3
+    test cl, cl
+    jnz  .p
+    mov  cl, 1
+    jmp  .p
+.p3:mov  ah, al
+    and  ah, 0xF8
+    cmp  ah, 0x48
+    jne  .p
+    mov  dl, 1
+    jmp  .p
+.o: pop  rsi
+    movzx eax, byte [rel gx_op2]
+    cmp  al, 0x12
+    jb   .sc                             ; 10 11 MOVUPS MOVSS MOVUPD MOVSD
+    cmp  al, 0x14
+    jb   .lo                             ; 12 13
+    cmp  al, 0x16
+    jb   .w16                            ; 14 15 UNPCK
+    cmp  al, 0x18
+    jb   .lo                             ; 16 17
+    cmp  al, 0x2A
+    jb   .w16                            ; 28 29 MOVAPS
+    je   .ci
+    cmp  al, 0x2C
+    jb   .w16                            ; 2B MOVNTPS
+    cmp  al, 0x2E
+    jb   .cf                             ; 2C 2D
+    cmp  al, 0x30
+    jb   .co                             ; 2E 2F COMIS
+    cmp  al, 0x5A
+    je   .cf
+    cmp  al, 0x5B
+    je   .w16
+    cmp  al, 0x60
+    jb   .sc                             ; 51-5F
+    cmp  al, 0x6E
+    je   .gp
+    cmp  al, 0x7E
+    je   .q7e
+    cmp  al, 0xC2
+    je   .sc
+    cmp  al, 0xC3
+    je   .gp                             ; MOVNTI
+    cmp  al, 0xC4
+    je   .w2                             ; PINSRW
+    cmp  al, 0xC6
+    je   .w16
+    cmp  al, 0xD6
+    je   .w8
+    cmp  al, 0xE6
+    je   .e6
+    test cl, cl                          ; the rest: 8 on MMX, 16 on XMM
+    jnz  .w16
+    cmp  al, 0x63
+    jae  .w8
+    jmp  .w4                             ; 60-62 PUNPCKL on MMX
+.sc:cmp  cl, 2                           ; packed 16, single 4, double 8
+    jb   .w16
+    je   .w4
+    jmp  .w8
+.lo:cmp  cl, 2                           ; half a register; MOVSLDUP/MOVSHDUP all
+    je   .w16
+    jmp  .w8
+.ci:cmp  cl, 2                           ; from integers: a pair, or one
+    jb   .w8
+.gp:test dl, dl
+    jnz  .w8
+    jmp  .w4
+.cf:cmp  cl, 1
+    jb   .w8
+    je   .w16
+    cmp  cl, 2
+    je   .w4
+    jmp  .w8
+.co:test cl, cl
+    jz   .w4
+    jmp  .w8
+.q7e:cmp cl, 2
+    je   .w8
+    jmp  .gp
+.e6:cmp  cl, 2
+    je   .w8
+.w16:mov al, 16
+    ret
+.w8:mov  al, 8
+    ret
+.w4:mov  al, 4
+    ret
+.w2:mov  al, 2
+    ret
 
 ; 0F 77 EMMS: no ModRM, no operand: its x87 registers all marked empty
 gx_i_emms:
@@ -5993,6 +6114,7 @@ gx_halt:    resb 1
 gx_evnow:   resb 1
 gx_stop:    resb 1
 gx_pfault:  resb 1
+gx_sxw:     resb 1                       ; bytes its memory operand has
 gx_mrb:     resb 1
 gx_st1:
 section .bss

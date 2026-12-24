@@ -1555,7 +1555,7 @@ rf_sqlok:    resd 1
 rf_sqln:     resd 1
 rf_sqlcap:   resb 1
 alignb 8
-rf_sqlout:   resb RF_SQLOUT
+HIRES rf_sqlout, RF_SQLOUT
 rf_pkt_in:   resb RF_MAXB
 %endif
 %ifndef HDGL_METAL
