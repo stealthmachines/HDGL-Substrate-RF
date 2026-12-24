@@ -1277,7 +1277,24 @@ tf_cpuid:
     cmp  dword [rel vx_g], 1
     jne  .s
     btr  ecx, 5                          ; no VMX inside the face
-.s: mov  [rel vx_g], rax
+.s: cmp  dword [rel fs_body + FB_BACK], FB_GX
+    jne  .w                              ; stepped by rfOS: only what it carries
+    mov  r8d, [rel vx_g]                 ;   out is shown, so the face's own code
+    cmp  r8d, 1                          ;   never picks an instruction it can't
+    jne  .s7                             ;   do (SSE3 and later, AVX, XSAVE,
+    and  ecx, ~((1 << 0) | (1 << 1) | (1 << 9) | (1 << 12) | (1 << 19) | (1 << 20) | (1 << 22) | (1 << 23) | (1 << 25) | (1 << 26) | (1 << 27) | (1 << 28) | (1 << 29) | (1 << 30))
+    jmp  .w                              ;   RDRAND, POPCNT, MOVBE, AES ...)
+.s7:cmp  r8d, 7
+    jne  .s8
+    xor  ebx, ebx                        ; leaf 7: none of its extras
+    xor  ecx, ecx
+    xor  edx, edx
+    jmp  .w
+.s8:cmp  r8d, 0x80000001
+    jne  .w
+    and  edx, ~((1 << 26) | (1 << 27))   ; no 1 GB pages, no RDTSCP
+    and  ecx, ~(1 << 5)                  ; no LZCNT
+.w: mov  [rel vx_g], rax
     mov  [rel vx_g + 8], rcx
     mov  [rel vx_g + 16], rdx
     mov  [rel vx_g + 24], rbx
