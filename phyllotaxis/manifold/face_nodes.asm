@@ -71,6 +71,11 @@ tf_nodes:
     je   at_io
     cmp  edx, 0x3F6                      ; its hard disk C: (face_disk.asm)
     je   ad_io
+    cmp  edx, 0x3F8                      ; its first serial port
+    jb   .s1
+    cmp  edx, 0x3FF
+    jbe  com_io
+.s1:
     cmp  edx, 0x1F0
     jb   .cd
     cmp  edx, 0x1F7
@@ -87,6 +92,21 @@ tf_nodes:
     cmp  edx, 0x1F0
     je   ad_str
     xor  eax, eax
+    ret
+
+; ── serial port (COM1, 0x3F8..0x3FF) ───────────────────────────────────────
+; Always ready to send, nothing received: what it sends goes nowhere (its
+; screen carries the same text). Boot loaders that write to it (Alpine's
+; ISOLINUX: SERIAL 0) wait for "ready" before each byte.
+com_io:
+    test ebx, 8
+    jz   .wr
+    xor  eax, eax
+    cmp  edx, 0x3FD                      ; line status: sender empty, idle
+    jne  .r
+    mov  al, 0x60
+.r: call tfn_in
+.wr:mov  eax, 1
     ret
 
 ; ── keyboard controller ─────────────────────────────────────────────────────
