@@ -1283,9 +1283,20 @@ tf_cpuid:
     mov  r8d, [rel vx_g]                 ;   out is shown, so the face's own code
     cmp  r8d, 1                          ;   never picks an instruction it can't
     jne  .s7                             ;   do (SSE3 and later, AVX, XSAVE,
-    and  ecx, ~((1 << 0) | (1 << 1) | (1 << 9) | (1 << 12) | (1 << 19) | (1 << 20) | (1 << 22) | (1 << 23) | (1 << 25) | (1 << 26) | (1 << 27) | (1 << 28) | (1 << 29) | (1 << 30))
-    jmp  .w                              ;   RDRAND, POPCNT, MOVBE, AES ...)
-.s7:cmp  r8d, 7
+    and  ecx, ~((1 << 0) | (1 << 1) | (1 << 9) | (1 << 12) | (1 << 19) | (1 << 20) | (1 << 22) | (1 << 23) | (1 << 25) | (1 << 26) | (1 << 27) | (1 << 28) | (1 << 29) | (1 << 30) | (1 << 31))
+    jmp  .w                              ;   RDRAND, POPCNT, MOVBE, AES ..., and
+.s7:cmp  r8d, 0xD                        ;   no hypervisor: rfOS is its machine)
+    je   .z                              ; leaf D: no XSAVE state
+    cmp  r8d, 0x40000000                 ; 4000_0000..4FFF_FFFF: no hypervisor's
+    jb   .s70                            ;   leaves (this host's own, KVM's, said
+    cmp  r8d, 0x4FFFFFFF
+    ja   .s70
+.z: xor  eax, eax                        ;   nothing about the face)
+    xor  ebx, ebx
+    xor  ecx, ecx
+    xor  edx, edx
+    jmp  .w
+.s70:cmp r8d, 7
     jne  .s8
     xor  ebx, ebx                        ; leaf 7: none of its extras
     xor  ecx, ecx
