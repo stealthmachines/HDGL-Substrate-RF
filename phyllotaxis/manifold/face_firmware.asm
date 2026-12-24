@@ -1713,7 +1713,10 @@ tf_kbin:
     push rcx
     push rdx
     push rsi
-.l: cmp  byte [rel kb_n], 0
+    push rbx
+    call tf_phys                         ; each time it asks, not only once a
+    pop  rbx                             ;   round (a loader waiting for keys
+.l: cmp  byte [rel kb_n], 0              ;   asks often; rounds are long)
     je   .x
     mov  ecx, [rel tf_keyi]
     cmp  ecx, [rel tf_keyn]
