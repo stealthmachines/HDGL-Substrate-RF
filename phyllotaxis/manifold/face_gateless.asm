@@ -3850,6 +3850,80 @@ gx_i_cmpxchg:
     xor  ecx, ecx
     call gx_rset
     jmp  gx_go
+; 0F C7 /1 CMPXCHG8B m64, with REX.W CMPXCHG16B m128: EDX:EAX (RDX:RAX)
+; against memory; equal → ECX:EBX (RCX:RBX) written there, ZF 1; else memory
+; → EDX:EAX (RDX:RAX), ZF 0. One guest, one step: nothing else runs between.
+gx_i_cx8:
+    call gx_modrm
+    cmp  byte [rel gx_reg], 1
+    jne  gx_ud
+    cmp  byte [rel gx_mod], 3
+    je   gx_ud
+    call gx_ea
+    push r12
+    push r13
+    push r14
+    mov  r12, rax                        ; its address
+    mov  cl, 8
+    call gx_rd
+    jc   .f
+    mov  r13, rax                        ; low half
+    cmp  byte [rel gx_osz], 8
+    jne  .b8
+    lea  rax, [r12 + 8]
+    mov  cl, 8
+    call gx_rd
+    jc   .f
+    mov  r14, rax                        ; high half
+    cmp  r13, [rel vx_g]
+    jne  .n16
+    cmp  r14, [rel vx_g + 16]
+    jne  .n16
+    mov  rax, r12
+    mov  rdx, [rel vx_g + 24]            ; RBX
+    mov  cl, 8
+    call gx_wr
+    jc   .f
+    lea  rax, [r12 + 8]
+    mov  rdx, [rel vx_g + 8]             ; RCX
+    mov  cl, 8
+    call gx_wr
+    jc   .f
+    jmp  .eq
+.n16:mov [rel vx_g], r13
+    mov  [rel vx_g + 16], r14
+    jmp  .ne
+.b8:mov  eax, [rel vx_g]                 ; EDX:EAX
+    mov  edx, [rel vx_g + 16]
+    shl  rdx, 32
+    or   rax, rdx
+    cmp  r13, rax
+    jne  .n8
+    mov  edx, [rel vx_g + 8]             ; ECX:EBX
+    shl  rdx, 32
+    mov  eax, [rel vx_g + 24]
+    or   rdx, rax
+    mov  rax, r12
+    mov  cl, 8
+    call gx_wr
+    jc   .f
+    jmp  .eq
+.n8:mov  eax, r13d
+    mov  [rel vx_g], rax
+    mov  rax, r13
+    shr  rax, 32
+    mov  [rel vx_g + 16], rax
+.ne:and  qword [rel gx_fl], ~0x40
+    jmp  .x
+.eq:or   qword [rel gx_fl], 0x40
+.x: pop  r14
+    pop  r13
+    pop  r12
+    jmp  gx_go
+.f: pop  r14
+    pop  r13
+    pop  r12
+    jmp  gx_mfail
 ; 0F C0 C1 XADD
 gx_i_xadd:
     mov  dl, [rel gx_osz]
@@ -4396,6 +4470,8 @@ gx_t2:
     dd gx_i_0fae - gx_t2
   %elif o == 0xB0 || o == 0xB1
     dd gx_i_cmpxchg - gx_t2
+  %elif o == 0xC7
+    dd gx_i_cx8 - gx_t2
   %elif o == 0xB2 || o == 0xB4 || o == 0xB5
     dd gx_i_lxs - gx_t2
   %elif o == 0xB6 || o == 0xB7 || o == 0xBE || o == 0xBF
