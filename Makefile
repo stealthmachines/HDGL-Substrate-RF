@@ -5,6 +5,7 @@ NASM ?= nasm
 PH   := phyllotaxis
 INC  := -I $(PH)/ -I $(PH)/core/ -I $(PH)/basin/ -I $(PH)/strands/ -I $(PH)/manifold/ -I $(PH)/manifold/dialects/
 SRC  := $(wildcard $(PH)/*.asm $(PH)/*/*.asm $(PH)/manifold/dialects/*.asm)
+SRC  := $(filter-out $(PH)/strands/wormhole.asm,$(SRC)) $(wildcard $(PH)/*/*.inc)
 B    := build
 SUB_LBA     := 256
 SUB_SECTORS := 416
@@ -13,6 +14,8 @@ INNER_LBA   := 1024
 INNER_SECTORS := 128
 WORLD_LBA   := 1152
 WORLD_SECTORS := 64
+WORM_LBA    := 1216
+WORM_SECTORS := 32
 IMG_SECTORS := 81920
 
 # a target whose recipe failed (a size check) is not kept: the next make redoes it
@@ -48,6 +51,13 @@ $(B)/world.bin: $(PH)/manifold/world_ark.asm | $(B)
 	@sz=$$(stat -c %s $@); max=$$(( $(WORLD_SECTORS) * 512 )); \
 	  echo "  world $$sz bytes (room $$max)"; test $$sz -le $$max
 
+# ── rfOS online by itself (`wormhole`): a module read to 0x0E700000 on first
+#    use; it calls the payload at the addresses of this same build
+$(B)/wormhole.bin: $(PH)/strands/wormhole.asm $(B)/substrate.bin tools/module_syms.awk | $(B)
+	awk -f tools/module_syms.awk $< $(B)/substrate.map > $(B)/payload_syms.inc
+	$(NASM) -f bin -I $(B)/ $(INC) $(WORMFLAGS) $< -o $@
+	@sz=$$(stat -c %s $@); max=$$(( $(WORM_SECTORS) * 512 )); echo "  wormhole $$sz bytes (room $$max)"; test $$sz -le $$max
+
 # ── hosted proofs (no libc: ld only) ─────────────────────────────────────
 $(B)/substrate_standalone: $(PH)/omega.asm $(PH)/core/hdgl.asm | $(B)
 	$(NASM) -f elf64 $(INC) $< -o $(B)/standalone.o
@@ -74,9 +84,10 @@ $(B)/BOOTX64.EFI: boot/hdgl_uefi_stub.asm | $(B)
 
 # disk: LBA0 MBR | LBA1 stage2 | LBA2-65 runtime | LBA66.. firmware glyphs
 #       | LBA256.. substrate payload | LBA1024.. inner OS (runs inside TempleOS)
+#       | LBA1216.. wormhole (online, the ark's terminal)
 #       | LBA2048.. HDGL-SQL module
 #       | LBA4096..77831 HDGL-SQL strands + signs.hdgl | 40 MB total
-$(B)/hdgl_substrate_rf.img: $(B)/mbr.bin $(B)/stage2.bin $(B)/runtime64.bin $(B)/substrate.bin $(B)/hdgl_store.bin $(B)/BOOTX64.EFI $(B)/inner.bin $(B)/world.bin glyphs/hdgl_firmware.hdgl
+$(B)/hdgl_substrate_rf.img: $(B)/mbr.bin $(B)/stage2.bin $(B)/runtime64.bin $(B)/substrate.bin $(B)/hdgl_store.bin $(B)/BOOTX64.EFI $(B)/inner.bin $(B)/world.bin $(B)/wormhole.bin glyphs/hdgl_firmware.hdgl
 	dd if=/dev/zero bs=512 count=$(IMG_SECTORS) of=$@ 2>/dev/null
 	dd if=$(B)/mbr.bin       bs=512 seek=0  conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/stage2.bin    bs=512 seek=1  conv=notrunc of=$@ 2>/dev/null
@@ -85,6 +96,7 @@ $(B)/hdgl_substrate_rf.img: $(B)/mbr.bin $(B)/stage2.bin $(B)/runtime64.bin $(B)
 	dd if=$(B)/substrate.bin bs=512 seek=$(SUB_LBA) conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/inner.bin     bs=512 seek=$(INNER_LBA) conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/world.bin     bs=512 seek=$(WORLD_LBA) conv=notrunc of=$@ 2>/dev/null
+	dd if=$(B)/wormhole.bin  bs=512 seek=$(WORM_LBA) conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/hdgl_store.bin bs=512 seek=$(SQL_LBA) conv=notrunc of=$@ 2>/dev/null
 	@echo "  image: $@"
 
