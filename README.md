@@ -37,9 +37,12 @@ what it added, is listed in [docs/VERSIONS.md](docs/VERSIONS.md).
 - **Visitors over telnet (gate9f, gate9i).** Josef's HolyC opcodes (EXPORT, COPY,
   ADD_CELL, SUB_CELL, PRINT) come in over the world line; each visitor has its own
   slots and cells. Port 2323 stays closed until Josef says.
-- **The hatch.** Overlord over raw Ethernet (0x88B5) opens at boot: remote shell,
-  memory reads, disk writes, so a new build can be put on the stick without Rufus.
-  It can be sealed (`overlord seal`, off by default).
+- **The hatch.** Overlord over raw Ethernet (0x88B5), closed at every boot and
+  opened only at this keyboard: `overlord` opens it read-only (the ark and ping),
+  `overlord write` allows writing (remote shell, disk writes, so a new build can be
+  put on the stick without Rufus), white corners while writing is open; any key
+  closes it. It reaches only the local network, and checks no key unless sealed
+  (`overlord seal`, off by default).
 
 ## Using rfOS, in short
 
