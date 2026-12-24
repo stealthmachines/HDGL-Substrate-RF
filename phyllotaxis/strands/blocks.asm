@@ -315,11 +315,11 @@ bk_get:
     pop  rcx
     ret
 
+HIRES bk_hbuf, 512                       ; (high bss: low memory is full)
 section .bss
 alignb 8
 bk_id:      resb 16
 bk_want:    resb 16
-bk_hbuf:    resb 512
 bk_dirty:   resb (BK_IDXB / 4096) / 8
 bk_nblk:    resd 1
 bk_new:     resd 1

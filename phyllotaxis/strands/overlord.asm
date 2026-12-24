@@ -686,6 +686,7 @@ ov_serve:
     mov  [rel ov_told], eax
     call ov_arm_rx
 .wait:
+    call ov_halo                         ; the red halo off once no one looks
     ; local console wins: a key press (8042 make code) or a COM byte closes
     ; the hatch. Release codes, prefixes and mouse bytes are dropped.
     HWIN al, 0x64
@@ -790,6 +791,7 @@ ov_tick:
     push r11
     push r12
     push r13
+    call ov_halo
     call ov_rx_take
     test eax, eax
     jz   .p
@@ -1151,7 +1153,13 @@ ov_readblk:
     cmp  r12d, OV_MAXDW
     jbe  .c
     mov  r12d, OV_MAXDW
-.c: mov  al, 0x83
+.c: lea  eax, [rbx + r12*4]              ; the screen being read from here: a
+    cmp  eax, 0xB8000                    ;   thin red halo round it (the VGA
+    jbe  .nh                             ;   border) for as long as it is read,
+    cmp  ebx, 0xC0000                    ;   so the H81's screen shows that
+    jae  .nh                             ;   someone is looking at it
+    call ov_halo_on
+.nh:mov  al, 0x83
     call ov_hdr
     mov  [OV_TXB + 15], ebx
     mov  [OV_TXB + 19], r12w
@@ -1165,6 +1173,54 @@ ov_readblk:
     pop  rsi
     lea  ecx, [r12*4 + 21]
     jmp  ov_send
+
+; ov_halo_on / ov_halo: the VGA overscan colour (attribute register 0x11),
+; red while the screen is read over the hatch, back to black ~2 s after the
+; last read
+HIRES ov_halot, 8
+ov_halo_on:
+    push rax
+    push rdx
+    rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    or   rax, 1
+    mov  [rel ov_halot], rax
+    mov  al, 4
+    call ov_overscan
+    pop  rdx
+    pop  rax
+    ret
+ov_halo:
+    cmp  qword [rel ov_halot], 0
+    je   .x
+    push rax
+    push rdx
+    rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    sub  rax, [rel ov_halot]
+    mov  rdx, 6000000000
+    cmp  rax, rdx
+    jb   .k
+    mov  qword [rel ov_halot], 0
+    xor  eax, eax
+    call ov_overscan
+.k: pop  rdx
+    pop  rax
+.x: ret
+ov_overscan:                             ; al = colour
+    push rax
+    push rdx
+    mov  ah, al
+    HWIN al, 0x3DA                       ; the attribute port to its index
+    mov  al, 0x31                        ; 0x11 overscan, display kept on (0x20)
+    HWOUT 0x3C0, al
+    mov  al, ah
+    HWOUT 0x3C0, al
+    pop  rdx
+    pop  rax
+    ret
 
 ov_pciread:
     movzx eax, byte [OV_RXB + 15]        ; bus

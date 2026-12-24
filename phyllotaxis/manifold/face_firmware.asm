@@ -806,6 +806,12 @@ tf_cmd:
     ; resume the kept face: same VMCS, memory, nodes, keys
     mov  byte [rel tf_quiet], 1
     mov  byte [rel tf_mode], 1
+    cmp  dword [rel fs_body + FB_BACK], FB_GX
+    jne  .rvx                            ; a kept stepped face: it goes on in
+    mov  byte [rel gx_on], 1             ;   rfOS's own record, as it was left
+    mov  byte [rel tf_gxreq], 1
+    jmp  .run
+.rvx:
     mov  byte [rel vx_keep], 1
     lea  rdi, [rel fs_body]
     call vx_open
