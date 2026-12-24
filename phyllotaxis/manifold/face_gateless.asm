@@ -3595,6 +3595,72 @@ gx_i_cpuid:
     call gx_len
     mov  eax, 10
     jmp  gx_exit
+; 0F 05 SYSCALL, 0F 07 SYSRET (long mode): STAR's selectors, LSTAR's entry,
+; FMASK's flags; RCX and R11 carry RIP and RFLAGS across
+gx_i_sysc:
+    cmp  byte [rel gx_op2], 0x07
+    je   .ret
+    mov  ecx, 0xC0000081                 ; STAR
+    call tf_msr_slot
+    test rsi, rsi
+    jz   gx_ud
+    mov  rbx, [rsi + 8]
+    mov  ecx, 0xC0000082                 ; LSTAR
+    call tf_msr_slot
+    test rsi, rsi
+    jz   gx_ud
+    mov  rdi, [rsi + 8]
+    mov  ecx, 0xC0000084                 ; FMASK
+    call tf_msr_slot
+    test rsi, rsi
+    jz   gx_ud
+    mov  rdx, [rsi + 8]
+    mov  rax, [rel gx_rip]
+    mov  [rel vx_g + 8], rax             ; RCX = where it goes on
+    mov  rax, [rel gx_fl]
+    and  rax, ~0x10000
+    mov  [rel vx_g + 88], rax            ; R11 = its flags
+    not  rdx
+    and  rax, rdx
+    or   rax, 2
+    mov  [rel gx_fl], rax
+    mov  [rel gx_rip], rdi
+    mov  rax, rbx
+    shr  rax, 32
+    and  eax, 0xFFFC
+    push rax
+    mov  ecx, 1
+    call gx_ldseg                        ; CS: kernel, 64-bit
+    pop  rax
+    add  eax, 8
+    mov  [rel gx_sel + 16], rax          ; SS
+    jmp  gx_go
+.ret:
+    mov  ecx, 0xC0000081
+    call tf_msr_slot
+    test rsi, rsi
+    jz   gx_ud
+    mov  rbx, [rsi + 8]
+    shr  rbx, 48                         ; STAR 63..48
+    mov  rax, [rel vx_g + 88]            ; R11 → RFLAGS
+    and  eax, 0x3C7FD7
+    or   eax, 2
+    mov  [rel gx_fl], rax
+    mov  rax, [rel vx_g + 8]             ; RCX → RIP
+    lea  edx, [rbx + 16]                 ; 64-bit: CS = STAR + 16
+    cmp  byte [rel gx_osz], 8
+    je   .r64
+    mov  eax, eax
+    mov  edx, ebx                        ; 32-bit: CS = STAR
+.r64:mov [rel gx_rip], rax
+    lea  eax, [rbx + 8]
+    or   eax, 3
+    mov  [rel gx_sel + 16], rax          ; SS = STAR + 8, RPL 3
+    mov  eax, edx
+    or   eax, 3
+    mov  ecx, 1
+    call gx_ldseg
+    jmp  gx_go
 ; 0F 31 RDTSC: the machine's time, a touch on Ω
 gx_i_rdtsc:
     call hw_rdtsc
@@ -4485,6 +4551,8 @@ gx_t2:
     dd gx_i_0f00 - gx_t2
   %elif o == 0x01
     dd gx_i_0f01 - gx_t2
+  %elif o == 0x05 || o == 0x07
+    dd gx_i_sysc - gx_t2
   %elif o == 0x06
     dd gx_i_clts - gx_t2
   %elif o == 0x08 || o == 0x09
