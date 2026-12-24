@@ -278,6 +278,7 @@ tf_prepare:
     cmp  ecx, 256
     jb   .iv
     mov  word [TF_GRAM + 0x413], 639     ; BDA: base memory in KB
+    mov  word [TF_GRAM + 0x400], 0x3F8   ; BDA: its first serial port (face_nodes)
     call fc_face                         ; this face's own colours
     mov  byte [TF_GRAM + 0x4F1], 0xC5
     mov  [TF_GRAM + 0x4F2], al
