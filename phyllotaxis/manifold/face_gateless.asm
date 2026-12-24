@@ -165,7 +165,13 @@ gx_step:
     push r14
     push r15
     mov  r12, rdi
-    mov  r15d, GX_SLICE
+    mov  r15d, [rel gx_share]            ; its share: 𝓛ᵢ(z)'s in self (hz_dance)
+    cmp  byte [rel tf_self], 0
+    je   .g0
+    test r15d, r15d
+    jnz  .g1
+.g0:mov  r15d, GX_SLICE
+.g1:mov  [rel gx_shst], r15d
     cmp  dword [r12 + FB_STATE], 2
     je   .out
     call gx_events
@@ -196,7 +202,7 @@ gx_step:
     jne  .out                            ; 1: its share ends (HLT, or a device said so)
     mov  dword [r12 + FB_STATE], 2
 .out:
-    mov  eax, GX_SLICE
+    mov  eax, [rel gx_shst]
     sub  eax, r15d
     pop  r15
     pop  r14
@@ -5718,6 +5724,8 @@ gx_eoff:    resq 1
 gx_tmp:     resq 1
 gx_tmp2:    resq 1
 gx_tmp3:    resq 1
+gx_share:   resd 1
+gx_shst:    resd 1
 gx_sxfl:    resq 1
 gx_sxi:     resb 1
 gx_sxh:     resb 1

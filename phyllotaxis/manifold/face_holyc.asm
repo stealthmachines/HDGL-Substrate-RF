@@ -816,6 +816,7 @@ hz_bturn:
     je   .rn                             ;   528 MB from 0, as it is this turn
     mov  rcx, 0x21000000 >> 3            ;   (what it compiles lands in it)
     mov  rsi, TF_GRAM
+    call hz_where                        ; and from where it is working now
 .rn:call hz_run
     mov  byte [rel hz_letb], 0
     mov  byte [rel io_lcap], 0
@@ -829,7 +830,8 @@ hz_bturn:
     jne  .sw
     mov  rax, TF_GRAM
     mov  [rel hz_pc], rax
-.sw:mov  qword [rel hz_work], 0          ; each turn its own share
+.sw:call hz_dance                        ; the turn's 𝓛ᵢ(z) sets the stepper's next share
+    mov  qword [rel hz_work], 0          ; each turn its own share
     call hz_lsrow                        ; its row: steps so far, and where in
     mov  ecx, 80                         ;   TempleOS's memory it is now
     push rdi
@@ -925,6 +927,101 @@ hz_bturn:
     pop  rcx
     pop  rax
 .r: ret
+
+; ── the dance (self): neither runs alone ───────────────────────────────────
+; hz_where: the gate's next word is where the guest is working: the page of its
+; RIP, through its own page tables (no fault given to it if not mapped then)
+hz_where:
+    push rax
+    push rcx
+    push rdx
+    mov  rcx, [rel gx_cr2]
+    mov  dl, [rel gx_pfault]
+    push rcx
+    push rdx
+    mov  rax, [rel gx_rip]
+    cmp  byte [rel gx_m64], 0
+    jne  .l
+    add  rax, [rel gx_base + 8]
+.l: xor  edx, edx
+    call gx_xlat
+    jc   .n
+    mov  rcx, TF_GRAM
+    cmp  rax, rcx                        ; inside its RAM: the gate is there
+    jb   .n
+    add  rcx, 0x21000000
+    cmp  rax, rcx
+    jae  .n
+    and  rax, ~0xFFF
+    mov  [rel hz_pc], rax
+.n: pop  rdx
+    pop  rcx
+    mov  [rel gx_pfault], dl
+    mov  [rel gx_cr2], rcx
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+
+; hz_dance: 𝓛ᵢ(z)'s phase this turn, cos πΛ_φ(r) (r the last printed cell;
+; the zero state when r ≤ 0), sets how many of the guest's instructions the
+; stepper carries out next: GX_SLICE·(2 + cos)/2, 100,000..300,000. And the
+; guest as the stepper left it (its registers and RIP, folded) is touched on Ω,
+; the face's own key, as everything it touches is.
+hz_dance:
+    push rax
+    push rcx
+    push rdx
+    mov  eax, GX_SLICE                   ; the zero state: cos = 0
+    fld  qword [rel hz_lzr]
+    ftst
+    fnstsw ax
+    fstp st0
+    sahf
+    mov  eax, GX_SLICE
+    jbe  .s
+    fldln2
+    fld  qword [rel hz_lzr]
+    fmul qword [rel hz_c_lphi2]
+    fyl2x
+    fdiv qword [rel hz_c_lnphi]
+    fsub qword [rel hz_c_h2phi]          ; Λ_φ(r)
+    fldpi
+    fmulp
+    fcos
+    fld1
+    fadd st0, st0
+    faddp                                ; 2 + cos
+    mov  dword [rel hz_dtmp], GX_SLICE / 2
+    fimul dword [rel hz_dtmp]
+    fistp dword [rel hz_dtmp]
+    mov  eax, [rel hz_dtmp]
+.s: mov  [rel gx_share], eax
+    xor  eax, eax                        ; the fold of the guest's state
+    xor  ecx, ecx
+    mov  rdx, [rel gx_rip]
+.f: rol  rdx, 13
+    xor  rdx, [vx_g + rcx*8]
+    inc  ecx
+    cmp  ecx, 16
+    jb   .f
+    push r9
+    push r10
+    push r11
+    mov  r10, rdx
+    mov  r11, (1 << 47) | 0x5E1F         ; the face's own view, "self"
+    xor  r9d, r9d
+    mov  al, [rel hw_who]
+    mov  byte [rel hw_who], HW_FACE
+    call hw_T
+    mov  [rel hw_who], al
+    pop  r11
+    pop  r10
+    pop  r9
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
 
 ; hz_dec: rsi → rax = a decimal number, CF if none
 hz_dec:
@@ -5247,7 +5344,9 @@ hz_lres:    resb 1                       ; both: hz_run goes on where it was
 hz_ldone:   resb 1
 hz_lfirst:  resb 1
 tf_both:    resb 1                       ; moire templeos both
-tf_self:    resb 1                       ; moire templeos self
+tf_self:    resb 1                       ; moire templeos self
+alignb 4
+hz_dtmp:    resd 1
 alignb 4
 alignb 8
 hz_end:     resq 1                       ; the end of the words running
