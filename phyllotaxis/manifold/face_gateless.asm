@@ -233,7 +233,9 @@ gx_step:
     inc  dword [GX_CRUMB]
     pop  rcx
     pop  rax
-.o2c:call gx_one
+.o2c:mov [rel gx_r12s], r12
+    mov  [rel gx_r15s], r15d
+    call gx_one
     inc  qword [rel gx_count]
     cmp  byte [rel gx_stop], 0
     je   .o3
@@ -302,7 +304,8 @@ gx_events:
 ; ── one instruction ─────────────────────────────────────────────────────────
 ; → eax = 0 go on, 1 the share ends, 2 the face stops
 gx_one:
-    mov  byte [rel gx_shadow], 0
+    mov  [rel gx_rsp0], rsp              ; (gx_fb's way back when the code itself
+    mov  byte [rel gx_shadow], 0         ;   isn't there)
     cmp  byte [rel gx_halt], 0
     je   .run
     bt   qword [rel gx_fl], 9            ; halted: only an interrupt wakes it
@@ -480,10 +483,10 @@ gx_fb:
     pop  rdx
     pop  rcx
     ret
-.f: mov  al, 0x90
-    pop  rdx
-    pop  rcx
-    ret
+.f: mov  rsp, [rel gx_rsp0]          ; the next byte isn't there yet: nothing of
+    mov  r12, [rel gx_r12s]              ;   the instruction is done, its #PF first
+    mov  r15d, [rel gx_r15s]             ;   (gx_step's own registers back)
+    jmp  gx_mfail
 gx_fw:                                   ; ax = next code word
     push rcx
     call gx_fb
@@ -3939,6 +3942,12 @@ gx_i_sse:
     call gx_mrg
     jmp  gx_go
 
+; 0F 77 EMMS: no ModRM, no operand: its x87 registers all marked empty
+gx_i_emms:
+    mov  byte [rel gx_fpu + 4], 0
+    and  byte [rel gx_fpu + 3], 0xC7     ; (its top back at 0)
+    jmp  gx_go
+
 gx_sxrun:                                ; the copy, with the face's registers in
     push rbx
     push rbp
@@ -4634,6 +4643,8 @@ gx_i_0fae:
     je   .ldm
     cmp  ebx, 3
     je   .stm
+    cmp  ebx, 7                          ; CLFLUSH
+    je   gx_go
     jmp  gx_ud
 .fxs:xor ecx, ecx
 .s1:mov  rax, [rel gx_tmp]
@@ -4949,6 +4960,10 @@ gx_t2:
     dd gx_i_0f01 - gx_t2
   %elif o == 0x05 || o == 0x07
     dd gx_i_sysc - gx_t2
+  %elif o == 0x77
+    dd gx_i_emms - gx_t2
+  %elif (o >= 0x78 && o <= 0x7B) || o == 0xFF ; none the CPU has: its #UD, not ours
+    dd gx_i_ud2 - gx_t2
   %elif (o >= 0x10 && o <= 0x17) || (o >= 0x28 && o <= 0x2F) || (o >= 0x50 && o <= 0x7F) || (o >= 0xC2 && o <= 0xC6) || o >= 0xD0
     dd gx_i_sse - gx_t2
   %elif o == 0x06
@@ -5930,6 +5945,9 @@ gx_tmp3:    resq 1
 gx_tgen:    resq 1
 gx_cpl:     resq 1
 gx_cph:     resq 1
+gx_rsp0:    resq 1
+gx_r12s:    resq 1
+gx_r15s:    resd 1
 gx_share:   resd 1
 gx_shst:    resd 1
 alignb 8
