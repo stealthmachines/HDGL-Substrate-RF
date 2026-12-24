@@ -834,7 +834,6 @@ at_limit: resd 1
 at_left:  resd 1
 at_chunk: resd 1
 at_src:   resq 1
-at_buf:   resb 512
 kb_kick:  resd 1
 kb_q:     resb 16
 ms_q:     resb 16
@@ -1035,6 +1034,7 @@ tf_keyi:      resd 1
 tf_keyn:      resd 1
 tf_irq_pend:  resw 1
 section .text
+HIRES at_buf, 512                       ; (high bss)
 HIRES tf_keys, 1024                     ; (high bss: low memory is full)
 
 ; ── the face's screen, shown in place on the machine's own screen ─────────────

@@ -1890,10 +1890,36 @@ tf_fw:
     cmp  al, 0x48
     je   .parm
     cmp  al, 0x4B
-    je   .x
+    je   .emu
     cmp  al, 0x00
     je   .x
     jmp  .unk
+.emu:                                    ; 4B: El Torito status, only for the CD
+    cmp  byte [rel vx_g + 16], 0xE0      ;   drive itself (a boot loader asks each
+    jne  .cf                             ;   drive in turn to find its own)
+    mov  edx, 0x680C                     ; DS:SI → the specification packet
+    GVR  rax
+    mov  rdi, rax
+    movzx eax, word [rel vx_g + 48]
+    add  rdi, rax
+    add  rdi, TF_GRAM
+    mov  byte [rdi], 0x13                ; its size
+    mov  byte [rdi + 1], 0               ; no emulation
+    mov  byte [rdi + 2], 0xE0            ; the drive
+    mov  byte [rdi + 3], 0
+    mov  eax, [TF_ISO + 17*2048 + 0x47]  ; the boot image's LBA and sectors,
+    shl  eax, 11                         ;   from the ISO's own catalog
+    lea  rsi, [rax + TF_ISO + 32]
+    mov  eax, [rsi + 8]
+    mov  [rdi + 4], eax
+    mov  word [rdi + 8], 0
+    mov  word [rdi + 10], 0
+    mov  word [rdi + 12], 0x07C0
+    mov  ax, [rsi + 6]
+    mov  [rdi + 14], ax
+    mov  byte [rdi + 16], 0
+    mov  word [r13], 0
+    jmp  .x
 .ext:
     mov  word [rel vx_g + 24], 0xAA55
     mov  word [rel vx_g + 8], 1
