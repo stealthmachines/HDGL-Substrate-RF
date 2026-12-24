@@ -41,6 +41,7 @@ gx_trc      equ GX_AREA + 0xC00          ; 512: its last 64 steps
 gx_tro      equ GX_AREA + 0xE00          ; 64
 gx_wk       equ GX_AREA + 0xE40          ; 64: the last page walk (debug)
 GX_RAM      equ 0x25000000               ; guest physical RAM (TF_GSIZE)
+GX_CRUMB    equ 0x36F80000               ; 256 × (RIP, steps), kept through a reset
 GX_SLICE    equ 200000                   ; instructions per share
 GX_NF       equ 128                      ; other VMCS fields kept
 
@@ -186,7 +187,21 @@ gx_step:
     je   .o2
     mov  byte [rel gx_evnow], 0
     call gx_events
-.o2:call gx_one
+.o2:test r15d, 63                        ; crumbs in RAM a reset keeps: where it
+    jnz  .o2c                            ;   was every 64 steps (read after a hang)
+    push rax
+    push rcx
+    mov  ecx, [GX_CRUMB]
+    and  ecx, 255
+    shl  ecx, 4
+    mov  rax, [rel gx_rip]
+    mov  [GX_CRUMB + 16 + rcx], rax
+    mov  rax, [rel gx_count]
+    mov  [GX_CRUMB + 24 + rcx], rax
+    inc  dword [GX_CRUMB]
+    pop  rcx
+    pop  rax
+.o2c:call gx_one
     inc  qword [rel gx_count]
     cmp  byte [rel gx_stop], 0
     je   .o3
