@@ -100,37 +100,109 @@ tf_nodes:
 ; shows there); boot loaders that write to it (Alpine's ISOLINUX: SERIAL 0)
 ; wait for "ready" before each byte.
 com_io:
+    lea  rsi, [rel com_reg]              ; its registers: 0 DLL 1 DLM 2 IER 3 LCR
+    mov  ecx, edx                        ;   4 MCR 5 SCR 6 FCR
+    sub  ecx, 0x3F8                      ; 0..7
     test ebx, 8
     jz   .wr
     xor  eax, eax
-    cmp  edx, 0x3FD                      ; line status: sender empty, idle
+    test byte [rsi + 3], 0x80            ; divisor latch open: 0, 1 are its divisor
+    jz   .r0
+    cmp  ecx, 1
+    ja   .r0
+    mov  al, [rsi + rcx]
+    jmp  .r
+.r0:cmp  ecx, 1
+    jne  .r2
+    mov  al, [rsi + 2]                   ; IER
+.r2:cmp  ecx, 2
+    jne  .r3
+    mov  al, 1                           ; IIR: nothing pending (C0: FIFOs on)
+    test byte [rsi + 6], 1
+    jz   .r
+    mov  al, 0xC1
+.r3:cmp  ecx, 3
+    jne  .r4
+    mov  al, [rsi + 3]
+.r4:cmp  ecx, 4
+    jne  .r5
+    mov  al, [rsi + 4]
+.r5:cmp  ecx, 5
+    jne  .r6
+    mov  al, 0x60                        ; LSR: sender empty, nothing received
+.r6:cmp  ecx, 6
+    jne  .r7
+    mov  al, 0xB0                        ; MSR: carrier, set ready, clear to send
+    test byte [rsi + 4], 0x10            ; loopback: its own control lines back
+    jz   .r
+    movzx edx, byte [rsi + 4]
+    xor  eax, eax
+    test dl, 1
+    jz   .l1
+    or   al, 0x20
+.l1:test dl, 2
+    jz   .l2
+    or   al, 0x10
+.l2:test dl, 4
+    jz   .l3
+    or   al, 0x40
+.l3:test dl, 8
+    jz   .r
+    or   al, 0x80
+.r7:cmp  ecx, 7
     jne  .r
-    mov  al, 0x60
+    mov  al, [rsi + 5]                   ; scratch
 .r: call tfn_in
     mov  eax, 1
     ret
 .wr:TFN_OUTVAL
-    cmp  edx, 0x3FB                      ; line control: its divisor latch bit
-    jne  .t
-    mov  [rel com_lcr], al
+    lea  rsi, [rel com_reg]
+    test byte [rsi + 3], 0x80
+    jz   .w0
+    cmp  ecx, 1
+    ja   .w0
+    mov  [rsi + rcx], al                 ; the divisor
     jmp  .x
-.t: cmp  edx, 0x3F8
+.w0:cmp  ecx, 0
+    je   .tx
+    cmp  ecx, 1
+    jne  .w2
+    mov  [rsi + 2], al
+    jmp  .x
+.w2:cmp  ecx, 2
+    jne  .w3
+    mov  [rsi + 6], al                   ; FCR
+    jmp  .x
+.w3:cmp  ecx, 3
+    jne  .w4
+    mov  [rsi + 3], al
+    jmp  .x
+.w4:cmp  ecx, 4
+    jne  .w7
+    mov  [rsi + 4], al
+    jmp  .x
+.w7:cmp  ecx, 7
     jne  .x
-    test byte [rel com_lcr], 0x80        ; (the divisor, not a byte to send)
-    jnz  .x
-    push rcx
-    mov  ecx, 2000                       ; the machine's port, if it is ready
-    push rax
-.wt:HWIN al, 0x3FD
-    test al, 0x20
-    jnz  .go
-    dec  ecx
-    jnz  .wt
-    pop  rax
-    pop  rcx
+    mov  [rsi + 5], al
     jmp  .x
-.go:pop  rax
-    HWOUT 0x3F8, al
+.tx:test byte [rsi + 4], 0x10            ; (loopback: it stays inside)
+    jnz  .x
+    push rcx                             ; out on this OS's own serial line
+    push rdx                             ;   (the runtime's COM writer)
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    call [rel io_putc]
+    pop  r11
+    pop  r10
+    pop  r9
+    pop  r8
+    pop  rdi
+    pop  rsi
+    pop  rdx
     pop  rcx
 .x: mov  eax, 1
     ret
@@ -881,7 +953,7 @@ at_left:  resd 1
 at_chunk: resd 1
 at_src:   resq 1
 kb_kick:  resd 1
-com_lcr:  resb 1
+com_reg:  resb 8
 kb_q:     resb 16
 ms_q:     resb 16
 ms_n:     resb 1
