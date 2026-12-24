@@ -566,14 +566,22 @@ tf_cmd:
     mov  byte [rel tf_hd], 1
     add  rsi, 4
     jmp  .sp
-.w1:cmp  dword [rsi], 'both'             ; "both": gateless, and the gate beside
+.w1:cmp  dword [rsi], 'self'             ; "self": as both, but the gate's words
+    jne  .w1o                            ;   are TempleOS's own memory while it
+    mov  byte [rel tf_both], 1           ;   compiles itself, not the ISO's bytes
+    mov  byte [rel tf_self], 1
+    jmp  .w1b
+.w1o:
+    cmp  dword [rsi], 'both'             ; "both": gateless, and the gate beside
     jne  .w1g                            ;   it on the same ISO (face_holyc.asm)
     mov  byte [rel tf_both], 1
+    mov  byte [rel tf_self], 0
     jmp  .w1b
 .w1g:
     cmp  dword [rsi], 'gate'             ; "gateless": a fresh face, stepped by
     jne  .w1n                            ;   rfOS itself (face_gateless.asm), no VT-x
     mov  byte [rel tf_both], 0
+    mov  byte [rel tf_self], 0
 .w1b:
     mov  r13d, 1
     mov  byte [rel tf_gxreq], 1
@@ -587,6 +595,7 @@ tf_cmd:
     cmp  word [rsi], 'ne'                ; "new": a fresh face even if one is kept
     jne  .w2
     mov  byte [rel tf_both], 0
+    mov  byte [rel tf_self], 0
     cmp  byte [rsi + 2], 'w'
     jne  .w2
     mov  r13d, 1
@@ -784,6 +793,10 @@ tf_cmd:
     cmp  byte [rel tf_both], 0
     je   .run
     lea  rsi, [rel tf_m_both]
+    cmp  byte [rel tf_self], 0
+    je   .gdm
+    lea  rsi, [rel tf_m_self]
+.gdm:
     call sub_puts
     call hz_bopen
     jmp  .run
@@ -2108,6 +2121,7 @@ hd_dbgm:    db "[fw13 AX,LBA] ",0
 hd_dbgk:    db "[fw16 key,ah / i / n] ",0
 tf_m_nohd:  db "[templeos] its C: has no boot sector yet (install TempleOS onto C: first, then 'moire templeos boot')",10,0
 tf_m_noboot:db "[templeos] the ISO has no El Torito no-emulation boot image",10,0
+tf_m_self:  db "[templeos] self: TempleOS compiles itself (stepper), the L_i(z) gate takes its words from TempleOS's own memory as it does",10,0
 tf_m_both:  db "[templeos] both: the stepper and the L_i(z) gate at the same time, on the same ISO",10,0
 tf_m_novmx: db "[templeos] no usable VT-x here: this face needs the accelerator for now (stepper covers only the demo subset)",10,0
 tf_m_at:    db 10,"[templeos] face at CS:RIP ",0

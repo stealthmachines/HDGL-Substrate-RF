@@ -812,12 +812,72 @@ hz_bturn:
     mov  rcx, rax
     shr  rcx, 3
     mov  rsi, TF_ISO
-    call hz_run
+    cmp  byte [rel tf_self], 0           ; self: TempleOS's own memory, its
+    je   .rn                             ;   528 MB from 0, as it is this turn
+    mov  rcx, 0x21000000 >> 3            ;   (what it compiles lands in it)
+    mov  rsi, TF_GRAM
+.rn:call hz_run
     mov  byte [rel hz_letb], 0
     mov  byte [rel io_lcap], 0
     mov  byte [rel hz_lres], 0
     mov  byte [rel hz_keep], 0
     mov  byte [rel hz_lfirst], 0
+    cmp  byte [rel tf_self], 0           ; self: the gate goes on as long as
+    je   .ns                             ;   TempleOS does; a word that leaves
+    lea  rax, [rel hz_m_out]             ;   its memory comes round to the
+    cmp  [rel hz_lwhy], rax              ;   start again (a ring, not a reading)
+    jne  .sw
+    mov  rax, TF_GRAM
+    mov  [rel hz_pc], rax
+.sw:mov  qword [rel hz_work], 0          ; each turn its own share
+    call hz_lsrow                        ; its row: steps so far, and where in
+    mov  ecx, 80                         ;   TempleOS's memory it is now
+    push rdi
+.sc:mov  byte [rdi], ' '
+    add  rdi, 2
+    loop .sc
+    pop  rdi
+    lea  rsi, [rel hz_m_self]
+    call .put
+    mov  rax, [rel hz_lsteps]
+    call .dec
+    lea  rsi, [rel hz_m_sat]
+    call .put
+    mov  rax, [rel hz_pc]
+    sub  rax, TF_GRAM
+    mov  ecx, 8                          ; its address in TempleOS, 8 hex digits
+    rol  eax, 4
+.hx:push rax
+    and  eax, 15
+    add  al, '0'
+    cmp  al, '9'
+    jbe  .h1
+    add  al, 7
+.h1:mov  [rdi], al
+    add  rdi, 2
+    pop  rax
+    rol  eax, 4
+    loop .hx
+    jmp  .x
+.put:lodsb
+    test al, al
+    jz   .pr
+    mov  [rdi], al
+    add  rdi, 2
+    jmp  .put
+.pr:ret
+.dec:lea rsi, [rel dec_buf + 31]
+    mov  byte [rsi], 0
+    mov  ecx, 10
+.d1:xor  edx, edx
+    div  rcx
+    add  dl, '0'
+    dec  rsi
+    mov  [rsi], dl
+    test rax, rax
+    jnz  .d1
+    jmp  .put
+.ns:
     lea  rax, [rel hz_m_long]            ; only its turn's share ended: on
     cmp  [rel hz_lwhy], rax              ;   next turn
     jne  .d
@@ -5108,6 +5168,8 @@ hz_m_halt:  db "HALT", 0
 hz_m_crc:   db "a gate word failed its CRC8", 0
 hz_m_oracle: db "ORACLE: a cell's norm broke", 0
 hz_m_badop: db "an unknown gate word", 0
+hz_m_self:  db "[self] the gate in TempleOS's memory, steps ", 0
+hz_m_sat:   db "  at 0x", 0
 hz_m_long:  db "stopped: the step limit without HALT", 0
 hz_m_out:   db "stopped: a word outside the program (a jump left it, or no HALT at its end)", 0
 hz_m_seed:  db "[holyc] seed <hex a> <hex b>: cell 0 = a*phi + b", 10, 0
@@ -5185,6 +5247,7 @@ hz_lres:    resb 1                       ; both: hz_run goes on where it was
 hz_ldone:   resb 1
 hz_lfirst:  resb 1
 tf_both:    resb 1                       ; moire templeos both
+tf_self:    resb 1                       ; moire templeos self
 alignb 4
 alignb 8
 hz_end:     resq 1                       ; the end of the words running
