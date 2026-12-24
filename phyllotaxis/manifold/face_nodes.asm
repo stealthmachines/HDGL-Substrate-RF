@@ -53,7 +53,12 @@ tfn_reset:                               ; every run: a fresh set of devices
 
 ; ── dispatcher ───────────────────────────────────────────────────────────────
 tf_nodes:
-    test ebx, 0x10
+    cmp  byte [rel ld_on], 0             ; a face lent a real adapter: what it
+    je   .n                              ;   sees of it, and its line to rfOS
+    call [LD_BASE + LD_IO]
+    test eax, eax
+    jnz  .d
+.n: test ebx, 0x10
     jnz  .str
     cmp  edx, 0x60
     je   kb_io
@@ -90,7 +95,7 @@ tf_nodes:
     cmp  edx, 0x177
     jbe  at_io
 .no:xor  eax, eax
-    ret
+.d: ret
 .str:
     cmp  edx, 0x170
     je   at_str
@@ -1349,7 +1354,8 @@ tf_irq_pend:  resw 1
 section .text
 HIRES at_buf, 512                       ; (high bss)
 HIRES tf_keys, 1024                     ; (high bss: low memory is full)
-HIRES kb_q, 128
+HIRES kb_q, 128
+
 HIRES tf_ixbuf, 4096
 
 ; ── the face's screen, shown in place on the machine's own screen ─────────────

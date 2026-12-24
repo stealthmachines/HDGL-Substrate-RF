@@ -825,29 +825,50 @@ sub_boot:
 
 %ifdef HDGL_METAL
 %ifndef NO_OVERLORD
-; wm_load: strands/wormhole.asm, read off the stick on first use, then opened
+; strands/wormhole.asm and strands/lend.asm, each read off the stick on its
+; first use, then opened with the words that follow (rsi)
 %include "wormhole_where.inc"
 wm_load:
-    cmp  byte [rel wm_in], 0
-    jne  .go
+    mov  rdx, 'HDGLWORM'
+    lea  r8, [rel wm_in]
     mov  eax, WM_LBA
     mov  ecx, WM_SECTORS
     mov  edi, WM_BASE
+    jmp  md_load
+ld_load:
+    mov  rdx, 'HDGLLEND'
+    lea  r8, [rel ld_in]
+    mov  eax, LD_LBA
+    mov  ecx, LD_SECTORS
+    mov  edi, LD_BASE
+md_load:
+    cmp  byte [r8], 0
+    jne  .go
+    push r8
+    push rsi
+    push rdi
+    push rdx
     call disk_read
+    pop  rdx
+    pop  rdi
+    pop  rsi
+    pop  r8
     test eax, eax
     jnz  .no
-    mov  rax, 'HDGLWORM'
-    cmp  [WM_BASE], rax
+    cmp  [rdi], rdx
     jne  .no
-    mov  byte [rel wm_in], 1
-.go:jmp  [WM_BASE + 8]
+    mov  byte [r8], 1
+.go:jmp  [rdi + 8]
 .no:lea  rsi, [rel wm_m_no]
     jmp  sub_puts
-wm_m_no: db "[wormhole] its part is not on this stick",10,0
+wm_m_no: db "that part is not on this stick",10,0
 c_worm:  db "wormhole",0
+c_wifi:  db "wifi",0
 section .bss
 wm_on:   resb 1
 wm_in:   resb 1
+ld_in:   resb 1
+ld_mode: resb 1
 section .text
 %endif
 %endif
@@ -907,6 +928,16 @@ sub_dispatch:
     mov  eax, 1
     jmp  .done
 .nwm:
+    cmp  byte [rel ld_mode], 0           ; the face with the adapter asked: its
+    je   .nld                            ;   answer
+    lea  rdi, [rel c_view]
+    call sub_word
+    test eax, eax
+    jnz  .nld
+    call [LD_BASE + LD_LINE]
+    mov  eax, 1
+    jmp  .done
+.nld:
     cmp  byte [rel wd_on], 0             ; in the world: its own words
     je   .nw
     call wd_line
@@ -929,6 +960,15 @@ sub_dispatch:
     mov  eax, 1
     jmp  .done
 .fwm:
+    lea  rdi, [rel c_wifi]               ; a real adapter lent to a Linux face
+    call sub_word
+    test eax, eax
+    jz   .fld
+    add  rsi, 4
+    call ld_load
+    mov  eax, 1
+    jmp  .done
+.fld:
     lea  rdi, [rel c_view]
     call sub_word
     test eax, eax
@@ -1443,7 +1483,7 @@ hp_top:      db "help <branch> shows one branch:",10
              db "  hardware  hw, senses, usb, cores, info, dna, nic, uart, audio, vmx",10
              db "  hatch     overlord: the cable to this machine",10
              db "  lattice   omega, tick, ring, f4096, field, lattice, flash, genome, substrate",10
-             db "  radio     wormhole (online), rf, say, hear, tunnel, zchg://, hdgl://, boot",10
+             db "  radio     wifi, wormhole (online), rf, say, hear, tunnel, zchg://, hdgl://, boot",10
              db "  keys      seal, unseal, attest, cap, advance",10
              db "  console   reboot, halt, cls, history, arrows, PgUp/PgDn, F12",10
              db "  games     nik (Ninja Nik); game is the same word",10,0

@@ -41,6 +41,8 @@ gx_trc      equ GX_AREA + 0xC00          ; 512: its last 64 steps
 gx_tro      equ GX_AREA + 0xE00          ; 64
 gx_wk       equ GX_AREA + 0xE40          ; 64: the last page walk (debug)
 GX_RAM      equ 0x25000000               ; guest physical RAM (TF_GSIZE)
+GX_TLB      equ 0x0E7F0000               ; 16 KB: pages it walked to lately (2 × 512:
+                                         ;   key, host page), reads and writes apart
 ;!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ; SECURITY WEAKNESS (bench only): GX_CRUMB keeps where the face was, in RAM a
 ; reset does not clear, and the main hatch can read it. Remove it, or narrow
@@ -51,6 +53,7 @@ GX_CRUMB    equ 0x36F80000               ; 256 × (RIP, steps), kept through a r
 GX_SLICE    equ 200000                   ; instructions per share
 GX_NF       equ 128                      ; other VMCS fields kept
 
+%include "lend_where.inc"
 section .text
 
 ; ── the record: VMCS fields by their encodings ──────────────────────────────
@@ -172,6 +175,11 @@ gx_step:
     push r14
     push r15
     mov  r12, rdi
+    mov  edi, GX_TLB                     ; its walked pages: none kept from the
+    xor  eax, eax                        ;   last share (rfOS may have changed
+    mov  ecx, 2048                       ;   its memory since)
+    rep  stosq
+    call gx_tflush
     mov  r15d, [rel gx_share]            ; its share: 𝓛ᵢ(z)'s in self (hz_dance)
     cmp  byte [rel tf_self], 0
     je   .g0
@@ -253,7 +261,10 @@ gx_step:
 
 ; gx_events: the face's interrupt controllers' lines, then any event waiting
 gx_events:
-    cmp  byte [rel tf_mode], 0
+    cmp  byte [rel ld_on], 0             ; a face lent a real adapter: its line,
+    je   .n                              ;   and its clock (strands/lend.asm)
+    call [LD_BASE + LD_EV]
+.n: cmp  byte [rel tf_mode], 0
     je   .d
     call tf_inject
 .d: mov  edx, 0x4016
@@ -445,9 +456,25 @@ gx_fb:
     jne  .l
     movzx eax, ax
 .l: add  rax, [rel gx_base + 8]
+    mov  rdx, rax                        ; still on the code page it was on?
+    and  rdx, -4096
+    cmp  rdx, [rel gx_cpl]
+    jne  .w
+    and  eax, 0xFFF
+    or   rax, [rel gx_cph]
+    movzx eax, byte [rax]
+    inc  qword [rel gx_rip]
+    pop  rdx
+    pop  rcx
+    ret
+.w: mov  rcx, rdx
     mov  edx, 2                          ; an instruction fetch
     call gx_xlat
     jc   .f
+    mov  [rel gx_cpl], rcx
+    mov  rcx, rax
+    and  rcx, -4096
+    mov  [rel gx_cph], rcx
     movzx eax, byte [rax]
     inc  qword [rel gx_rip]
     pop  rdx
@@ -502,9 +529,77 @@ gx_fimm:
     movsx rax, ax
     ret
 
+; Pages walked to are kept, as a CPU's TLB keeps them, until the face does what
+; empties a CPU's: CR0, CR3, CR4 or an MSR written, INVLPG (any of them empties
+; it whole: the key carries a count, gx_tgen, that moves on).
+gx_tflush:
+    push rax
+    mov  rax, 1 << 39
+    add  [rel gx_tgen], rax
+    or   byte [rel gx_tgen], 4           ; (never the key of a cleared slot)
+    mov  qword [rel gx_cpl], -1
+    pop  rax
+    ret
+gx_flgo:
+    call gx_tflush
+    jmp  gx_go
+; gx_tkey: rax = linear, dl = 1 for a write → rbx = its key, rcx = its slot
+gx_tkey:
+    mov  rbx, rax
+    shl  rbx, 16                         ; (48 bits count)
+    shr  rbx, 25
+    and  rbx, -8                         ; the page, × 8
+    mov  ecx, ebx
+    and  ecx, 0xFF8
+    add  ecx, ecx
+    cmp  dl, 1
+    jne  .r
+    or   bl, 2
+    or   ecx, 0x2000
+.r: test byte [rel gx_sel + 8], 3
+    jz   .s
+    or   bl, 1
+.s: add  rbx, [rel gx_tgen]
+    ret
+; gx_pm: rax = guest physical → its host address; CF (rax kept) if not its RAM.
+; A face lent a real adapter has its RAM where the machine has it (the adapter
+; writes there itself, by machine address), and its first MB as any face's.
+gx_pm:
+    cmp  byte [rel ld_on], 0
+    jne  .l
+    cmp  rax, GX_RAM
+    jae  .n
+.a: add  rax, TF_GRAM
+    ret                                  ; (no carry: CF = 0)
+.l: cmp  rax, 0x100000
+    jb   .a
+    cmp  rax, TF_GRAM + 0x100000
+    jb   .n
+    cmp  rax, TF_GRAM + GX_RAM
+    cmc
+    ret
+.n: stc
+    ret
+
 ; gx_xlat: rax = linear, dl = 1 for a write → rax = host address; CF = fault
 ; (the fault is delivered to the face: #PF, or the face stops outside its RAM)
 gx_xlat:
+    test byte [rel gx_cr0 + 3], 0x80
+    jz   .walk
+    push rbx
+    push rcx
+    call gx_tkey
+    cmp  [GX_TLB + rcx], rbx
+    jne  .miss
+    and  eax, 0xFFF
+    add  rax, [GX_TLB + rcx + 8]
+    pop  rcx
+    pop  rbx
+    ret                                  ; (no carry: CF = 0)
+.miss:
+    pop  rcx
+    pop  rbx
+.walk:
     push rbx
     push rcx
     push rdx
@@ -618,13 +713,21 @@ gx_xlat:
     test byte [rel gx_sel + 8], 3
     jnz  .pfp
 .phd:mov  rbx, [rel gx_pte]
-    cmp  rbx, GX_RAM
-    jae  .ph2
-    or   byte [TF_GRAM + rbx], 0x40      ; D
+    or   byte [rbx], 0x40                ; D
 .ph2:
-    cmp  rax, GX_RAM
-    jae  .dev
-    add  rax, TF_GRAM
+    call gx_pm
+    jc   .dev
+    test byte [rel gx_cr0 + 3], 0x80     ; walked to: kept
+    jz   .ram
+    push rax
+    mov  rax, rsi
+    call gx_tkey
+    pop  rax
+    mov  [GX_TLB + rcx], rbx
+    mov  rbx, rax
+    and  rbx, -4096
+    mov  [GX_TLB + rcx + 8], rbx
+.ram:
     clc
     jmp  .x
 .dev:                                    ; its own APIC, IO-APIC and HPET: pages of
@@ -650,6 +753,10 @@ gx_xlat:
     clc
     jmp  .x
 .d3:add  rax, rbx
+    cmp  byte [rel ld_on], 0             ; the adapter lent to it: its own window
+    je   .d4
+    call [LD_BASE + LD_WIN]
+    jnc  .x
 .d4:
 .out:                                    ; outside its RAM: a device's window
     mov  [rel gx_badpa], rax
@@ -686,12 +793,12 @@ gx_xlat:
     and  rbx, rax
     lea  rax, [rbx + rcx*8]
 .ent8:                                   ; rax = guest physical of an entry → rbx
-    cmp  rax, GX_RAM
-    jae  .ef
-    mov  rbx, [TF_GRAM + rax]
+    call gx_pm
+    jc   .ef
+    mov  rbx, [rax]
     test bl, 1
     jz   .e8n
-    or   byte [TF_GRAM + rax], 0x20      ; A: the CPU marks what it walks
+    or   byte [rax], 0x20                ; A: the CPU marks what it walks
     mov  [rel gx_pte], rax
     push rbx
     or   bl, 0xFD
@@ -713,12 +820,12 @@ gx_xlat:
     clc
     ret
 .ent4:
-    cmp  rax, GX_RAM
-    jae  .ef
-    mov  ebx, [TF_GRAM + rax]
+    call gx_pm
+    jc   .ef
+    mov  ebx, [rax]
     test bl, 1
     jz   .ef
-    or   byte [TF_GRAM + rax], 0x20
+    or   byte [rax], 0x20
     mov  [rel gx_pte], rax
     push rbx
     or   bl, 0xFD
@@ -3444,8 +3551,8 @@ gx_i_0f01:
     and  eax, 7
     cmp  byte [rel gx_mod], 3
     je   gx_0f01r
-    cmp  eax, 7                          ; INVLPG: nothing cached here
-    je   gx_go
+    cmp  eax, 7                          ; INVLPG
+    je   gx_flgo
     cmp  eax, 4
     je   .smsw
     cmp  eax, 6
@@ -3516,7 +3623,7 @@ gx_i_0f01:
     and  rcx, ~0xE
     or   rcx, rax
     mov  [rel gx_cr0], rcx
-    jmp  gx_go
+    jmp  gx_flgo
 
 ; 0F 01 register forms: SWAPGS RDTSCP XGETBV MONITOR MWAIT
 gx_0f01r:
@@ -3666,7 +3773,8 @@ gx_i_movcr:
     cmp  ecx, 8
     je   .c8
     jmp  gx_ud
-.c0:or   eax, 0x10                       ; ET stays
+.c0:call gx_tflush
+    or   eax, 0x10                       ; ET stays
     mov  [rel gx_cr0], rax
     bt   eax, 31                         ; paging with LME: long mode is active
     jnc  .l0
@@ -3679,14 +3787,15 @@ gx_i_movcr:
 .c2:mov  [rel gx_cr2], rax
     jmp  gx_go
 .c3:mov  [rel gx_cr3], rax
-    jmp  gx_go
+    jmp  gx_flgo
 .c4:mov  [rel gx_cr4], rax
-    jmp  gx_go
+    jmp  gx_flgo
 .c8:mov  [rel gx_cr8], rax
     jmp  gx_go
 
 ; 0F 30 WRMSR, 0F 32 RDMSR, 0F A2 CPUID: the face's devices answer
 gx_i_wrmsr:
+    call gx_tflush
     call gx_len
     mov  eax, 32
     jmp  gx_exit
@@ -5818,6 +5927,9 @@ gx_eoff:    resq 1
 gx_tmp:     resq 1
 gx_tmp2:    resq 1
 gx_tmp3:    resq 1
+gx_tgen:    resq 1
+gx_cpl:     resq 1
+gx_cph:     resq 1
 gx_share:   resd 1
 gx_shst:    resd 1
 alignb 8
@@ -5866,6 +5978,7 @@ gx_pfault:  resb 1
 gx_mrb:     resb 1
 gx_st1:
 section .bss
+ld_on:      resb 1                       ; a face holds a real adapter (strands/lend.asm)
 gx_on:      resb 1                       ; (in the payload's own cleared memory)
 tf_gxreq:   resb 1
 section .text

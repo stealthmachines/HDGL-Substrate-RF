@@ -1,0 +1,13 @@
+#!/bin/sh
+# the Linux face's first program: its drivers for the one adapter lent to it,
+# then the questions (join.sh), said through rfOS
+/bin/busybox --install -s /bin
+mount -t proc p /proc
+mount -t sysfs s /sys
+mount -t devtmpfs d /dev 2>/dev/null
+mount -t tmpfs t /tmp
+ln -sf /proc/mounts /etc/mtab
+exec 2>/dev/kmsg
+for k in $(cat /proc/cmdline); do [ "$k" = hwsim ] && export HWSIM=1; done
+if [ -n "$HWSIM" ]; then . /hwsim.sh; fi
+exec /bin/arkline /join.sh

@@ -634,7 +634,10 @@ tf_bhold:
 
 ; ── moire templeos ──────────────────────────────────────────────────────────
 tf_cmd:
-    push rbx
+    cmp  byte [rel ld_on], 0             ; the stepper is one: a face that holds
+    je   .l0                             ;   the adapter gives it back first
+    call [LD_BASE + LD_OFF]
+.l0:push rbx
     push r12
     push r13
     mov  byte [rel tf_full], 0
@@ -2572,8 +2575,10 @@ tf_lastio:  resd 1
 tf_ports:   resw 32
 tf_mode:    resb 1
 tf_p61:     resb 1
-tf_iso_ok:  resb 1
-alignb 4
+tf_iso_ok:  resb 1
+
+alignb 4
+
 tf_isolba:  resd 1                       ; 0 or TF_ISO2_LBA
 alignb 8
 tf_kbt:     resq 1
