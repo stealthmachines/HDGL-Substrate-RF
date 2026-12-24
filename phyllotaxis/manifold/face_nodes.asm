@@ -103,7 +103,22 @@ tf_nodes:
 ; Always ready to send, nothing received. What it sends goes out on the
 ; machine's own first serial port, when it has one (Linux's console=ttyS0
 ; shows there); boot loaders that write to it (Alpine's ISOLINUX: SERIAL 0)
-; wait for "ready" before each byte.
+; wait for "ready" before each byte. Its sender is empty again at once, and
+; says so as a real one does: with the sender-empty interrupt enabled (IER
+; bit 1) and OUT2 on, IRQ 4, and IIR 2 until IIR is read or a byte is sent
+; (Linux's ttyS0 sends a program's words only on that interrupt).
+com_kick:                                ; the line, when its interrupt is let out
+    cmp  byte [rel com_reg + 7], 0
+    je   .x
+    test byte [rel com_reg + 2], 2
+    jz   .x
+    test byte [rel com_reg + 4], 8
+    jz   .x
+    or   word [rel tf_irq_pend], 0x10
+.x: ret
+com_empty:                               ; the sender is empty (again)
+    mov  byte [rel com_reg + 7], 1
+    jmp  com_kick
 com_io:
     lea  rsi, [rel com_reg]              ; its registers: 0 DLL 1 DLM 2 IER 3 LCR
     mov  ecx, edx                        ;   4 MCR 5 SCR 6 FCR
@@ -123,9 +138,15 @@ com_io:
 .r2:cmp  ecx, 2
     jne  .r3
     mov  al, 1                           ; IIR: nothing pending (C0: FIFOs on)
-    test byte [rsi + 6], 1
+    cmp  byte [rsi + 7], 0               ; or the sender empty (2), told once
+    je   .ri
+    test byte [rsi + 2], 2
+    jz   .ri
+    mov  al, 2
+    mov  byte [rsi + 7], 0
+.ri:test byte [rsi + 6], 1
     jz   .r
-    mov  al, 0xC1
+    or   al, 0xC0
 .r3:cmp  ecx, 3
     jne  .r4
     mov  al, [rsi + 3]
@@ -173,6 +194,9 @@ com_io:
     cmp  ecx, 1
     jne  .w2
     mov  [rsi + 2], al
+    test al, 2                           ; sender-empty interrupt on: it is empty
+    jz   .x
+    call com_empty
     jmp  .x
 .w2:cmp  ecx, 2
     jne  .w3
@@ -185,13 +209,14 @@ com_io:
 .w4:cmp  ecx, 4
     jne  .w7
     mov  [rsi + 4], al
+    call com_kick
     jmp  .x
 .w7:cmp  ecx, 7
     jne  .x
     mov  [rsi + 5], al
     jmp  .x
 .tx:test byte [rsi + 4], 0x10            ; (loopback: it stays inside)
-    jnz  .x
+    jnz  .te
     push rcx                             ; out on this OS's own serial line
     push rdx                             ;   (the runtime's COM writer)
     push rsi
@@ -227,6 +252,7 @@ com_io:
     pop  rsi
     pop  rdx
     pop  rcx
+.te:call com_empty                       ; sent: empty again
 .x: mov  eax, 1
     ret
 
