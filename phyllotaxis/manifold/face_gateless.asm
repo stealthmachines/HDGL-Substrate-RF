@@ -3434,6 +3434,36 @@ gx_i_0f00:
     jmp  gx_go
 
 ; 0F 20 MOV r, CRn; 0F 22 MOV CRn, r
+; 0F 21 / 0F 23 MOV from / to DR0-DR7: the face's own debug registers, kept
+; and read back (none of them stops it: nothing here breaks on an address)
+gx_i_movdr:
+    call gx_modrm
+    movzx ecx, byte [rel gx_reg]
+    and  ecx, 7
+    movzx ebx, byte [rel gx_rm]
+    mov  byte [rel gx_sz], 8
+    cmp  byte [rel gx_m64], 0
+    jne  .w
+    mov  byte [rel gx_sz], 4
+.w: lea  rdx, [rel gx_dr]
+    cmp  byte [rel gx_op2], 0x23
+    je   .to
+    mov  rax, [rdx + rcx*8]
+    cmp  ecx, 6
+    jne  .r7
+    or   rax, 0xFFFF0FF0                 ; DR6's bits that always read 1
+.r7:cmp  ecx, 7
+    jne  .rd
+    or   rax, 0x400                      ; DR7's
+.rd:mov  ecx, ebx
+    call gx_rset
+    jmp  gx_go
+.to:mov  rax, [vx_g + rbx*8]
+    cmp  byte [rel gx_sz], 4
+    jne  .s
+    mov  eax, eax
+.s: mov  [rdx + rcx*8], rax
+    jmp  gx_go
 gx_i_movcr:
     call gx_modrm
     movzx ecx, byte [rel gx_reg]
@@ -4336,6 +4366,8 @@ gx_t2:
     dd gx_i_nopm - gx_t2
   %elif o == 0x20 || o == 0x22
     dd gx_i_movcr - gx_t2
+  %elif o == 0x21 || o == 0x23
+    dd gx_i_movdr - gx_t2
   %elif o == 0x30
     dd gx_i_wrmsr - gx_t2
   %elif o == 0x31
@@ -5310,6 +5342,8 @@ gx_op2:     resd 1
 gx_nfault:  resd 1
 gx_fvec:    resd 1
 gx_osz:     resb 1
+alignb 8
+gx_dr:      resq 8                       ; its DR0-DR7
 gx_asz:     resb 1
 gx_dsz:     resb 1
 gx_sz:      resb 1
