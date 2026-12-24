@@ -208,9 +208,9 @@ com_io:
     ret
 
 ; ── keyboard controller ─────────────────────────────────────────────────────
-kb_push:                                 ; al → the keyboard's queue
-    movzx ecx, byte [rel kb_n]
-    cmp  ecx, 16
+kb_push:                                 ; al → the keyboard's queue (a typed
+    movzx ecx, byte [rel kb_n]           ;   line at a boot prompt fits)
+    cmp  ecx, 128
     jae  .x
     lea  rsi, [rel kb_q]
     mov  [rsi + rcx], al
@@ -243,14 +243,18 @@ kb_pop:
     lea  rdx, [rel ms_n]
     mov  ah, 1
 .t: mov  al, [rsi]
+    movzx r8d, byte [rdx]                ; as many as it holds
+    push r9
+    mov  r9d, r8d
     xor  ecx, ecx
 .s: inc  ecx
-    cmp  ecx, 16
-    jae  .d
+    cmp  ecx, r9d
+    jae  .d0
     mov  r8b, [rsi + rcx]
     mov  [rsi + rcx - 1], r8b
     jmp  .s
-.d: dec  byte [rdx]
+.d0:pop  r9
+    dec  byte [rdx]
     pop  r8
     pop  rdx
     ret
@@ -954,7 +958,7 @@ at_chunk: resd 1
 at_src:   resq 1
 kb_kick:  resd 1
 com_reg:  resb 8
-kb_q:     resb 16
+kb_q:     resb 128
 ms_q:     resb 16
 ms_n:     resb 1
 kb_cfg:   resb 1
