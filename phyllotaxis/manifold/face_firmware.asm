@@ -1704,6 +1704,9 @@ tf_fw:
     add  r13, rax
     add  r13, TF_GRAM                    ; host address of the stub's stack
     movzx r14d, word [r13]               ; the caller's AX
+    mov  rax, [rel sub_lattice_tick]     ; the BIOS tick count in its data area
+    mov  [TF_GRAM + 0x46C], eax          ;   (0040:006C), as INT 1Ah gives it:
+                                         ;   boot loaders time their menus by it
     movzx eax, byte [rel vx_g]           ; vector
     mov  [rel tf_vec], eax
     and  word [r13 + 6], ~1              ; CF = 0 unless a service says so
