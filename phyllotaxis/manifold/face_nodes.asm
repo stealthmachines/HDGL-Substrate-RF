@@ -95,9 +95,10 @@ tf_nodes:
     ret
 
 ; ── serial port (COM1, 0x3F8..0x3FF) ───────────────────────────────────────
-; Always ready to send, nothing received: what it sends goes nowhere (its
-; screen carries the same text). Boot loaders that write to it (Alpine's
-; ISOLINUX: SERIAL 0) wait for "ready" before each byte.
+; Always ready to send, nothing received. What it sends goes out on the
+; machine's own first serial port, when it has one (Linux's console=ttyS0
+; shows there); boot loaders that write to it (Alpine's ISOLINUX: SERIAL 0)
+; wait for "ready" before each byte.
 com_io:
     test ebx, 8
     jz   .wr
@@ -106,7 +107,32 @@ com_io:
     jne  .r
     mov  al, 0x60
 .r: call tfn_in
-.wr:mov  eax, 1
+    mov  eax, 1
+    ret
+.wr:TFN_OUTVAL
+    cmp  edx, 0x3FB                      ; line control: its divisor latch bit
+    jne  .t
+    mov  [rel com_lcr], al
+    jmp  .x
+.t: cmp  edx, 0x3F8
+    jne  .x
+    test byte [rel com_lcr], 0x80        ; (the divisor, not a byte to send)
+    jnz  .x
+    push rcx
+    mov  ecx, 2000                       ; the machine's port, if it is ready
+    push rax
+.wt:HWIN al, 0x3FD
+    test al, 0x20
+    jnz  .go
+    dec  ecx
+    jnz  .wt
+    pop  rax
+    pop  rcx
+    jmp  .x
+.go:pop  rax
+    HWOUT 0x3F8, al
+    pop  rcx
+.x: mov  eax, 1
     ret
 
 ; ── keyboard controller ─────────────────────────────────────────────────────
@@ -855,6 +881,7 @@ at_left:  resd 1
 at_chunk: resd 1
 at_src:   resq 1
 kb_kick:  resd 1
+com_lcr:  resb 1
 kb_q:     resb 16
 ms_q:     resb 16
 ms_n:     resb 1
