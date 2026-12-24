@@ -1066,6 +1066,7 @@ xh_stor:
     push r12
     cmp  byte [rel xh_sdisk], 0          ; one boot disk
     jne  .oth
+    mov  [rel xh_sport], r12d            ; its root port (if it is the one)
     movzx eax, byte [rel xh_cfgv]        ; set configuration
     shl  rax, 16
     or   rax, 0x0900
@@ -2310,6 +2311,7 @@ usb_poll:
     call cb_feed
     cmp  byte [rel xh_up], 0
     je   .x
+    call xh_stick                        ; the stick still in? (else the world ends)
     push rax
     push rcx
     mov  ecx, 16
@@ -2319,6 +2321,35 @@ usb_poll:
     loop .l
 .d: pop  rcx
     pop  rax
+.x: ret
+
+; xh_stick: Josef 2026-12-24, "Pulling the USB on the H81 ends the world."
+; Every 256th poll, the boot disk's root port: when nothing is connected
+; there any more, the world ends here and now: it says so on the screen and
+; this machine stops (no world, no faces, no hatch) until the stick is back
+; and the machine is started again.
+xh_stick:
+    cmp  byte [rel xh_sdisk], 0
+    je   .x
+    inc  dword [rel xh_scnt]
+    test byte [rel xh_scnt], 0xFF
+    jnz  .x
+    push rax
+    push rbx
+    mov  rbx, [rel xh_op]
+    mov  eax, [rel xh_sport]
+    shl  eax, 4
+    lea  rbx, [rbx + 0x400 + rax]        ; PORTSC
+    HWLD 32, eax, [rbx]
+    test eax, 1                          ; connected
+    pop  rbx
+    pop  rax
+    jnz  .x
+    lea  rsi, [rel xh_m_gone]
+    call sub_puts
+    cli
+.h: hlt
+    jmp  .h
 .x: ret
 
 usb_cmd:                                 ; rsi = "usb [watch [s]]"
@@ -2386,6 +2417,7 @@ xh_m_kbd:   db ": boot keyboard",10,0
 xh_m_mouse: db ": boot mouse",10,0
 xh_m_other: db ": a device that is no boot keyboard or mouse (left alone)",10,0
 xh_m_fail:  db "[usb] step failed, code ",0
+xh_m_gone:  db 10,"[world] the stick was pulled: the world ends.",10,0
 xh_m_sdisk: db ": the boot disk (USB storage): its sectors served by this OS from now on",10,0
 xh_m_sother:db ": USB storage, not the boot disk (left alone)",10,0
 xh_m_back:  db "[usb] the boot disk is not on this controller: its ports go back to the firmware",10,0
@@ -2415,7 +2447,6 @@ xh_px:      resd 1
 xh_py:      resd 1
 xh_pcell:   resd 1
 xh_dev:     resb XH_DEVSZ * XH_MAXDEV
-xh_cq:      resb 64                      ; keys for the console
 xh_cn:      resb 1
 xh_lb:      resb 1
 xh_rb:      resb 1
@@ -2462,7 +2493,10 @@ xh_mbrok:   resb 1
 xh_bmps:    resd 1
 xh_tag:     resd 1
 xh_serr:    resd 1
-xh_bo:      resb 32                      ; bulk ring states (+3 cycle, +4 enq)
-xh_bi:      resb 32
 section .text
 HIRES xh_mbr, 512                        ; (high bss: low memory is full)
+HIRES xh_sport, 8                        ; the boot disk's root port
+HIRES xh_scnt, 8                         ; polls, for xh_stick
+HIRES xh_cq, 64                          ; keys for the console
+HIRES xh_bo, 32                          ; bulk ring states (+3 cycle, +4 enq)
+HIRES xh_bi, 32
