@@ -3580,6 +3580,58 @@ gx_i_movx:
 .z: mov  [rel gx_sz], bl
     call gx_regset
     jmp  gx_go
+; C4 LES, C5 LDS (outside 64-bit mode), 0F B2 LSS, B4 LFS, B5 LGS:
+; a far pointer from memory, its offset into the register, its selector
+; into the segment register
+gx_i_lxs:
+    mov  ecx, 3                          ; the segment it loads
+    cmp  byte [rel gx_op], 0x0F
+    je   .t
+    cmp  byte [rel gx_m64], 0
+    jne  gx_ud                           ; (C4 C5 are VEX in 64-bit mode)
+    xor  ecx, ecx
+    cmp  byte [rel gx_op], 0xC4
+    je   .g
+    mov  ecx, 3
+    jmp  .g
+.t: movzx ecx, byte [rel gx_op2]
+    sub  ecx, 0xB0                       ; B2:2 SS, B4:4 FS, B5:5 GS
+.g: push rcx
+    call gx_modrm
+    cmp  byte [rel gx_mod], 3
+    je   .ud
+    call gx_ea
+    mov  [rel gx_tmp], rax
+    mov  cl, [rel gx_osz]
+    call gx_rd                           ; the offset
+    jc   .mf
+    push rax
+    mov  rax, [rel gx_tmp]
+    movzx edx, byte [rel gx_osz]
+    add  rax, rdx
+    mov  cl, 2
+    call gx_rd                           ; the selector after it
+    jc   .mf2
+    mov  rdx, rax
+    pop  rbx                             ; the offset
+    pop  rcx                             ; the segment
+    push rbx
+    mov  eax, edx
+    call gx_ldseg
+    pop  rax
+    jc   .gp
+    mov  bl, [rel gx_osz]
+    mov  [rel gx_sz], bl
+    call gx_regset
+    jmp  gx_go
+.gp:mov  eax, 13
+    xor  r9d, r9d
+    jmp  gx_fault
+.mf2:pop rax
+.mf:pop  rcx
+    jmp  gx_mfail
+.ud:pop  rcx
+    jmp  gx_ud
 gx_i_movsxd:
     cmp  byte [rel gx_m64], 0
     je   gx_ud
@@ -4205,6 +4257,8 @@ gx_t1:
     dd gx_i_shift - gx_t1
   %elif o == 0xC2 || o == 0xC3
     dd gx_i_ret - gx_t1
+  %elif o == 0xC4 || o == 0xC5
+    dd gx_i_lxs - gx_t1
   %elif o == 0xC6 || o == 0xC7
     dd gx_i_movmi - gx_t1
   %elif o == 0xC8
@@ -4310,6 +4364,8 @@ gx_t2:
     dd gx_i_0fae - gx_t2
   %elif o == 0xB0 || o == 0xB1
     dd gx_i_cmpxchg - gx_t2
+  %elif o == 0xB2 || o == 0xB4 || o == 0xB5
+    dd gx_i_lxs - gx_t2
   %elif o == 0xB6 || o == 0xB7 || o == 0xBE || o == 0xBF
     dd gx_i_movx - gx_t2
   %elif o == 0xBA
