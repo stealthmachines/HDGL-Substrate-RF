@@ -1689,6 +1689,173 @@ tf_io:
 .ok:mov  eax, 1
     ret
 
+; tf_kbin: the machine's keys given to the face (kb_q, set 1) join the typed
+; queue, so a boot loader asking INT 16h sees what is pressed
+tf_kbin:
+    push rcx
+    push rdx
+    push rsi
+.l: cmp  byte [rel kb_n], 0
+    je   .x
+    mov  ecx, [rel tf_keyi]
+    cmp  ecx, [rel tf_keyn]
+    jb   .a
+    mov  dword [rel tf_keyi], 0          ; all taken: the queue starts over
+    mov  dword [rel tf_keyn], 0
+.a: call kb_pop
+    mov  ecx, [rel tf_keyn]
+    cmp  ecx, 1024
+    jae  .l
+    lea  rdx, [rel tf_keys]
+    mov  [rdx + rcx], al
+    inc  dword [rel tf_keyn]
+    jmp  .l
+.x: pop  rsi
+    pop  rdx
+    pop  rcx
+    ret
+
+; tf_v10: INT 10h on the face's text screen. AH: 02 cursor to DH,DL; 03 the
+; cursor → DX (CX = 0607); 06/07 scroll (AL = 0: clear the window); 08 the
+; character and colour at the cursor; 09/0A character (and colour) CX times
+; at the cursor; 0E teletype (CR LF BS BEL, wraps, scrolls); 0F mode 3, 80
+; columns, page 0. r13 = its stacked AX, r14 = AX.
+TF_SCR      equ TF_GRAM + 0xB8000
+tf_v10:
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    mov  byte [TF_GRAM + 0x449], 3       ; its data area says so too: mode 3,
+    mov  word [TF_GRAM + 0x44A], 80      ;   80 columns, 25 rows (loaders read
+    mov  byte [TF_GRAM + 0x484], 24      ;   these to know where a line ends)
+    mov  eax, r14d
+    shr  eax, 8
+    movzx ebx, byte [TF_GRAM + 0x450]    ; column
+    movzx edx, byte [TF_GRAM + 0x451]    ; row
+    cmp  al, 0x0E
+    je   .tt
+    cmp  al, 0x02
+    je   .sc
+    cmp  al, 0x03
+    je   .gc
+    cmp  al, 0x09
+    je   .wc
+    cmp  al, 0x0A
+    je   .wc
+    cmp  al, 0x06
+    je   .up
+    cmp  al, 0x07
+    je   .up
+    cmp  al, 0x08
+    je   .rc
+    cmp  al, 0x0F
+    je   .md
+    jmp  .x
+.sc:mov  ax, [rel vx_g + 16]             ; DH row, DL column
+    mov  [TF_GRAM + 0x450], al
+    mov  [TF_GRAM + 0x451], ah
+    jmp  .x
+.gc:mov  al, bl
+    mov  ah, dl
+    mov  [rel vx_g + 16], ax
+    mov  word [rel vx_g + 8], 0x0607
+    jmp  .x
+.md:mov  word [r13], 0x5003              ; 80 columns, mode 3
+    mov  byte [rel vx_g + 25], 0         ; BH: page 0
+    jmp  .x
+.rc:call .at
+    mov  ax, [rdi]
+    mov  [r13], ax
+    jmp  .x
+.wc:call .at
+    movzx ecx, word [rel vx_g + 8]       ; CX times
+    mov  al, r14b
+    mov  ah, [rel vx_g + 24]             ; BL: its colour (09)
+    cmp  byte [rel vx_g + 1], 0x0A
+    jne  .w1
+    mov  ah, [rdi + 1]                   ; 0A: the colour that is there
+.w1:test ecx, ecx
+    jz   .x
+.w2:cmp  rdi, TF_SCR + 80 * 25 * 2
+    jae  .x
+    mov  [rdi], ax
+    add  rdi, 2
+    dec  ecx
+    jnz  .w2
+    jmp  .x
+.up:movzx eax, byte [r13]                ; AL lines (0: the whole window)
+    test eax, eax
+    jnz  .u1
+    mov  edi, TF_SCR                     ; clear (the window taken as the screen)
+    mov  ecx, 80 * 25
+    mov  ah, [rel vx_g + 25]             ; BH: the colour of the cleared cells
+    mov  al, ' '
+    rep  stosw
+    jmp  .x
+.u1:mov  ecx, eax
+.u2:call .scroll
+    dec  ecx
+    jnz  .u2
+    jmp  .x
+.tt:mov  al, r14b                        ; teletype
+    call sub_putc                        ;   (rfOS's own log keeps it too)
+    mov  al, r14b
+    cmp  al, 13
+    je   .cr
+    cmp  al, 10
+    je   .lf
+    cmp  al, 8
+    je   .bs
+    cmp  al, 7
+    je   .x
+    call .at
+    mov  [rdi], al
+    cmp  byte [rdi + 1], 0
+    jne  .t1
+    mov  byte [rdi + 1], 0x07
+.t1:inc  ebx
+    cmp  ebx, 80
+    jb   .put
+    xor  ebx, ebx
+.lf:inc  edx
+    cmp  edx, 25
+    jb   .put
+    mov  edx, 24
+    call .scroll
+    jmp  .put
+.cr:xor  ebx, ebx
+    jmp  .put
+.bs:test ebx, ebx
+    jz   .put
+    dec  ebx
+.put:mov [TF_GRAM + 0x450], bl
+    mov  [TF_GRAM + 0x451], dl
+.x: pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+.at:                                     ; rdi = the cell at column ebx, row edx
+    imul edi, edx, 80
+    add  edi, ebx
+    add  edi, edi
+    add  rdi, TF_SCR
+    ret
+.scroll:                                 ; every row up one, the last cleared
+    push rcx
+    mov  esi, TF_SCR + 160
+    mov  edi, TF_SCR
+    mov  ecx, 80 * 24
+    rep  movsw
+    mov  ecx, 80
+    mov  ax, 0x0720
+    rep  stosw
+    pop  rcx
+    ret
+
 ; ── face firmware: the BIOS ABI answered by the substrate ───────────────────
 ; At the exit: AL = vector (the stub's), the caller's AX at [SS:SP],
 ; IP/CS/FLAGS at [SS:SP+2/4/6]. Results go to vx_g (and the stacked AX/FLAGS).
@@ -1737,14 +1904,9 @@ tf_fw:
     call sub_putc
 .cf:or   word [r13 + 6], 1
     jmp  .x
-.v10:                                    ; screen node
-    mov  eax, r14d
-    shr  eax, 8
-    cmp  al, 0x0E
-    jne  .x
-    mov  al, r14b
-    call sub_putc
-    jmp  .x
+.v10:                                    ; screen node: the face's own text screen
+    call tf_v10                          ;   (80x25 at its B800:0, cursor in its
+    jmp  .x                              ;   data area at 0040:0050)
 .v11:
     mov  word [r13], 0x0021              ; equipment: FPU-less flags, 80x25
     jmp  .x
@@ -1752,6 +1914,7 @@ tf_fw:
     mov  word [r13], 639
     jmp  .x
 .v16:                                    ; keys: what `moire templeos type` queued
+    call tf_kbin                         ;   and the machine's own keys, as they come
     mov  eax, r14d                       ;   (scan codes, set 1) before its own OS
     shr  eax, 8                          ;   reads the keyboard itself
     cmp  al, 0x02
@@ -2188,10 +2351,8 @@ tf_iso_sec: resd 1
 tf_fp:      resq 2
 tf_sayn:    resd 1
 tf_saylen:  resd 1
-tf_sayq:    resb 256
 tf_sqln:    resd 1
 tf_sqlgo:   resd 1
-tf_sqlq:    resb 256
 tf_inn_ok:  resb 1
 tf_inn_def: resb 1
 tf_vec:     resd 1
@@ -2212,9 +2373,11 @@ tf_pit_rl:  resw 1
 tf_pit_cnt: resw 1
 tf_cmos:    resb 128
 alignb 8
-tf_msrs:    resq 64                   ; 32 x (MSR, value)
 tf_nmsr:    resd 1
 section .text
+HIRES tf_sayq, 256                       ; (high bss: low memory is full)
+HIRES tf_sqlq, 256
+HIRES tf_msrs, 64 * 8                    ; 32 x (MSR, value)
 %include "face_nodes.asm"
 %include "face_disk.asm"
 %include "face_rfos.asm"
