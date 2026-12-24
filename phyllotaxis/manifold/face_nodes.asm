@@ -1198,17 +1198,26 @@ tf_view_off:
 tf_view:                                 ; copy the cells that changed
     cmp  byte [0x4F0], TF_VIEW_ROWS
     jne  .x
+    push rdx
     mov  esi, TF_GRAM + 0xB8000
     mov  edi, 0xB8000
     mov  ecx, TF_VIEW_ROWS * 80          ; (both too: its whole screen)
 .c: mov  ax, [rsi]
-    cmp  ax, [rdi]
+    test ah, 0xF0                        ; green over black is immutable rfOS's
+    jnz  .g                              ;   alone: a face's own screen never
+    mov  dl, ah                          ;   shows it (green → grey, bright
+    and  dl, 0x07                        ;   green → white)
+    cmp  dl, 2
+    jne  .g
+    or   ah, 0x05
+.g: cmp  ax, [rdi]
     je   .n
     mov  [rdi], ax
 .n: add  esi, 2
     add  edi, 2
     dec  ecx
     jnz  .c
+    pop  rdx
 .x: ret
 
 ; view [console|templeos]: which picture the screen shows. With no word, the

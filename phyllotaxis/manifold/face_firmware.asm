@@ -513,6 +513,13 @@ fc_pal:
     mov  edx, edi
     shr  edx, 4
     and  edx, 15
+    test edx, edx                        ; green over black is immutable rfOS's
+    jnz  .gk                             ;   alone: never a face's (Josef
+    cmp  ebx, 2                          ;   2026-12-24)
+    je   .no
+    cmp  ebx, 10
+    je   .no
+.gk:
     mov  al, [rsi + rdx]
     sub  al, [rsi + rbx]
     jnc  .a1

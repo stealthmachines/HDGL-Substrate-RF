@@ -83,11 +83,11 @@ fp_load:
     cmp  byte [rax + rcx], 0
     jne  .k
     mov  edi, 0xB8000                    ; never kept: a clear screen in
-    mov  eax, 0x71207120                 ;   immutable rfOS's colours, the cursor
+    mov  eax, 0x0A200A20                 ;   immutable rfOS's colours, the cursor
     mov  ecx, 1000                       ;   at the top, its own prompt
     rep  stosd
     mov  word [0x450], 0
-    mov  word [0x4F2], 0x0071
+    mov  word [0x4F2], 0x0E0A
     mov  qword [rel sub_prompt], 0
     jmp  .lay
 .k: mov  rsi, rdi
