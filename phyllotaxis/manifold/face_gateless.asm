@@ -1469,7 +1469,51 @@ gx_intr:
     mov  [rel gx_tmp], rax               ; offset 32..63
     mov  rax, [rel vx_g + 32]
     mov  [rel gx_tmp2], rax
-    and  qword [rel vx_g + 32], ~15
+    push r10
+    push r11
+    mov  r10, rdx                        ; the CPL it enters: its selector's
+    shr  r10, 16
+    and  r10d, 3
+    mov  r11, rdx                        ; its IST (1..7: that stack, always)
+    shr  r11, 32
+    and  r11d, 7
+    movzx eax, byte [rel gx_sel + 8]     ; from user to kernel: the kernel's
+    and  eax, 3                          ;   own stack, from its TSS (RSPn)
+    cmp  eax, r10d
+    jne  .sw
+    test r11d, r11d
+    jz   .ns
+.sw:mov  rax, [rel gx_trsel]             ; the TSS: its base from the GDT's
+    and  eax, 0xFFF8                     ;   16-byte system descriptor
+    add  rax, [rel gx_gdtb]
+    mov  [rel gx_tmp3], rax
+    mov  cl, 8
+    call gx_rd
+    jc   .sf
+    mov  rcx, rax
+    shr  rcx, 16
+    and  ecx, 0xFFFFFF
+    shr  rax, 56
+    shl  rax, 24
+    or   rcx, rax
+    push rcx
+    mov  rax, [rel gx_tmp3]
+    add  rax, 8
+    mov  cl, 4
+    call gx_rd
+    pop  rcx
+    jc   .sf
+    shl  rax, 32
+    or   rcx, rax
+    lea  rax, [rcx + 4 + r10*8]          ; RSP0..2 at 4, 12, 20
+    test r11d, r11d
+    jz   .rs
+    lea  rax, [rcx + 0x1C + r11*8]       ; IST1..7 at 0x24..
+.rs:mov  cl, 8
+    call gx_rd
+    jc   .sf
+    mov  [rel vx_g + 32], rax
+.ns:and  qword [rel vx_g + 32], ~15
     mov  byte [rel gx_m64], 1
     mov  cl, 8
     mov  rax, [rel gx_sel + 16]
@@ -1483,9 +1527,20 @@ gx_intr:
     mov  rax, [rel gx_rip]
     call gx_push
     test r9b, 2
-    jz   .l1
+    jz   .l0
     mov  rax, r8
     call gx_push
+.l0:movzx eax, byte [rel gx_sel + 8]
+    and  eax, 3
+    cmp  eax, r10d
+    je   .l9
+    mov  [rel gx_sel + 16], r10          ; a CPL change: SS null (its RPL)
+.l9:pop  r11
+    pop  r10
+    jmp  .l1
+.sf:pop  r11
+    pop  r10
+    jmp  .x
 .l1:mov  rax, rdx
     shr  rax, 40
     test al, 1
@@ -5405,6 +5460,7 @@ gx_trsel:   resq 1
 gx_eoff:    resq 1
 gx_tmp:     resq 1
 gx_tmp2:    resq 1
+gx_tmp3:    resq 1
 gx_ripadj:  resq 1
 gx_badpa:   resq 1
 gx_pferr:   resq 1
