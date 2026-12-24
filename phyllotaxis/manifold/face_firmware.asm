@@ -22,6 +22,10 @@
 ;                              (0x80, iso, start_lba=81920))
 
 TF_ISO_LBA  equ 81920                    ; 512-byte sectors on the boot drive
+TF_ISO2_LBA equ 4194304                  ; a second ISO (up to 96 MB) at 2 GB on the
+                                         ;   stick, clear of the snapshot, black box,
+                                         ;   senses and block store (which end by
+                                         ;   LBA 2,235,392): 'moire templeos iso2'
 TF_ISO      equ 0x08000000               ; ISO node in substrate RAM (≤ 96 MB, to TF_INNK)
 TF_ISOMAX   equ 0x06000000
 TF_GRAM     equ 0x10000000               ; the face's 512 MB (host physical)
@@ -51,7 +55,11 @@ tf_load_iso:
     xor  r12d, r12d                      ; 512-byte sectors loaded
     mov  r13d, 128                       ; first: 64 KB: PVD, boot record, catalog, boot image
 .l:                                      ; through the hardware gate
-    lea  eax, [r12 + TF_ISO_LBA]
+    mov  eax, [rel tf_isolba]            ; 0: the first ISO (TempleOS's)
+    test eax, eax
+    jnz  .lb
+    mov  eax, TF_ISO_LBA
+.lb:add  eax, r12d
     mov  ecx, r13d
     mov  edi, r12d
     shl  edi, 9
@@ -567,7 +575,19 @@ tf_cmd:
     mov  byte [rel tf_hd], 1
     add  rsi, 4
     jmp  .sp
-.w1:cmp  dword [rsi], 'self'             ; "self": as both, but the gate's words
+.w1:cmp  dword [rsi], 'iso2'             ; "iso2" / "iso1": which ISO the next
+    je   .i2                             ;   fresh face boots (read anew)
+    cmp  dword [rsi], 'iso1'
+    jne  .w1x
+    xor  eax, eax
+    jmp  .i1
+.i2:mov  eax, TF_ISO2_LBA
+.i1:mov  [rel tf_isolba], eax
+    mov  byte [rel tf_iso_ok], 0
+    mov  r13d, 1
+    add  rsi, 4
+    jmp  .sp
+.w1x:cmp dword [rsi], 'self'             ; "self": as both, but the gate's words
     jne  .w1o                            ;   are TempleOS's own memory while it
     mov  byte [rel tf_both], 1           ;   compiles itself, not the ISO's bytes
     mov  byte [rel tf_self], 1
@@ -2423,7 +2443,9 @@ tf_why:     resd 64
 tf_ports:   resw 32
 tf_mode:    resb 1
 tf_p61:     resb 1
-tf_iso_ok:  resb 1
+tf_iso_ok:  resb 1
+alignb 4
+tf_isolba:  resd 1                       ; 0 or TF_ISO2_LBA
 tf_quiet:   resb 1
 tf_cmos_ix: resb 1
 tf_pit_ff:  resb 1
