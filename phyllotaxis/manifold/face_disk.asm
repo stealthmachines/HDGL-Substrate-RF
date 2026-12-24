@@ -1842,7 +1842,9 @@ ad_io:
 .ok:mov  eax, 1
     ret
 
-; ad_str: rep insw / outsw on 0x1F0 (the face's buffer at its own address)
+; ad_str: rep insw / outsw on 0x1F0: the face's buffer through at_gst / at_gld,
+; so a linear address when the stepper runs it with paging on (Linux), the
+; face's own address otherwise (TempleOS maps 1:1)
 ad_str:
     call ad_present
     jnz  .skip
@@ -1860,15 +1862,12 @@ ad_str:
     mov  r11, [rel vx_g + 56]            ; RDI
 .il:test r10, r10
     jz   .ifin
-    mov  rax, r11
-    add  rax, r9
-    cmp  rax, TF_GSIZE
-    ja   .ifin
     mov  ecx, r9d
 .ib:push rcx
     call ad_take
+    call at_gst
     pop  rcx
-    mov  [r11 + TF_GRAM], al
+    jc   .ifin
     inc  r11
     loop .ib
     dec  r10
@@ -1880,19 +1879,17 @@ ad_str:
     mov  r11, [rel vx_g + 48]            ; RSI
 .ol:test r10, r10
     jz   .ofin
-    mov  rax, r11
-    add  rax, r9
-    cmp  rax, TF_GSIZE
-    ja   .ofin
     mov  ecx, r9d
 .ob:push rcx
-    mov  al, [r11 + TF_GRAM]
+    call at_gld
+    jc   .of2
     call ad_put
     pop  rcx
     inc  r11
     loop .ob
     dec  r10
     jmp  .ol
+.of2:pop rcx
 .ofin:
     mov  [rel vx_g + 48], r11
 .cnt:
