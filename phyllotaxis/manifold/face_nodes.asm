@@ -1160,7 +1160,8 @@ tf_irq_pend:  resw 1
 section .text
 HIRES at_buf, 512                       ; (high bss)
 HIRES tf_keys, 1024                     ; (high bss: low memory is full)
-HIRES kb_q, 128
+HIRES kb_q, 128
+HIRES tf_ixbuf, 4096
 
 ; ── the face's screen, shown in place on the machine's own screen ─────────────
 ; Rows 0..TF_VIEW_ROWS-1 of the monitor are the face's text screen (guest

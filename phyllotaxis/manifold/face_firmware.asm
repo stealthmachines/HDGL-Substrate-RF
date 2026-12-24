@@ -22,7 +22,9 @@
 ;                              (0x80, iso, start_lba=81920))
 
 TF_ISO_LBA  equ 81920                    ; 512-byte sectors on the boot drive
-TF_ISO2_LBA equ 4194304                  ; a second ISO (up to 96 MB) at 2 GB on the
+TF_ISO2_LBA equ 4194304
+TF_IX_LBA   equ 4190208                  ; the stick's ISO list: plain text, 8 sectors,
+                                         ;   one line each: name, first LBA, bytes                  ; a second ISO (up to 96 MB) at 2 GB on the
                                          ;   stick, clear of the snapshot, black box,
                                          ;   senses and block store (which end by
                                          ;   LBA 2,235,392): 'moire templeos iso2'
@@ -45,6 +47,95 @@ TF_IOAPIC   equ 0x0CCC000                ; the face's IO-APIC page (guest 0xFEC0
 TF_LAPIC    equ 0x0CCD000                ; the face's APIC page (guest 0xFEE00000)
 TF_HPET     equ 0x0CCE000                ; the face's HPET page (guest 0xFED00000)
 TF_HPET_STEP equ 14318                   ; HPET counts per lattice tick: face time, 1 ms a tick
+
+; tf_ixread: the stick's ISO list into tf_ixbuf (0-terminated) → CF if unreadable
+tf_ixread:
+    push rax
+    push rcx
+    push rdi
+    mov  eax, TF_IX_LBA
+    mov  ecx, 8
+    lea  rdi, [rel tf_ixbuf]
+    call disk_read
+    mov  byte [rel tf_ixbuf + 4095], 0
+    test eax, eax
+    jz   .ok
+    lea  rsi, [rel tf_m_ixno]
+    call sub_puts
+    pop  rdi
+    pop  rcx
+    pop  rax
+    stc
+    ret
+.ok:cmp  dword [rel tf_ixbuf], 'ISOS'    ; written by drop-iso: its first word
+    je   .y
+    lea  rsi, [rel tf_m_ixno]
+    call sub_puts
+    pop  rdi
+    pop  rcx
+    pop  rax
+    stc
+    ret
+.y: pop  rdi
+    pop  rcx
+    pop  rax
+    clc
+    ret
+
+; tf_ixfind: rsi = a name (to a space or the end) → eax = its first LBA, rsi past
+; the name; CF (said) if it isn't in the list. A line: "name lba bytes"
+tf_ixfind:
+    push rbx
+    push rcx
+    push rdx
+    push rdi
+    mov  rbx, rsi
+    call tf_ixread
+    jc   .no
+    lea  rdi, [rel tf_ixbuf]
+.ln:mov  al, [rdi]                       ; the next line
+    test al, al
+    jz   .nf
+    mov  rsi, rbx
+    mov  rdx, rdi
+.cm:mov  al, [rsi]
+    cmp  al, ' '
+    je   .end
+    test al, al
+    jz   .end
+    cmp  al, [rdx]
+    jne  .sk
+    inc  rsi
+    inc  rdx
+    jmp  .cm
+.end:cmp byte [rdx], ' '                 ; the whole name, not a part of one
+    jne  .sk
+    mov  rcx, rsi
+    lea  rsi, [rdx + 1]
+    call hz_dec
+    jc   .sk
+    mov  rsi, rcx
+    pop  rdi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    clc
+    ret
+.sk:mov  al, [rdi]                       ; not this line
+    inc  rdi
+    test al, al
+    jz   .nf
+    cmp  al, 10
+    jne  .sk
+    jmp  .ln
+.nf:lea  rsi, [rel tf_m_ixnf]
+    call sub_puts
+.no:pop  rdi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    stc
+    ret
 
 ; tf_load_iso: read the ISO node from the boot drive into TF_ISO.
 ; eax = sectors (2048 B) found, 0 if no ISO there.
@@ -575,7 +666,20 @@ tf_cmd:
     mov  byte [rel tf_hd], 1
     add  rsi, 4
     jmp  .sp
-.w1:cmp  dword [rsi], 'iso2'             ; "iso2" / "iso1": which ISO the next
+.w1:cmp  dword [rsi], 'isos'             ; "isos": the stick's ISO list, as written
+    jne  .w1l
+    call tf_ixread
+    jc   .x
+    lea  rsi, [rel tf_ixbuf]
+    call sub_puts
+    jmp  .x
+.w1l:cmp dword [rsi], 'iso '             ; "iso <name>": that ISO from the list
+    jne  .w1i
+    add  rsi, 4
+    call tf_ixfind
+    jc   .x
+    jmp  .i1
+.w1i:cmp dword [rsi], 'iso2'             ; "iso2" / "iso1": which ISO the next
     je   .i2                             ;   fresh face boots (read anew)
     cmp  dword [rsi], 'iso1'
     jne  .w1x
@@ -2386,6 +2490,8 @@ tf_m_inn:   db "[templeos] our OS is in the face's reserved top 64 MB: 'moire te
 tf_m_said:  db "[templeos] the OS inside TempleOS sealed a say frame: playing it on the cable twice",10,0
 tf_m0:      db "[templeos] TempleOS's own ISO as a face: substrate RAM, face firmware, every port an Omega node",10,0
 tf_m1:      db "[templeos] ISO node: ",0
+tf_m_ixno:  db "[templeos] no ISO list on this stick (LBA 4190208): drop one with drop-iso", 10, 0
+tf_m_ixnf:  db "[templeos] that name isn't in the stick's ISO list (moire templeos isos)", 10, 0
 tf_m2:      db " sectors of 2048 bytes read from the boot drive (LBA 81920)",10,0
 tf_m_noiso: db "[templeos] no ISO at LBA 81920 of the boot drive yet (install_image_to_disk(0x80, iso, start_lba=81920))",10,0
 hd_dbgm:    db "[fw13 AX,LBA] ",0
