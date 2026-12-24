@@ -2577,7 +2577,6 @@ tf_pit_ff:  resb 1
 alignb 2
 tf_pit_rl:  resw 1
 tf_pit_cnt: resw 1
-tf_cmos:    resb 128
 alignb 8
 tf_nmsr:    resd 1
 section .text
@@ -2589,3 +2588,5 @@ HIRES tf_msrs, 64 * 8                    ; 32 x (MSR, value)
 %include "face_rfos.asm"
 %include "face_field.asm"
 %include "world.asm"
+section .text
+HIRES tf_cmos, 128                         ; (high bss: low memory is full)

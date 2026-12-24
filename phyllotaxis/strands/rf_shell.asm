@@ -1538,7 +1538,6 @@ rf_pktlen:   resd 1
 rf_total:    resq 1
 rf_msg:      resq 1
 rf_num:      resb 16
-rf_plain:    resb 256
 HIRES rf_dict, RF_DICT_BLOCKS * 256      ; (high bss: low memory is near the EBDA)
 HIRES rf_sqlbuf, 1024
 %ifdef HDGL_METAL
@@ -1562,3 +1561,5 @@ rf_pkt_in:   resb RF_MAXB
 %ifndef HDGL_METAL
 rf_cap_space: resw RF_CAPMAX
 %endif
+section .text
+HIRES rf_plain, 256                         ; (high bss: low memory is full)

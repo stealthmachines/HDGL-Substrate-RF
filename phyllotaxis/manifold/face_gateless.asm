@@ -426,7 +426,7 @@ gx_fb:
     jne  .l
     movzx eax, ax
 .l: add  rax, [rel gx_base + 8]
-    xor  edx, edx
+    mov  edx, 2                          ; an instruction fetch
     call gx_xlat
     jc   .f
     movzx eax, byte [rax]
@@ -493,6 +493,7 @@ gx_xlat:
     mov  rsi, rax                        ; linear, for a #PF
     test byte [rel gx_cr0 + 3], 0x80     ; paging
     jz   .phys
+    mov  byte [rel gx_prw], 0xFF         ; writable at every level, so far
     bt   qword [rel gx_efer], 10
     jc   .l4
     test byte [rel gx_cr4], 0x20
@@ -587,6 +588,21 @@ gx_xlat:
     and  eax, 0xFFF
     add  rax, rbx
 .phys:
+    test byte [rel gx_cr0 + 3], 0x80     ; paged: as the CPU does it, a write to
+    jz   .ph2                            ;   a page not writable at some level
+    cmp  dl, 1                           ;   faults (from user mode, or with
+    jne  .ph2                            ;   CR0.WP: copy-on-write needs it), and
+    test byte [rel gx_prw], 2            ;   a written page is marked dirty
+    jnz  .phd
+    test byte [rel gx_cr0 + 2], 1        ; WP
+    jnz  .pfp
+    test byte [rel gx_sel + 8], 3
+    jnz  .pfp
+.phd:mov  rbx, [rel gx_pte]
+    cmp  rbx, GX_RAM
+    jae  .ph2
+    or   byte [TF_GRAM + rbx], 0x40      ; D
+.ph2:
     cmp  rax, GX_RAM
     jae  .dev
     add  rax, TF_GRAM
@@ -621,10 +637,24 @@ gx_xlat:
     mov  byte [rel gx_stop], 3
     stc
     jmp  .x
-.pf:mov  [rel gx_cr2], rsi
+.pfp:mov  ebx, 1                          ; present, but not allowed: P
+    jmp  .pfe
+.pf:xor  ebx, ebx                        ; not present
+.pfe:mov [rel gx_cr2], rsi
     mov  byte [rel gx_pfault], 1
-    movzx eax, dl                        ; error code: not present, W if a write
-    add  eax, eax
+    xor  eax, eax                        ; error code: P, W a write, U from user
+    cmp  dl, 1                           ;   mode, I an instruction fetch
+    jne  .e1
+    or   eax, 2
+.e1:test byte [rel gx_sel + 8], 3
+    jz   .e2
+    or   eax, 4
+.e2:cmp  dl, 2
+    jne  .e3
+    bt   qword [rel gx_efer], 11
+    jnc  .e3
+    or   eax, 16
+.e3:or   eax, ebx
     mov  [rel gx_pferr], rax
     stc
 .x: pop  rsi
@@ -640,6 +670,15 @@ gx_xlat:
     cmp  rax, GX_RAM
     jae  .ef
     mov  rbx, [TF_GRAM + rax]
+    test bl, 1
+    jz   .e8n
+    or   byte [TF_GRAM + rax], 0x20      ; A: the CPU marks what it walks
+    mov  [rel gx_pte], rax
+    push rbx
+    or   bl, 0xFD
+    and  [rel gx_prw], bl                ; R/W at every level
+    pop  rbx
+.e8n:
 %ifdef GX_DBG
     push rcx
     mov  ecx, [rel gx_wkn]
@@ -660,6 +699,12 @@ gx_xlat:
     mov  ebx, [TF_GRAM + rax]
     test bl, 1
     jz   .ef
+    or   byte [TF_GRAM + rax], 0x20
+    mov  [rel gx_pte], rax
+    push rbx
+    or   bl, 0xFD
+    and  [rel gx_prw], bl
+    pop  rbx
     clc
     ret
 .ef:stc
@@ -5752,6 +5797,8 @@ gx_sxh:     resb 1
 gx_ripadj:  resq 1
 gx_badpa:   resq 1
 gx_pferr:   resq 1
+gx_pte:     resq 1
+gx_prw:     resb 1
 gx_cctgt:   resq 1
 gx_trn:     resd 1
 gx_wkn:     resd 1
