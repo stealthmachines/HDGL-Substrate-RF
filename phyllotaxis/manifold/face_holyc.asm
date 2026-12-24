@@ -462,6 +462,13 @@ hz_lturn:
 .h: mov  ecx, [rel hz_lhold]
     test ecx, ecx
     jz   .cl
+%ifdef HDGL_METAL
+    cmp  byte [rel tf_both], 0           ; both: TempleOS keeps running through
+    je   .hd                             ;   the hold, the keyboard and mouse
+    call tf_bhold                        ;   with it
+    jmp  .cl
+.hd:
+%endif
     call xh_delay_ms
 .cl:mov  rdi, [rel hz_lscr]
     mov  ecx, [rel hz_lpsz]
@@ -728,18 +735,18 @@ hz_lsrow:
 ; ── moire templeos both: the stepper and the gate at the same time ────────
 ; TempleOS's face is stepped by rfOS (gateless) and, in the same turns, the
 ; gate takes the same ISO's bytes as they are (as `let`): each turn of the
-; face, HZ_BTURN more gate words. TempleOS's screen shows on rows 0..11, the
-; gate's glyphs on rows 12..21, wrapping in place, row 22 their status.
-; Each full page is held (1 s) so every glyph is seen; the face waits with
-; it, one clock. `moire templeos` resumes both, as it resumes the face.
+; face, HZ_BTURN more gate words. TempleOS's screen is the same size as in
+; gateless and live (rows 0..22); the gate's glyphs run along row 23 as they
+; are laid, row 24 their status and 𝓛ᵢ(z). No holds: TempleOS never waits.
+; (`moire templeos let` shows the gate's pages whole, each held.) `moire templeos` resumes both, as it resumes the face.
 HZ_BTURN    equ 200                      ; gate words a turn of the face
 HZ_BROW     equ 12
 HZ_BROWS    equ 10
 hz_bopen:
     mov  qword [rel hz_lpg], -1
-    mov  dword [rel hz_lpsz], 80 * HZ_BROWS
-    mov  qword [rel hz_lscr], 0xB8000 + HZ_BROW * 160
-    mov  dword [rel hz_lhold], HZ_LHOLD  ; each page held, the face with it
+    mov  dword [rel hz_lpsz], 80         ; one row of glyphs under TempleOS's
+    mov  qword [rel hz_lscr], 0xB8000 + 23 * 160 ; whole screen, its status below
+    mov  dword [rel hz_lhold], 0         ; no holds: the face never waits
     mov  qword [rel hz_lpos], 0
     mov  qword [rel hz_lsteps], 0
     mov  qword [rel hz_lzn_n], 0         ; 𝓛ᵢ(z) from n = 0
@@ -747,8 +754,25 @@ hz_bopen:
     fninit
     mov  byte [rel hz_ldone], 0
     mov  byte [rel hz_lfirst], 1
-    mov  edi, 0xB8000 + HZ_BROW * 160
-    mov  ecx, 80 * (HZ_BROWS + 1)
+    rdtsc                                ; the CPU's clock, against 50 ms of the
+    shl  rdx, 32                         ;   machine's timer: counts per ms, for
+    or   rax, rdx                        ;   the holds that run the face
+    mov  rcx, rax
+    push rcx
+    mov  ecx, 50
+    call xh_delay_ms
+    pop  rcx
+    rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    sub  rax, rcx
+    xor  edx, edx
+    mov  ecx, 50
+    div  rcx
+    or   rax, 1                          ; (never a zero count)
+    mov  [rel hz_tscms], rax
+    mov  edi, 0xB8000 + 23 * 160
+    mov  ecx, 80 * 2
 .c: mov  byte [rdi], ' '
     add  rdi, 2
     loop .c
@@ -5228,6 +5252,7 @@ HIRES hz_lpos, 16
 HIRES hz_lsteps, 16
 HIRES hz_lwhy, 16
 HIRES hz_lhold, 16
+HIRES hz_tscms, 16
 HIRES hx_base, 2 * 4096
 HIRES hx_ch, 4096
 HIRES hx_nxt, 2 * 4096

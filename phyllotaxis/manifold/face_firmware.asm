@@ -451,7 +451,81 @@ fc_pal:
     pop  rbx
     ret
 
-fc_luma: db 0, 19, 100, 119, 51, 70, 101, 170, 85, 104, 185, 204, 136, 155, 236, 255; ── moire templeos ──────────────────────────────────────────────────────────
+fc_luma: db 0, 19, 100, 119, 51, 70, 101, 170, 85, 104, 185, 204, 136, 155, 236, 255; tf_bhold: ecx ms of a both page held, TempleOS stepped all the while with
+; the machine's keyboard and mouse (the run loop's own round, without the
+; store's turns, which wait for the loop). Ends early on Scroll Lock or when
+; the face ends. Every register kept; the gate's capture is off meanwhile.
+tf_bhold:
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push rbp
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    movzx eax, byte [rel io_lcap]
+    push rax
+    mov  byte [rel io_lcap], 0
+    mov  eax, ecx
+    mul  qword [rel hz_tscms]
+    mov  rbx, rax                        ; the hold, in CPU counts
+    rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    add  rbx, rax                        ; until this count
+    xor  r12d, r12d
+.l: cmp  byte [rel tf_stop], 0
+    jne  .x
+    cmp  dword [rel fs_body + FB_STATE], 2
+    je   .x
+    OVTICK                               ; the overlord hatch answers meanwhile
+    call tf_tick
+    call tf_phys
+    call usb_poll
+    cmp  byte [rel tf_stop], 0
+    jne  .x
+    lea  rdi, [rel fs_body]
+    mov  ecx, 1
+    call face_step
+    inc  r12d
+    call tf_view
+    cmp  byte [rel xh_ndev], 0
+    je   .t
+    call xh_draw
+.t: rdtsc
+    shl  rdx, 32
+    or   rax, rdx
+    cmp  rax, rbx
+    jb   .l
+.x: call tf_view
+    pop  rax
+    mov  [rel io_lcap], al
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  r11
+    pop  r10
+    pop  r9
+    pop  r8
+    pop  rbp
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+    ret
+
+; ── moire templeos ──────────────────────────────────────────────────────────
 tf_cmd:
     push rbx
     push r12
@@ -556,7 +630,8 @@ tf_cmd:
 .w4v:
     cmp  dword [rsi], 'live'             ; "live": keyboard and mouse go to the
     jne  .w4c                            ; face until Scroll Lock
-    lea  rsi, [rel tf_m_live]
+    mov  byte [rel tf_both], 0           ; (TempleOS's whole screen: the gate
+    lea  rsi, [rel tf_m_live]            ;   beside it rests; "both" again resumes it)
     call sub_puts
     call usb_on                          ; USB keyboards and mice: read by this OS
     mov  ebx, 0x7FFFFFFF                 ;   (the firmware carries no USB mouse)
@@ -580,6 +655,10 @@ tf_cmd:
     cmp  ebx, -1
     jne  .n
     mov  ebx, 2000
+    cmp  byte [rel tf_both], 0           ; both: runs until Scroll Lock, like
+    je   .n                              ;   live, the keyboard and mouse given
+    call usb_on                          ;   to TempleOS (USB read by this OS)
+    mov  ebx, 0x7FFFFFFF
 .n:
     test r13d, r13d
     jnz  .fresh
@@ -804,8 +883,8 @@ tf_cmd:
     mov  cx, BB_RND
     call bb_ev
 .nb:
-    test r12d, 15                        ; its screen, in place, as it changes
-    jnz  .nv
+    ; its screen, in place, as it changes: every round (the 8042 and USB are
+    ; read once a round too, so what is typed shows at the same pace)
     call tf_view
     cmp  byte [rel xh_ndev], 0           ; the pointer on top (TempleOS draws
     je   .nv                             ;   its arrow in graphics, which this

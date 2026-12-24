@@ -1034,8 +1034,8 @@ tf_reflect:   resq 1
 tf_keyi:      resd 1
 tf_keyn:      resd 1
 tf_irq_pend:  resw 1
-tf_keys:      resb 1024
 section .text
+HIRES tf_keys, 1024                     ; (high bss: low memory is full)
 
 ; ── the face's screen, shown in place on the machine's own screen ─────────────
 ; Rows 0..TF_VIEW_ROWS-1 of the monitor are the face's text screen (guest
@@ -1064,10 +1064,7 @@ tf_view:                                 ; copy the cells that changed
     jne  .x
     mov  esi, TF_GRAM + 0xB8000
     mov  edi, 0xB8000
-    mov  ecx, TF_VIEW_ROWS * 80
-    cmp  byte [rel tf_both], 0           ; both: its top rows, the gate's below
-    je   .c
-    mov  ecx, HZ_BROW * 80
+    mov  ecx, TF_VIEW_ROWS * 80          ; (both too: its whole screen)
 .c: mov  ax, [rsi]
     cmp  ax, [rdi]
     je   .n
