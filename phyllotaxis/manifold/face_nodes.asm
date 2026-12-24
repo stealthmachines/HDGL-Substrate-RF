@@ -957,11 +957,10 @@ at_left:  resd 1
 at_chunk: resd 1
 at_src:   resq 1
 kb_kick:  resd 1
-com_reg:  resb 8
-kb_q:     resb 128
+ms_q:     resb 16
 tf_kshift: resb 1
 tf_kshs:  resb 1
-ms_q:     resb 16
+com_reg:  resb 8
 ms_n:     resb 1
 kb_cfg:   resb 1
 tf_stop:  resb 1
@@ -1161,6 +1160,7 @@ tf_irq_pend:  resw 1
 section .text
 HIRES at_buf, 512                       ; (high bss)
 HIRES tf_keys, 1024                     ; (high bss: low memory is full)
+HIRES kb_q, 128
 
 ; ── the face's screen, shown in place on the machine's own screen ─────────────
 ; Rows 0..TF_VIEW_ROWS-1 of the monitor are the face's text screen (guest

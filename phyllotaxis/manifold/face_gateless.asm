@@ -5418,8 +5418,6 @@ gx_op2:     resd 1
 gx_nfault:  resd 1
 gx_fvec:    resd 1
 gx_osz:     resb 1
-alignb 8
-gx_dr:      resq 8                       ; its DR0-DR7
 gx_asz:     resb 1
 gx_dsz:     resb 1
 gx_sz:      resb 1
@@ -5448,3 +5446,4 @@ section .bss
 gx_on:      resb 1                       ; (in the payload's own cleared memory)
 tf_gxreq:   resb 1
 section .text
+HIRES gx_dr, 8 * 8                       ; its DR0-DR7 (high bss)

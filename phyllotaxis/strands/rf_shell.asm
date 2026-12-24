@@ -1540,6 +1540,7 @@ rf_msg:      resq 1
 rf_num:      resb 16
 rf_plain:    resb 256
 HIRES rf_dict, RF_DICT_BLOCKS * 256      ; (high bss: low memory is near the EBDA)
+HIRES rf_sqlbuf, 1024
 %ifdef HDGL_METAL
 rf_pcm       equ 0x0B20000               ; 4 KB of samples, out of low memory (near the EBDA)
 %else
@@ -1556,7 +1557,6 @@ rf_sqln:     resd 1
 rf_sqlcap:   resb 1
 alignb 8
 rf_sqlout:   resb RF_SQLOUT
-rf_sqlbuf:   resb 1024
 rf_pkt_in:   resb RF_MAXB
 %endif
 %ifndef HDGL_METAL
