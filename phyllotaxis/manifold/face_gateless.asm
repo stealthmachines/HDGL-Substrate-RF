@@ -1666,7 +1666,17 @@ gx_fault:
     cmp  eax, 14
     jne  .d
     mov  rcx, [rel gx_cr2]
-.d: inc  dword [rel gx_nfault]
+.d: push rdx                             ; the same fault (where, what address,
+    mov  rdx, [rel gx_ip0]               ;   which vector) again and again is a
+    xor  rdx, rcx                        ;   loop; any other fault is a fault (a
+    xor  rdx, rax                        ;   program's pages coming in): the count
+    cmp  rdx, [rel gx_fsig]              ;   was never reset, so the 64th fault
+    je   .same                           ;   of a whole boot stopped Alpine's
+    mov  [rel gx_fsig], rdx              ;   first program
+    mov  dword [rel gx_nfault], 0
+.same:
+    pop  rdx
+    inc  dword [rel gx_nfault]
     cmp  dword [rel gx_nfault], 64       ; faulting in a loop: stop and say so
     jb   .g
     mov  byte [rel gx_stop], 4
@@ -5829,6 +5839,7 @@ gx_op:      resd 1
 gx_op2:     resd 1
 gx_nfault:  resd 1
 gx_fvec:    resd 1
+gx_fsig:    resq 1
 gx_osz:     resb 1
 gx_asz:     resb 1
 gx_dsz:     resb 1
