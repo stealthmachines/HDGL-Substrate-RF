@@ -2569,7 +2569,6 @@ tf_nports:  resd 1
 tf_hd:      resb 1
 hd_dbgn:    resd 1
 tf_lastio:  resd 1
-tf_why:     resd 64
 tf_ports:   resw 32
 tf_mode:    resb 1
 tf_p61:     resb 1
@@ -2596,4 +2595,5 @@ HIRES tf_msrs, 64 * 8                    ; 32 x (MSR, value)
 %include "face_field.asm"
 %include "world.asm"
 section .text
+HIRES tf_why, 64 * 4                      ; (high bss: low memory is full)
 HIRES tf_cmos, 128                         ; (high bss: low memory is full)

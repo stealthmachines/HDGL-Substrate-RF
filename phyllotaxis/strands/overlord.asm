@@ -668,6 +668,7 @@ ov_serve:
     je   .om
     lea  rsi, [rel ov_m_openw]
 .om:call sub_puts
+    call ov_corners
     ; Drain what the shell left behind (the Enter key's release code is
     ; still in the 8042 after typing "overlord": that closed the hatch at
     ; once in gate6b, so it never seemed to re-open).
@@ -780,12 +781,7 @@ ov_serve:
     jmp  .wait
 .close:
     mov  byte [rel ov_wr], 0             ; closed: writing ends with it
-    mov  al, [rel ov_halot + 8]          ; the magenta border off (red/yellow
-    cmp  al, 5                           ;   keep their own time)
-    jne  .cl2
-    xor  eax, eax
-    call ov_halo_c
-.cl2:
+    call ov_corners                      ;   (its corners go; the halo keeps its time)
     lea  rsi, [rel ov_m_closed]
     call sub_puts
     pop  r13
@@ -1097,7 +1093,11 @@ ov_frame:
     call ov_logf
     movzx eax, byte [OV_RXB + 14]
     cmp  eax, 0x5A                       ; a sealed say frame that flowed here
-    je   ov_said                         ;   over the cable
+    jne  .nsay                           ;   over the cable (none once the
+    cmp  byte [rel ark_over], 0          ;   ark epoch has ended)
+    je   ov_said
+    ret
+.nsay:
     cmp  eax, 0x0A
     ja   .ping
     ; What the hatch may do (Josef 2026-12-24): ping and the disk's size
@@ -1105,7 +1105,7 @@ ov_frame:
     ; eye is open at this keyboard or writing was opened here, each read
     ; lighting the red halo; writing (memory and so every remote line, the
     ; stage, disk sectors, the boot drive, reboot) only after 'overlord
-    ; write' at this keyboard, the border magenta all the while.
+    ; write' at this keyboard, white corners all the while (the halo stays red).
     mov  edx, 1
     mov  ecx, eax
     shl  edx, cl
@@ -1404,10 +1404,15 @@ eye_cmd:
 ; ov_halo_on / ov_halo: the VGA overscan colour (attribute register 0x11):
 ; red while the screen or the eye is being read, yellow for at least 60 s after
 ; the last look (a new look turns it red again), then black
+; The halo's colours, in one place (Josef 2026-12-24, item 14: red is bare
+; metal's alone and nothing covers it; an instance's halo has no red in it):
+OV_HALO_LOOK    equ 4                    ; bare metal, being looked at: red
+OV_HALO_AFTER   equ 0x3E                 ; bare metal, the 60 s after: yellow
+OV_HALO_ILOOK   equ 3                    ; an instance, being looked at: cyan
+OV_HALO_IAFTER  equ 1                    ; an instance, the 60 s after: blue
+OV_WR_CORNER    equ 0x0F                 ; 'overlord write' open: white corners
 HIRES ov_halot, 16                       ; +0 last look (TSC), +8 the colour shown
 ov_halo_on:
-    cmp  byte [rel ov_wr], 0             ; (writing open: the border stays magenta)
-    jne  ov_halo
     push rax
     push rdx
     rdtsc
@@ -1415,7 +1420,7 @@ ov_halo_on:
     or   rax, rdx
     or   rax, 1
     mov  [rel ov_halot], rax
-    mov  al, 4
+    mov  al, OV_HALO_LOOK
     call ov_halo_c
     pop  rdx
     pop  rax
@@ -1427,14 +1432,8 @@ ov_halo_c:                               ; al = colour, written only on a change
     call ov_overscan
 .s: ret
 ov_halo:
-    cmp  byte [rel ov_wr], 0             ; writing open: magenta, all the while
-    je   .h0
-    push rax
-    mov  al, 5
-    call ov_halo_c
-    pop  rax
-    ret
-.h0:cmp  qword [rel ov_halot], 0
+    call ov_corners                      ; writing open: white corners (never the halo)
+    cmp  qword [rel ov_halot], 0
     je   .x
     push rax
     push rdx
@@ -1448,7 +1447,7 @@ ov_halo:
     mov  rdx, 250000000000               ; ≥ 60 s at this CPU's clock: yellow
     cmp  rax, rdx
     jae  .b
-    mov  al, 0x3E
+    mov  al, OV_HALO_AFTER
     call ov_halo_c
     jmp  .k
 .b: mov  qword [rel ov_halot], 0
@@ -1457,6 +1456,22 @@ ov_halo:
 .k: pop  rdx
     pop  rax
 .x: ret
+ov_corners:                              ; the screen's four corner cells while
+    push rax                             ;   writing is open, plain when it ends
+    mov  al, [rel ov_wr]
+    cmp  al, [rel ov_halot + 9]          ; (only on a change)
+    je   .x
+    mov  [rel ov_halot + 9], al
+    mov  ax, (OV_WR_CORNER << 8) | 0xDB
+    cmp  byte [rel ov_wr], 0
+    jne  .s
+    mov  ax, 0x0A20
+.s: mov  [0xB8000], ax
+    mov  [0xB8000 + 79 * 2], ax
+    mov  [0xB8000 + 24 * 160], ax
+    mov  [0xB8000 + 24 * 160 + 79 * 2], ax
+.x: pop  rax
+    ret
 ov_overscan:                             ; al = colour
     push rax
     push rdx
@@ -1898,7 +1913,7 @@ ov_m_up:     db "[overlord] RTL8168 up, MAC ",0
 ov_m_up2:    db ", EtherType 0x88B5 (Josef's Overlord protocol, round 19 + remote shell)",10,0
 ov_m_none:   db "[overlord] no RTL8168 (10EC:8168) on this machine",10,0
 ov_m_open:   db "[overlord] hatch open, READ-ONLY: the ark and ping only; reading needs 'eye open' here, writing needs 'overlord write'. Any key closes it.",10,0
-ov_m_openw:  db "[overlord] hatch open WITH WRITING: memory, disk, flashing and remote lines allowed; the border is magenta. Any key closes it.",10,0
+ov_m_openw:  db "[overlord] hatch open WITH WRITING: memory, disk, flashing and remote lines allowed; white corners while open. Any key closes it.",10,0
 ov_m_remote: db "[overlord] only this keyboard opens or widens the hatch.",10,0
 ov_m_closed: db "[overlord] hatch closed (local key). 'overlord' opens it again.",10,0
 ov_m_rx1:    db "[overlord] frame ",0
