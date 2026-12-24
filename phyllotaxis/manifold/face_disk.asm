@@ -1931,7 +1931,7 @@ bb_tmp:     resb 8
 bb_on:      resb 1
 bb_ramok:   resb 1
 alignb 8
-bb_hbuf:    resb 512
+HIRES bb_hbuf, 512                     ; (high bss)
 section .text
 section .rodata
 td_l_probe:  db "sql stat",0
@@ -1985,7 +1985,7 @@ alignb 4
 td_age:      resd 1
 td_pdig:     resb 1
 alignb 8
-td_pbuf:     resb 512
+HIRES td_pbuf, 512                     ; (high bss)
 td_root:     resb 32
 td_zname:    resb 16
 td_zpage:    resb 16
@@ -2020,7 +2020,7 @@ alignb 4
 ad_lba:      resd 1
 ad_left:     resd 1
 ad_pos:      resd 1
-ad_buf:      resb 512
+HIRES ad_buf, 512                     ; (high bss)
 ad_state_end:
 
 section .text
