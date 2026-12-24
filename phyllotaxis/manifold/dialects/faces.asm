@@ -1216,7 +1216,7 @@ c64_con:    resb 32
 c64_vars:   resq 26
 c64_len:    resd 1
 c64_err:    resd 1
-c64_line:   resb 96
+HIRES c64_line, 96                      ; (high bss: low memory is full)
 alp_face:   resq 1
 alp_con:    resb 32
 alp_host:   resd 1
@@ -1225,6 +1225,6 @@ alp_nk:     resd 1
 alp_col:    resb 1
 alp_row:    resb 1
 alp_kbuf:   resb 16
-alp_line:   resb 96
+HIRES alp_line, 96                      ; (high bss: low memory is full)
 alp_scr:    resb FC_COLS*FC_ROWS
 section .text

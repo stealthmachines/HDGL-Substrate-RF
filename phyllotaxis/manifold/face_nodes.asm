@@ -477,10 +477,12 @@ pic_io:
     test ebx, 8
     jz   .wr
     xor  eax, eax
-    test edx, 1
-    jz   .r
     mov  al, [rsi + rcx]                 ; mask
-.r: call tfn_in
+    test edx, 1
+    jnz  .r
+    lea  rsi, [rel pic_isr]              ; the command port: what it is serving
+    mov  al, [rsi + rcx]                 ;   (Linux reads it to tell a real IRQ 7
+.r: call tfn_in                          ;   or 15 from a spurious one)
     mov  eax, 1
     ret
 .wr:
@@ -488,7 +490,14 @@ pic_io:
     lea  rdi, [rel pic_step]
     test edx, 1
     jnz  .data
-    test al, 0x10                        ; ICW1: an initialisation starts
+    test al, 0x18                        ; OCW2 (an end of interrupt): served
+    jnz  .i1
+    test al, 0x20
+    jz   .ok
+    lea  rsi, [rel pic_isr]
+    mov  byte [rsi + rcx], 0
+    jmp  .ok
+.i1:test al, 0x10                        ; ICW1: an initialisation starts
     jz   .ok
     and  al, 1
     mov  [rel pic_icw4 + rcx], al
@@ -996,15 +1005,12 @@ at_str:
     mov  r11, [rel vx_g + 56]            ; RDI
 .il:test r10, r10
     jz   .ifin
-    mov  rax, r11
-    add  rax, r9
-    cmp  rax, TF_GSIZE
-    ja   .ifin
     mov  ecx, r9d
 .ib:push rcx
     call at_take
+    call at_gst
     pop  rcx
-    mov  [r11 + TF_GRAM], al
+    jc   .ifin
     inc  r11
     loop .ib
     dec  r10
@@ -1016,19 +1022,18 @@ at_str:
     mov  r11, [rel vx_g + 48]            ; RSI
 .ol:test r10, r10
     jz   .ofin
-    mov  rax, r11
-    add  rax, r9
-    cmp  rax, TF_GSIZE
-    ja   .ofin
     mov  ecx, r9d
 .ob:push rcx
-    mov  al, [r11 + TF_GRAM]
+    call at_gld
+    jc   .of2
     call at_put
     pop  rcx
     inc  r11
     loop .ob
     dec  r10
     jmp  .ol
+    jmp  .ofin
+.of2:pop rcx
 .ofin:
     mov  [rel vx_g + 48], r11
 .cnt:
@@ -1037,6 +1042,46 @@ at_str:
     mov  [rel vx_g + 8], r10             ; what's left of RCX (0 when all moved)
 .skip:
     mov  eax, 1
+    ret
+
+; at_gst / at_gld: al to / from the face's byte at r11, which is a linear
+; address when the stepper runs it with paging on (Linux: rep insw into its
+; own virtual buffer), face-physical otherwise (TempleOS maps 1:1). CF = no.
+at_gst:
+    push rax
+    mov  dl, 1
+    call at_gaddr
+    jc   .x
+    mov  rdx, rax
+    pop  rax
+    mov  [rdx], al
+    clc
+    ret
+.x: pop  rax
+    stc
+    ret
+at_gld:
+    push rdx
+    xor  edx, edx
+    call at_gaddr
+    pop  rdx
+    jc   .x
+    mov  al, [rax]
+    clc
+.x: ret
+at_gaddr:                                ; → rax = host address of r11
+    cmp  dword [rel fs_body + FB_BACK], FB_GX
+    jne  .ph
+    test byte [rel gx_cr0 + 3], 0x80
+    jz   .ph
+    mov  rax, r11                        ; (dl = 1 for a write)
+    jmp  gx_xlat
+.ph:cmp  r11, TF_GSIZE
+    jae  .no
+    lea  rax, [r11 + TF_GRAM]
+    clc
+    ret
+.no:stc
     ret
 
 at_inq:   db 5, 0x80, 0, 0x21, 31, 0, 0, 0
@@ -1079,6 +1124,7 @@ kb_cmd:   resb 1
 pic_mask: resb 2
 pic_base: resb 2
 pic_step: resb 2
+pic_isr:  resb 2
 pic_icw4: resb 2
 tfn_state_end:
 section .text
@@ -1117,6 +1163,12 @@ tf_inject:
     movzx eax, word [rel tf_irq_pend]
     btr  eax, ecx
     mov  [rel tf_irq_pend], ax
+    movzx eax, word [rel pic_isr]        ; now being served (until its EOI)
+    bts  eax, ecx
+    cmp  ecx, 8
+    jb   .is
+    bts  eax, 2                          ; (the cascade, on the first)
+.is:mov  [rel pic_isr], ax
     inc  qword [rel tf_irq_given]
     call .ready
     test eax, eax
