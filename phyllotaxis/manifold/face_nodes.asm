@@ -195,11 +195,6 @@ com_io:
     push r9
     push r10
     push r11
-    mov  ecx, [rel com_eye]              ; and into the eye: a ring the hatch
-    and  ecx, COM_EYE - 1                ;   reads (READ32 at com_eye), its
-    lea  rdx, [rel com_eye + 8]          ;   first dword the bytes so far; cut
-    mov  [rdx + rcx], al                 ;   the hatch and it is unseen
-    inc  dword [rel com_eye]
     call [rel io_putc]
     pop  r11
     pop  r10
@@ -1167,8 +1162,6 @@ HIRES at_buf, 512                       ; (high bss)
 HIRES tf_keys, 1024                     ; (high bss: low memory is full)
 HIRES kb_q, 128
 HIRES tf_ixbuf, 4096
-COM_EYE     equ 65536                    ; the face's serial line, kept for the hatch
-HIRES com_eye, COM_EYE + 8
 
 ; ── the face's screen, shown in place on the machine's own screen ─────────────
 ; Rows 0..TF_VIEW_ROWS-1 of the monitor are the face's text screen (guest
