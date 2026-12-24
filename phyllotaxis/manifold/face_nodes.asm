@@ -606,7 +606,8 @@ pci_hb:  dd 0x12378086, 0x00000006, 0x06000002, 0x00000000, 0x00000000
 pci_ide: dd 0x70108086, 0x02800005, 0x01018000, 0x00000000, 0x0000010E
 
 ; ── CD drive: ATAPI on the second channel, the disc = the ISO node ──────────
-at_sig:                                  ; the ATAPI signature
+at_sig:                                  ; the ATAPI signature (and diagnostics
+    mov  byte [rel at_err], 1            ;   passed, as after any reset)
     mov  byte [rel at_cnt], 1
     mov  byte [rel at_lba0], 1
     mov  byte [rel at_lba1], 0x14

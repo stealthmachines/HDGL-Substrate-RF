@@ -965,7 +965,14 @@ ad_reset:                                ; each fresh face
     rep  stosb
     jmp  ad_sig
 
+ad_irq:                                  ; C:'s line, IRQ 14 (unless nIEN)
+    test byte [rel ad_ctl], 2
+    jnz  .x
+    or   word [rel tf_irq_pend], 0x4000
+.x: ret
+
 ad_abort:
+    call ad_irq
     mov  byte [rel ad_err], 0x04
     mov  byte [rel ad_stat], 0x51
     mov  byte [rel ad_mode], 0
@@ -1073,7 +1080,8 @@ ad_command:                              ; al = command
     cmp  al, 0xE3
     jbe  .ok
 .ab:jmp  ad_abort
-.ok:mov  byte [rel ad_stat], 0x50
+.ok:call ad_irq
+    mov  byte [rel ad_stat], 0x50
     mov  byte [rel ad_mode], 0
     ret
 .pwr:
@@ -1131,10 +1139,12 @@ ad_command:                              ; al = command
     call bb_ata
     mov  byte [rel ad_mode], 2
 .drq:
+    call ad_irq
     mov  dword [rel ad_pos], 0
     mov  byte [rel ad_stat], 0x58
     ret
 .idnf:
+    call ad_irq
     mov  byte [rel ad_err], 0x10
     mov  byte [rel ad_stat], 0x51
     mov  byte [rel ad_mode], 0
@@ -1206,6 +1216,7 @@ ad_take:                                 ; → al = next byte of the data phase
     mov  eax, [rel ad_lba]
     lea  rdi, [rel ad_buf]
     call td_read
+    call ad_irq                          ; (the next sector is ready)
     mov  dword [rel ad_pos], 0
     pop  rax
     ret
@@ -1232,6 +1243,7 @@ ad_put:                                  ; al = next byte written
     pop  rdx
     inc  dword [rel ad_lba]
     mov  dword [rel ad_pos], 0
+    call ad_irq                          ; each sector taken
     dec  dword [rel ad_left]
     jnz  .x
     mov  byte [rel ad_mode], 0
