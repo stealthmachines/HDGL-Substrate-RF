@@ -101,6 +101,12 @@ SOUND
     through sound to an online computer's relay link) is not built yet.
     Proven over a real audio cable and between two emulated machines. Not
     yet tried with a laptop's built-in speaker and microphone across open air.
+AN ARK TERMINAL BUILT BY EAR
+    For a machine that has a browser but no internet. A voice dictates one line
+    of 603 letters into its text editor, saved as ark.html. Opened, that page
+    hears tones from the speaker beside it and becomes a chat by sound. The
+    broadcaster is tools/speaker/mother.html, on any computer. Not joined to
+    the ark by itself yet: the person at the online end passes words on.
 BY HAND
     `wifi hw` and a pen: take the ID to any computer that is online.
 
@@ -160,7 +166,7 @@ login pages, IPv6, adapters whose window sits above 4 GB.
 This is ordinary digital computing: an instruction interpreter, PCI, IP, UDP.
 It bends one rfOS rule on purpose, for one device: a face sees real hardware.
 
-## 8 The four problems, and what solves them
+## 8 The five problems, and what solves them
 
 Any system that lends a real device to stepped or emulated code meets these.
 
@@ -177,6 +183,11 @@ THE ADAPTER WRITES TO MEMORY BY ITSELF (DMA)
 
     Limit: this trusts Linux to give the adapter correct addresses. It is not
     a wall. A wall is the chipset's DMA remapping (VT-d, AMD-Vi), unused here.
+
+A LAPTOP'S CARD SITS BEHIND A BRIDGE, AND MAY BE ASLEEP
+    Before lending it, rfOS lets each bridge in front of it pass memory both
+    ways (PCI command, bits 1 and 2), and sets the card's power state to D0.
+    Without the first, the card is seen but its DMA goes nowhere.
 
 THE ADAPTER'S REGISTERS
     An address inside the lent window goes to the same machine address, same
@@ -293,7 +304,22 @@ loader or CD is involved. Settings that matter:
 
 ## 12 What is proven
 
-<!--STATUS-->
+As of 24 December 2026, branch rfnet. QEMU emulates every instruction here, on
+the way to rfOS emulating them again, so nothing below says how fast it is.
+
+    Works in QEMU
+      `wifi wired`, a card rfOS has no words for: driver, address, `wormhole`
+      to a stand-in ark and back. Also with memory full of random bytes, and
+      with the card behind a PCI bridge
+      `wifi`, a radio simulated inside the face: hears the network, joins it
+      with its WPA2 key
+      `wifi hw`, `wifi help`, `wifi more`
+    Not tried yet
+      any real wireless card, the Atheros 168C:002B included
+      any real machine at all for `wifi`
+      how long the first question takes there
+      a makers' firmware file being loaded (Intel, Realtek, MediaTek...)
+
 
 ## 13 Testing without the hardware
 
