@@ -1068,7 +1068,7 @@ ff_hasroot: resb 1
 alignb 8
 ff_root:    resb 16
 ff_pbuf:    resb 16
-ff_lbuf:    resb 96
+HIRES ff_lbuf, 96                       ; (high bss: low memory is full)
 ff_pst:     resd 1
 ff_pnum:    resd 1
 ff_pn:      resd 1

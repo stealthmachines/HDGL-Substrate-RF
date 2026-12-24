@@ -1993,7 +1993,7 @@ td_rbad:     resd 1
 td_rblk:     resd 1
 td_hasroot:  resb 1
 td_name:     resb 32
-td_lbuf:     resb 160
+HIRES td_lbuf, 160                     ; (high bss: low memory is full)
 ad_state:
 ad_regs:                                 ; port - 0x1F0: 1 err/feat, 2 cnt, 3..5 lba
 ad_x0:       resb 1

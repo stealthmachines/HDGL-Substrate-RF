@@ -69,6 +69,11 @@ tf_nodes:
     je   pic_io
     cmp  edx, 0x376
     je   at_io
+    cmp  edx, 0xCF8                      ; its PCI configuration space
+    jb   .p1
+    cmp  edx, 0xCFF
+    jbe  pci_io
+.p1:
     cmp  edx, 0x3F6                      ; its hard disk C: (face_disk.asm)
     je   ad_io
     cmp  edx, 0x3F8                      ; its first serial port
@@ -514,6 +519,83 @@ pic_io:
 .ok:mov  eax, 1
     ret
 
+; ── PCI configuration (0xCF8 address, 0xCFC-0xCFF data) ─────────────────────
+; Two devices, so a face that looks for its disks through PCI (Linux) finds
+; them where they already are: 00:00.0 a host bridge (8086:1237), 00:01.0 an
+; IDE controller (8086:7010) in legacy mode, its two channels the face's C:
+; (0x1F0) and CD (0x170), both decodes on. Writes are taken and forgotten.
+pci_io:
+    test ebx, 8
+    jnz  .in
+    cmp  edx, 0xCF8                      ; OUT
+    jne  .ok
+    mov  ecx, ebx
+    and  ecx, 7
+    cmp  ecx, 3
+    jne  .ok
+    TFN_OUTVAL
+    mov  [rel pci_addr], eax
+.ok:mov  eax, 1
+    ret
+.in:cmp  edx, 0xCF8
+    jne  .dat
+    mov  eax, [rel pci_addr]
+    jmp  .r
+.dat:
+    push r8
+    call .look
+    pop  r8
+    jmp  .r
+.look:
+    mov  eax, [rel pci_addr]
+    or   eax, eax                        ; enable bit set?
+    jns  .none
+    mov  ecx, eax
+    and  ecx, 0xFC                       ; register
+    shr  eax, 8
+    and  eax, 0xFFFF                     ; bus, device, function
+    lea  rsi, [rel pci_hb]
+    xor  r8d, r8d
+    test eax, eax                        ; 00:00.0
+    jz   .dev
+    lea  rsi, [rel pci_ide]
+    inc  r8d
+    cmp  eax, 0x0008                     ; 00:01.0
+    jne  .none
+.dev:
+    cmp  ecx, 0x40                       ; past what is kept: zeros
+    jb   .t
+    xor  eax, eax
+    test r8d, r8d                        ; (the IDE timing registers: decode on)
+    jz   .sh
+    cmp  ecx, 0x40
+    jne  .sh
+    mov  eax, 0x80008000
+    jmp  .sh
+.t: mov  eax, ecx
+    shr  eax, 2
+    cmp  eax, 4                          ; registers 0x00-0x0C kept, the rest 0
+    jae  .z
+    mov  eax, [rsi + rcx]
+    jmp  .sh
+.z: xor  eax, eax
+    cmp  ecx, 0x3C
+    jne  .sh
+    mov  eax, [rsi + 16]
+    jmp  .sh
+.none:
+    or   eax, -1
+.sh:mov  ecx, edx                        ; the byte asked for within the dword
+    and  ecx, 3
+    shl  ecx, 3
+    shr  eax, cl
+    ret
+.r: call tfn_in
+    mov  eax, 1
+    ret
+pci_hb:  dd 0x12378086, 0x00000006, 0x06000002, 0x00000000, 0x00000000
+pci_ide: dd 0x70108086, 0x02800005, 0x01018000, 0x00000000, 0x0000010E
+
 ; ── CD drive: ATAPI on the second channel, the disc = the ISO node ──────────
 at_sig:                                  ; the ATAPI signature
     mov  byte [rel at_cnt], 1
@@ -526,13 +608,21 @@ at_unit1:                                ; ZF = 0 when unit 1 is selected (nothi
     test byte [rel at_dev], 0x10
     ret
 
+at_irq:                                  ; the CD's line, IRQ 15 (unless the face
+    test byte [rel at_ctl], 2            ;   turned it off with nIEN)
+    jnz  .x
+    or   word [rel tf_irq_pend], 0x8000
+.x: ret
+
 at_done:                                 ; command complete
+    call at_irq
     mov  byte [rel at_stat], 0x50
     mov  byte [rel at_cnt], 3            ; I/O + C/D: status phase
     mov  byte [rel at_mode], 0
     ret
 
 at_fail:                                 ; command aborted (sense: illegal request)
+    call at_irq
     mov  byte [rel at_stat], 0x51
     mov  byte [rel at_err], 0x54
     mov  byte [rel at_cnt], 3
@@ -547,6 +637,7 @@ at_chunk_start:                          ; next DRQ block of the data phase
 .c: mov  [rel at_chunk], eax
     mov  [rel at_lba1], al
     mov  [rel at_lba2], ah
+    call at_irq
     mov  byte [rel at_cnt], 2            ; I/O: data to the face
     mov  byte [rel at_stat], 0x58
     mov  byte [rel at_mode], 2
@@ -956,6 +1047,7 @@ at_model: db "HDGL Substrate face CD                  "
 
 section .bss
 tfn_state:
+pci_addr: resd 1
 at_regs:                                 ; indexed by port - 0x170 (1..5 used)
 at_x0:    resb 1
 at_err:   resb 1
