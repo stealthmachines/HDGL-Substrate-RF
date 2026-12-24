@@ -131,6 +131,7 @@ ld_open:
     call sub_puts
     call ld_pack
     jc   .x
+    call ld_path
     call ld_bars
     jc   .x
     call ld_boot
@@ -734,6 +735,115 @@ ld_pack:
     pop  r12
     pop  rbx
     stc
+    ret
+
+; ── the way to it: a laptop's card sits behind a bridge, and may be asleep ──
+ld_path:
+    push rbx
+    push r12
+    push r13
+    mov  r12d, [rel l_bdf]
+    shr  r12d, 16                        ; its bus
+    xor  ebx, ebx
+.l: mov  eax, ebx                        ; each bridge whose buses hold it passes
+    mov  ecx, 8                          ;   memory down, and its reads and
+    call pci_rd32                        ;   writes of memory up
+    cmp  eax, -1
+    je   .n
+    shr  eax, 16
+    cmp  eax, 0x0604
+    jne  .n
+    mov  eax, ebx
+    mov  ecx, 0x18
+    call pci_rd32
+    movzx ecx, ah                        ; from this bus
+    cmp  r12d, ecx
+    jb   .n
+    shr  eax, 16                         ; to this one
+    movzx eax, al
+    cmp  r12d, eax
+    ja   .n
+    mov  eax, ebx
+    mov  ecx, 4
+    call pci_rd32
+    movzx esi, ax                        ; (its status bits: writing 0 leaves them)
+    or   esi, 6
+    mov  eax, ebx
+    mov  ecx, 4
+    call pci_wr32
+.n: add  ebx, 0x100
+    cmp  ebx, 256 << 16
+    jb   .l
+    mov  ebx, [rel l_bdf]                ; awake: power state D0
+    mov  eax, ebx
+    mov  ecx, 4
+    call pci_rd32
+    test eax, 1 << 20                    ; no list of capabilities
+    jz   .x
+    mov  eax, ebx
+    mov  ecx, 0x34
+    call pci_rd32
+    mov  r13d, 48                        ; (a broken list ends all the same)
+.c: movzx r12d, al
+    and  r12d, 0xFC
+    jz   .x
+    mov  eax, ebx
+    mov  ecx, r12d
+    call pci_rd32
+    cmp  al, 1
+    je   .pm
+    shr  eax, 8
+    dec  r13d
+    jnz  .c
+    jmp  .x
+.pm:mov  eax, ebx
+    lea  ecx, [r12 + 4]
+    call pci_rd32
+    test al, 3
+    jz   .x
+    mov  r13d, eax
+    lea  rdi, [rel l_bar]                ; waking may clear where its windows are
+    xor  r12d, r12d
+.s: lea  ecx, [r12*4 + 0x10]
+    mov  eax, ebx
+    call pci_rd32
+    lea  rdi, [rel l_bar]
+    mov  [rdi + r12*4], eax
+    inc  r12d
+    cmp  r12d, 6
+    jb   .s
+    mov  eax, ebx
+    mov  ecx, 0x34
+    call pci_rd32
+.c2:movzx r12d, al                       ; (its place in the list again)
+    and  r12d, 0xFC
+    mov  eax, ebx
+    mov  ecx, r12d
+    call pci_rd32
+    cmp  al, 1
+    je   .w
+    shr  eax, 8
+    jmp  .c2
+.w: mov  eax, ebx
+    lea  ecx, [r12 + 4]
+    mov  esi, r13d
+    and  esi, 0x7FFC                     ; D0; a waiting PME stays as it is
+    call pci_wr32
+    mov  ecx, 20
+    call xh_delay_ms
+    xor  r12d, r12d
+.r: lea  ecx, [r12*4 + 0x10]
+    mov  eax, ebx
+    lea  rdi, [rel l_bar]
+    mov  esi, [rdi + r12*4]
+    mov  dword [rdi + r12*4], 0
+    call pci_wr32
+    inc  r12d
+    cmp  r12d, 6
+    jb   .r
+.x: pop  r13
+    pop  r12
+    pop  rbx
     ret
 
 ; ── its windows: how large each is, found as any system finds it ────────────
