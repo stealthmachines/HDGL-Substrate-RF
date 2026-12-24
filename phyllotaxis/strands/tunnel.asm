@@ -644,9 +644,10 @@ tn_key:    resb TN_NAMEW
 tn_url:    resb TN_URL
 tn_aurl:   resb TN_URL
 tn_areq:   resb SAY_MAX + 4              ; the whole request
-tn_line:   resb 256
 tn_words:  resb SAY_MAX + 8
 tn_req:    resb SAY_MAX + 8
 HIRES tn_tab, TN_NAMES * (TN_NAMEW + TN_VALW)
 HIRES tn_cap, TN_CAP
 section .text
+section .text
+HIRES tn_line, 256                         ; (high bss: low memory is full)

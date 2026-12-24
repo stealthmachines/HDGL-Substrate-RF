@@ -204,8 +204,16 @@ com_io:
     mov  [rdx + rcx], al
     inc  dword [rel ov_eye]
 .ne:
+    cmp  byte [rel ov_busy], 0           ; a line from the hatch running: the
+    je   .sl1                            ;   face's serial goes to this screen
+    call [rel ov_saved_putc]             ;   only, never into the hatch's reply
+    jmp  .sl2
+.sl1:
 %endif
     call [rel io_putc]
+%ifndef NO_OVERLORD
+.sl2:
+%endif
     pop  r11
     pop  r10
     pop  r9

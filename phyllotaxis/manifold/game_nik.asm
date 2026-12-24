@@ -2467,7 +2467,6 @@ HIRES nk_pix, NK_W * NK_H
 nk_f1:      resb F_SZ
 nk_f2:      resb F_SZ
 nk_down:    resb 128
-nk_hit:     resb 128
 nk_dsave:   resb 48
 nk_tbuf:    resb 32
 nk_tbuf2:   resb 96
@@ -2518,3 +2517,5 @@ nk_bell:    resb 1
 nk_amode:   resb 1
 nk_curs:    resb 1
 section .text
+section .text
+HIRES nk_hit, 128                         ; (high bss: low memory is full)

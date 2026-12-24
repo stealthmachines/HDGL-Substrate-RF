@@ -536,7 +536,12 @@ ov_sealtx:
     ret
 
 ; ── the hatch loop ──────────────────────────────────────────────────────────
-ov_cmd:                                  ; rsi = line ("overlord [disk]")
+ov_cmd:                                  ; rsi = line ("overlord [write|disk]")
+    cmp  byte [rel ov_busy], 0           ; over the hatch itself: refused (only
+    je   .loc                            ;   this keyboard opens or widens it)
+    lea  rsi, [rel ov_m_remote]
+    jmp  sub_puts
+.loc:
     add  rsi, 8
 .sp:cmp  byte [rsi], ' '
     jne  .w
@@ -548,6 +553,11 @@ ov_cmd:                                  ; rsi = line ("overlord [disk]")
     je   ov_disktest
     cmp  dword [rsi], 'last'
     je   ov_lastcmd
+    xor  eax, eax                        ; read-only unless 'overlord write'
+    cmp  dword [rsi], 'writ'
+    jne  .ro
+    inc  eax
+.ro:mov  [rel ov_wr], al
     call ov_init
     test eax, eax
     jnz  ov_serve
@@ -654,7 +664,10 @@ ov_serve:
     call ov_log_init
     call ov_stamp
     lea  rsi, [rel ov_m_open]
-    call sub_puts
+    cmp  byte [rel ov_wr], 0
+    je   .om
+    lea  rsi, [rel ov_m_openw]
+.om:call sub_puts
     ; Drain what the shell left behind (the Enter key's release code is
     ; still in the 8042 after typing "overlord": that closed the hatch at
     ; once in gate6b, so it never seemed to re-open).
@@ -766,6 +779,13 @@ ov_serve:
     mov  dword [OVL_RAM + OVL_IN], 0
     jmp  .wait
 .close:
+    mov  byte [rel ov_wr], 0             ; closed: writing ends with it
+    mov  al, [rel ov_halot + 8]          ; the magenta border off (red/yellow
+    cmp  al, 5                           ;   keep their own time)
+    jne  .cl2
+    xor  eax, eax
+    call ov_halo_c
+.cl2:
     lea  rsi, [rel ov_m_closed]
     call sub_puts
     pop  r13
@@ -1080,8 +1100,31 @@ ov_frame:
     je   ov_said                         ;   over the cable
     cmp  eax, 0x0A
     ja   .ping
-    lea  rdx, [rel ov_ops]
+    ; What the hatch may do (Josef 2026-12-24): ping and the disk's size
+    ; always; reading (memory, a block, PCI, disk sectors) only while the
+    ; eye is open at this keyboard or writing was opened here, each read
+    ; lighting the red halo; writing (memory and so every remote line, the
+    ; stage, disk sectors, the boot drive, reboot) only after 'overlord
+    ; write' at this keyboard, the border magenta all the while.
+    mov  edx, 1
+    mov  ecx, eax
+    shl  edx, cl
+    test edx, (1 << 1) | (1 << 3) | (1 << 4) | (1 << 8)
+    jz   .nr
+    cmp  byte [rel ov_wr], 0
+    jne  .rd
+    cmp  byte [rel ov_eye + 4], 0
+    je   .no
+.rd:call ov_halo_on
+    jmp  .go
+.nr:test edx, (1 << 2) | (1 << 6) | (1 << 7) | (1 << 9) | (1 << 10)
+    jz   .go
+    cmp  byte [rel ov_wr], 0
+    je   .no
+.go:lea  rdx, [rel ov_ops]
     jmp  [rdx + rax*8]
+.no:inc  dword [rel ov_refused]
+    ret
 .ping:
     mov  al, 0x80
     call ov_hdr
@@ -1363,6 +1406,8 @@ eye_cmd:
 ; the last look (a new look turns it red again), then black
 HIRES ov_halot, 16                       ; +0 last look (TSC), +8 the colour shown
 ov_halo_on:
+    cmp  byte [rel ov_wr], 0             ; (writing open: the border stays magenta)
+    jne  ov_halo
     push rax
     push rdx
     rdtsc
@@ -1382,7 +1427,14 @@ ov_halo_c:                               ; al = colour, written only on a change
     call ov_overscan
 .s: ret
 ov_halo:
-    cmp  qword [rel ov_halot], 0
+    cmp  byte [rel ov_wr], 0             ; writing open: magenta, all the while
+    je   .h0
+    push rax
+    mov  al, 5
+    call ov_halo_c
+    pop  rax
+    ret
+.h0:cmp  qword [rel ov_halot], 0
     je   .x
     push rax
     push rdx
@@ -1845,7 +1897,9 @@ ov_m_nl:     db 10,0
 ov_m_up:     db "[overlord] RTL8168 up, MAC ",0
 ov_m_up2:    db ", EtherType 0x88B5 (Josef's Overlord protocol, round 19 + remote shell)",10,0
 ov_m_none:   db "[overlord] no RTL8168 (10EC:8168) on this machine",10,0
-ov_m_open:   db "[overlord] hatch open: driven from the cable now. Any key returns to the local shell.",10,0
+ov_m_open:   db "[overlord] hatch open, READ-ONLY: the ark and ping only; reading needs 'eye open' here, writing needs 'overlord write'. Any key closes it.",10,0
+ov_m_openw:  db "[overlord] hatch open WITH WRITING: memory, disk, flashing and remote lines allowed; the border is magenta. Any key closes it.",10,0
+ov_m_remote: db "[overlord] only this keyboard opens or widens the hatch.",10,0
 ov_m_closed: db "[overlord] hatch closed (local key). 'overlord' opens it again.",10,0
 ov_m_rx1:    db "[overlord] frame ",0
 ov_m_rx2:    db ": type ",0
@@ -1873,6 +1927,7 @@ ov_m_dk6:    db 10,"[overlord] LBA 0-7 written back unchanged and re-read identi
 section .bss
 ov_mmio:       resq 1
 ov_busy:       resb 1
+ov_wr:         resb 1                   ; 1 = 'overlord write' at this keyboard
 ov_bdf:        resd 1
 ov_rxn:        resd 1
 ov_rxi:        resd 1

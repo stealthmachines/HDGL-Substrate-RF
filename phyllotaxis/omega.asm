@@ -813,11 +813,10 @@ sub_boot:
     call st_boot                         ; every disk one storage transform
     call ph_identity                     ; the immutable volume as one string
     call ph_say
-    call ov_init                         ; Overlord hatch: open at boot when
-    test eax, eax                        ;   an RTL8168 is there; a local key
-    jz   .noov                           ;   closes it and the shell carries on
-    call ov_serve
-.noov:
+    call ov_init                         ; Overlord hatch: the card readied at
+                                         ;   boot, the hatch left CLOSED: only
+                                         ;   'overlord' at this keyboard opens it
+                                         ;   (Josef 2026-12-24, item 12)
 %endif
 %endif
     mov  eax, ebx
