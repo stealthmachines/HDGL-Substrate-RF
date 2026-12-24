@@ -1849,9 +1849,20 @@ tf_kbin:
     push rdx
     push rsi
     push rbx
-    call tf_phys                         ; each time it asks, not only once a
-    pop  rbx                             ;   round (a loader waiting for keys
-.l: cmp  byte [rel kb_n], 0              ;   asks often; rounds are long)
+    push rax
+    rdtsc                                ; the machine's keys while it asks, at
+    shl  rdx, 32                         ;   most once per ~1 ms of this CPU's
+    or   rax, rdx                        ;   clock (a loader at "boot:" asks
+    mov  rdx, rax                        ;   thousands of times a share; the
+    sub  rax, [rel tf_kbt]               ;   real 8042 and USB are slow to read)
+    cmp  rax, 3000000
+    jb   .q
+    mov  [rel tf_kbt], rdx
+    call tf_phys
+    call usb_poll
+.q: pop  rax
+    pop  rbx
+.l: cmp  byte [rel kb_n], 0
     je   .x
     mov  ecx, [rel tf_keyi]
     cmp  ecx, [rel tf_keyn]
@@ -2552,6 +2563,8 @@ tf_p61:     resb 1
 tf_iso_ok:  resb 1
 alignb 4
 tf_isolba:  resd 1                       ; 0 or TF_ISO2_LBA
+alignb 8
+tf_kbt:     resq 1
 tf_quiet:   resb 1
 tf_cmos_ix: resb 1
 tf_pit_ff:  resb 1
