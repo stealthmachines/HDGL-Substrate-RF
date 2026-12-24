@@ -1945,15 +1945,29 @@ tf_fw:
     cmp  r8d, 1
     ja   .x
     mov  ecx, [rel tf_keyi]
+    mov  al, [rel tf_kshift]             ; shift as it stood at the last key taken
+    mov  [rel tf_kshs], al
 .kf:cmp  ecx, [rel tf_keyn]
     jae  .kn
     lea  rdx, [rel tf_keys]
     movzx eax, byte [rdx + rcx]
     inc  ecx
-    test al, 0x80                        ; releases and shift: not keys
+    cmp  al, 0x2A                        ; shift down (left, right)
+    je   .ks1
+    cmp  al, 0x36
+    je   .ks1
+    cmp  al, 0xAA                        ; and up
+    je   .ks0
+    cmp  al, 0xB6
+    je   .ks0
+    test al, 0x80                        ; releases: not keys
     jnz  .kf
-    cmp  al, 0x2A
-    je   .kf
+    jmp  .kk
+.ks1:mov byte [rel tf_kshs], 1
+    jmp  .kf
+.ks0:mov byte [rel tf_kshs], 0
+    jmp  .kf
+.kk:
     mov  edx, eax                        ; AH = scan code, AL = its character
     shl  edx, 8
     mov  dl, 0x0D
@@ -1966,7 +1980,11 @@ tf_fw:
     cmp  al, 0x01
     je   .kc
     push rcx
-    lea  rsi, [rel tf_sc1]
+    push rax
+    cmp  byte [rel tf_kshs], 0           ; with shift: its shifted character
+    je   .kb
+    or   al, 0x80                        ;   (tf_sc1 marks those with bit 7)
+.kb:lea  rsi, [rel tf_sc1]
     mov  ecx, 0x20
 .ka:cmp  [rsi + rcx], al
     je   .kh
@@ -1974,7 +1992,12 @@ tf_fw:
     cmp  ecx, 0x7F
     jb   .ka
     xor  ecx, ecx
+    test al, 0x80                        ; no shifted one: the plain one
+    jz   .kh
+    and  al, 0x7F
+    jmp  .kb
 .kh:mov  dl, cl
+    pop  rax
     pop  rcx
 .kc:mov  [r13], dx
 %ifdef HD_DBG
@@ -2002,6 +2025,8 @@ tf_fw:
     test r8d, r8d
     jnz  .kl
     mov  [rel tf_keyi], ecx              ; taken: its own OS never sees it
+    mov  al, [rel tf_kshs]
+    mov  [rel tf_kshift], al
     jmp  .x
 .kl:and  word [r13 + 6], ~0x40           ; ZF = 0: a key is there
     jmp  .x
@@ -2012,7 +2037,9 @@ tf_fw:
 .kz:or   word [r13 + 6], 0x40
     mov  word [r13], 0
     jmp  .x
-.k2:mov  byte [r13], 0                   ; shift flags: none held
+.k2:mov  al, [rel tf_kshift]             ; shift flags: left shift, as last seen
+    shl  al, 1
+    mov  byte [r13], al
     jmp  .x
 .v1a:                                    ; time: the lattice tick count
     mov  rax, [rel sub_lattice_tick]

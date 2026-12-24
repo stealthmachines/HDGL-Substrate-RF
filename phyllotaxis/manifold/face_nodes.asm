@@ -959,6 +959,8 @@ at_src:   resq 1
 kb_kick:  resd 1
 com_reg:  resb 8
 kb_q:     resb 128
+tf_kshift: resb 1
+tf_kshs:  resb 1
 ms_q:     resb 16
 ms_n:     resb 1
 kb_cfg:   resb 1
