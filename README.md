@@ -19,6 +19,12 @@ what it added, is listed in [docs/VERSIONS.md](docs/VERSIONS.md).
   joins the network; `wormhole` then opens the ark's terminal. `wifi hw` lists the
   adapters and which driver knows them, `wifi help` reads the guide from the stick.
   What is proven, and how to add an adapter: [docs/WIRELESS.md](docs/WIRELESS.md).
+- **From an ear to rfOS (branch rfnet).** 100 things typed from a voice make a page
+  that hears its next step as sound, then a chat, then `burn`: the ember, a 10 KB
+  rfOS (`ember/`) with its stick writer. The ember hears the whole rfOS over an audio
+  cable and writes it over itself. How: `tools/speaker/README.md`. In QEMU with a
+  simulated cable the stick came out byte for byte the same and started; not yet
+  tried on a real machine.
 - **F12 works on real hardware (gate9j).** The faces kept a picture of each screen
   in RAM and read some of it before writing it. QEMU zeroes RAM, so tests passed
   there and the H81 crashed or hung. gate9j fixes it, and the same fix is one commit

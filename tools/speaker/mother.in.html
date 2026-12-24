@@ -1,50 +1,73 @@
 <!DOCTYPE html>
-<meta charset="utf-8"><title>ark by ear</title>
+<meta charset="utf-8"><title>mother</title>
 <style>
-body{background:#000;color:#5f5;font:18px/1.5 monospace;max-width:52em;margin:2em auto;padding:0 1em}
+body{background:#000;color:#5f5;font:18px/1.5 monospace;max-width:46em;margin:2em auto;padding:0 1em}
 button{font:inherit;background:#000;color:#5f5;border:1px solid #5f5;padding:.4em .8em;margin:.2em .3em .2em 0;cursor:pointer}
 button:hover,button:focus{background:#5f5;color:#000}
-#line{word-break:break-all;border:1px solid #363;padding:.6em}#line b{background:#5f5;color:#000}
 </style>
-<h1>The ark, by ear</h1>
-<p>Play this near someone who has a computer and no internet. The voice dictates
-one line into their text editor; then the tones build the rest in it.</p>
-<p><button id=voice>1. Read it to them</button><button id=tone>2. Play the tones</button><button id=stop>Stop</button><button id=talk>3. Talk to them</button>
-<label>speed <input id=speed type=range min=.5 max=1.4 step=.1 value=.9></label></p>
-<p id=now>Click a piece of the line to read from there.</p>
-<p id=line></p>
-<p>If they can see this screen, they can copy the line from it instead: a photo works too.</p>
+<h1>mother</h1>
+<p>For someone with a computer and no internet. They type the line in TRANSCRIPT.txt,
+open the page it makes, and allow the microphone. Then play this to them.</p>
+<p><button id=qr>1. The audio QR code</button> builds the ark page in theirs, then hands it <b>burn</b>,
+the small rfOS and its stick writer in one file. It goes round until you stop it.
+If it gets stuck, have them move their computer a little.</p>
+<p><button id=talk>2. Talk to them</button> once their page says <i>ark</i>.</p>
+<p><button id=os>3. The whole rfOS</button> for a computer started from that stick. Join this
+computer's headphones to its microphone or line-in with a cable. About five minutes.</p>
+<p><button id=stop>Stop</button> <span id=now>Volume at about two thirds.</span></p>
 <script>
+/*TONES*/
+/*HURRY*/
 const D = /*DATA*/;
-const $ = i => document.getElementById(i);
-let run = 0, ctx, osc;
-const bits = D.line.map(([a], i) => { const s = document.createElement('span'); s.textContent = a; s.onclick = () => read(i); $('line').append(s); return s; });
-const pause = s => new Promise(r => setTimeout(r, s * 1000));
-const say = t => new Promise(r => { const u = new SpeechSynthesisUtterance(t); u.lang = 'en-US'; u.rate = +$('speed').value; u.onend = u.onerror = r; speechSynthesis.speak(u); });
-function stop() { run++; speechSynthesis.cancel(); if (osc) osc.stop(); osc = null; bits.forEach(b => b.style.cssText = ''); $('now').textContent = 'Stopped.'; }
-async function read(from) {
-  stop(); const me = run;
-  if (from < 0) for (const t of D.before) { $('now').textContent = t; await say(t); await pause(.6); if (me != run) return; }
-  for (let i = Math.max(from, 0); i < D.line.length; i++) {
-    bits.forEach((b, j) => b.style.cssText = j == i ? 'background:#5f5;color:#000' : '');
-    $('now').textContent = D.line[i][1];
-    await say(D.line[i][1]); await pause(.6 + .08 * D.line[i][0].length); if (me != run) return;
-  }
-  for (const t of D.after) { $('now').textContent = t; await say(t); await pause(1); if (me != run) return; }
-  await pause(20); if (me == run) sing();
+const $ = i => document.getElementById(i), un64 = s => atob(s), pause = s => new Promise(r => setTimeout(r, s * 1000));
+let run = 0, ctx, at = 0;
+const stop = () => { run++; at = 0; if (ctx) ctx.close(); ctx = null; $('now').textContent = 'Stopped.'; };
+async function start() { stop(); ctx = new AudioContext({ sampleRate: 48000 }); await ctx.resume(); return run; }
+// play x after whatever is playing; come back when it is nearly this one's turn to end
+// side 0 or 1: one speaker, then the other. What a room swallows from one place
+// it lets through from another.
+async function play(x, me, gap = .3, side) {
+  if (me != run) return false;
+  const b = ctx.createBuffer(2, x.length, 48000), s = ctx.createBufferSource();
+  if (side != 1) b.copyToChannel(x, 0);
+  if (side != 0) b.copyToChannel(x, 1); s.buffer = b; s.connect(ctx.destination);
+  at = Math.max(at, ctx.currentTime + .05); s.start(at); at += b.duration + gap;
+  while (me == run && at - ctx.currentTime > 3) await pause(.2);
+  return me == run;
 }
-async function sing() {
-  stop(); const me = run; ctx = ctx || new AudioContext; await ctx.resume();
-  for (let round = 1; me == run; round++) {
-    $('now').textContent = 'Tones, round ' + round + '. It goes on until you press Stop.';
-    osc = ctx.createOscillator(); osc.connect(ctx.destination); let t = ctx.currentTime + .1; osc.start(t);
-    for (const [p, s] of D.tones) { osc.frequency.setValueAtTime(750 << p, t); t += s; }
-    osc.stop(t); await new Promise(r => osc.onended = r); await pause(.6);
+async function chords(list, T, rate, round, me, what) {
+  for (let i = 0; i < list.length; i += 50) {
+    $('now').textContent = what + ': ' + Math.round(100 * i / list.length) + '%';
+    if (!await play(Tones.chords(list.slice(i, i + 50), T, rate, 48000, round), me, 0, round % 2)) return false;
   }
+  return true;
 }
-$('voice').onclick = () => read(-1); $('tone').onclick = sing; $('stop').onclick = stop;
-$('talk').onclick = async () => {              // this end becomes the same terminal
-  stop(); (0, eval)(D.seed.slice(8, -14)); const go = window.onclick; window.onclick = null;
-  await go(); L = [D.ark]; (0, eval)(D.ark);
+$('qr').onclick = async () => {
+  const me = await start(), ark = Tones.program(D.ark), burn = Tones.block(1024, un64(D.burn));
+  for (let round = 0; ; round++) {
+    for (const rate of [48000, 44100]) {      // theirs is one or the other
+      $('now').textContent = 'The first tones, round ' + (round + 1) + ', for ' + rate + ' Hz sound cards. Their page fills with letters, then clears.';
+      if (!await play(Tones.letters('<\/script><script>' + D.ear + '<\/script>', .2, rate, 48000), me, .3, round % 3 ? round % 2 : undefined)) return;
+      for (let k = 0; k < 2; k++) if (!await chords(ark, .1, rate, round * 2 + k, me, 'The ark page')) return;
+    }
+    for (let k = 0; k < 2; k++) if (!await chords(Tones.block(768, D.save), .1, 48000, round * 2 + k, me, 'burn')) return;
+    if (!await chords(burn, .08, 48000, round, me, 'burn')) return;
+  }
+};
+$('os').onclick = async () => {
+  const me = await start();
+  const core = new Uint8Array(await new Response(new Blob([Uint8Array.from(un64(D.core), c => c.charCodeAt())]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  const p = Hurry.pieces(core);
+  for (let round = 1; ; round++) for (let i = 0; i < p.length; i++) {
+    if (i % 10 == 0) $('now').textContent = 'The whole rfOS, round ' + round + ': ' + (i + 1) + ' of ' + p.length;
+    if (!await play(p[i](), me, .02)) return;
+  }
+};
+$('stop').onclick = stop;
+$('talk').onclick = async () => {              // this end becomes the same page
+  stop();
+  const a = new AudioContext(), m = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } });
+  window.n = a.createMediaStreamSource(m); window.f = a.createAnalyser(); window.d = new Float32Array(1024); n.connect(f);
+  (0, eval)(D.ear); L = []; (0, eval)(D.ark);
 };
 </script>

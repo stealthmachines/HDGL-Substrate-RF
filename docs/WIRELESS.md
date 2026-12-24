@@ -102,11 +102,15 @@ SOUND
     Proven over a real audio cable and between two emulated machines. Not
     yet tried with a laptop's built-in speaker and microphone across open air.
 AN ARK TERMINAL BUILT BY EAR
-    For a machine that has a browser but no internet. A voice dictates one line
-    of 603 letters into its text editor, saved as ark.html. Opened, that page
-    hears tones from the speaker beside it and becomes a chat by sound. The
-    broadcaster is tools/speaker/mother.html, on any computer. Not joined to
-    the ark by itself yet: the person at the online end passes words on.
+    For a machine that has a browser and a microphone but no internet. Someone
+    reads out one line, 100 things to type (tools/speaker/TRANSCRIPT.txt), and
+    it is saved as ark.html. Opened, that page hears tones from the speaker
+    beside it, becomes a chat by sound, and is handed `burn`: a small rfOS
+    with its own stick writer, for Windows, Mac and Linux. A computer started
+    from that stick hears the whole rfOS over an audio cable in five minutes
+    and writes it over itself. All of it plays from tools/speaker/mother.html,
+    in any browser. The person at the online end still passes words on to the
+    ark. Tried with simulated sound only, not yet in a room.
 BY HAND
     `wifi hw` and a pen: take the ID to any computer that is online.
 

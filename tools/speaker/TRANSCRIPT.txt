@@ -1,0 +1,117 @@
+THE ARK, BY EAR                                    for one reader, US keyboard
+
+You have a computer and no internet. Type one line, and it will hear the rest.
+Open Notepad, or any plain text editor. Do not press Enter. Type a space only when
+I say space. "Shift 9" means hold shift and press 9. "Capital" makes the next
+letter a capital. Everything else is small.
+
+  1.  <                          shift comma
+  2.  svg                        svg
+  3.  (space)                    space
+  4.  onload                     onload
+  5.  =                          equals
+  6.  '                          apostrophe
+  7.  navigator                  navigator
+  8.  .                          period
+  9.  mediaDevices               media capital devices   (one word)
+ 10.  .                          period
+ 11.  getUserMedia               get capital user capital media   (one word)
+ 12.  (                          shift 9
+ 13.  {                          shift open bracket
+ 14.  audio                      audio
+ 15.  :                          shift semicolon
+ 16.  1                          1
+ 17.  }                          shift close bracket
+ 18.  )                          shift 0
+ 19.  .                          period
+ 20.  then                       then
+ 21.  (                          shift 9
+ 22.  m                          m
+ 23.  =                          equals
+ 24.  >                          shift period
+ 25.  {                          shift open bracket
+ 26.  with                       with
+ 27.  (                          shift 9
+ 28.  new                        new
+ 29.  (space)                    space
+ 30.  AudioContext               capital audio capital context   (one word)
+ 31.  )                          shift 0
+ 32.  (                          shift 9
+ 33.  n                          n
+ 34.  =                          equals
+ 35.  createMediaStreamSource    create capital media capital stream capital source   (one word)
+ 36.  (                          shift 9
+ 37.  m                          m
+ 38.  ))                         shift 0, twice
+ 39.  .                          period
+ 40.  connect                    connect
+ 41.  (                          shift 9
+ 42.  f                          f
+ 43.  =                          equals
+ 44.  createAnalyser             create capital analyser   (one word)
+ 45.  (                          shift 9
+ 46.  d                          d
+ 47.  =                          equals
+ 48.  new                        new
+ 49.  (space)                    space
+ 50.  Float                      capital float
+ 51.  32                         3, 2
+ 52.  Array                      capital array
+ 53.  (                          shift 9
+ 54.  999                        9, 9, 9
+ 55.  )))                        shift 0, three times
+ 56.  ;                          semicolon
+ 57.  setInterval                set capital interval   (one word)
+ 58.  ((                         shift 9, twice
+ 59.  )                          shift 0
+ 60.  =                          equals
+ 61.  >                          shift period
+ 62.  f                          f
+ 63.  .                          period
+ 64.  getFloatFrequencyData      get capital float capital frequency capital data   (one word)
+ 65.  (                          shift 9
+ 66.  d                          d
+ 67.  )                          shift 0
+ 68.  |                          shift backslash
+ 69.  title                      title
+ 70.  -                          minus
+ 71.  (                          shift 9
+ 72.  title                      title
+ 73.  =                          equals
+ 74.  d                          d
+ 75.  .                          period
+ 76.  indexOf                    index capital of   (one word)
+ 77.  (                          shift 9
+ 78.  Math                       capital math
+ 79.  .                          period
+ 80.  max                        max
+ 81.  (                          shift 9
+ 82.  ...                        period, three times
+ 83.  d                          d
+ 84.  ))                         shift 0, twice
+ 85.  >>                         shift period, twice
+ 86.  2                          2
+ 87.  )                          shift 0
+ 88.  &&                         shift 7, twice
+ 89.  write                      write
+ 90.  (                          shift 9
+ 91.  String                     capital string
+ 92.  .                          period
+ 93.  fromCharCode               from capital char capital code   (one word)
+ 94.  (                          shift 9
+ 95.  title                      title
+ 96.  )))                        shift 0, three times
+ 97.  }                          shift close bracket
+ 98.  )                          shift 0
+ 99.  '                          apostrophe
+100.  >                          shift period
+
+That is all: 100 things, 298 key presses.
+Save it. Choose "All files", and name it  ark.html   (ark, period, h, t, m, l).
+Open it with Chrome or Edge, and allow the microphone. Now hold it near the sound.
+The page fills with letters, then clears, then says ark. After that you can type to
+us, and we to you.
+
+The line, whole, for checking:
+
+<svg onload='navigator.mediaDevices.getUserMedia({audio:1}).then(m=>{with(new AudioContext)(n=createMediaStreamSource(m)).connect(f=createAnalyser(d=new Float32Array(999)));setInterval(()=>f.getFloatFrequencyData(d)|title-(title=d.indexOf(Math.max(...d))>>2)&&write(String.fromCharCode(title)))})'>

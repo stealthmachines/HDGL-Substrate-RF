@@ -1,0 +1,1 @@
+{for(i=98;i;i-=1)clearInterval(i);document.title=1;L=[];q=0;G=z=>eval(L.slice(0,768).join([]) );setInterval(z=>{f.getFloatFrequencyData(d);for(o=0,i=32;i<560;i+=48){for(j=m=0;j<48;j+=1)if(d[i+j]>d[i+m])m=j;o=o*16+(m/3|0)}o-=1;k=o/3497;if(o-q?0:k%1?0:1)P=k/256/256&4095,L[P]=String.fromCharCode(k/256%256,k%256),G();q=o},5)}

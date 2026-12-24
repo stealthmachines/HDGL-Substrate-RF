@@ -1,2 +1,3 @@
 build/
-tools/speaker/broadcast.wav
+ember/m.asm
+__pycache__/

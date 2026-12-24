@@ -1,32 +1,46 @@
-# An ark terminal built by ear
+# From an ear and Notepad to rfOS
 
-For someone with a computer and no internet, near a speaker.
+For someone with a computer, its microphone, and no internet. Each step makes the next.
 
-1. Open `mother.html` on any computer that has a browser (or play
-   `broadcast.wav` from anything). Press **Read it to them**.
-2. The voice has them open a plain text editor and type one line of 603 letters,
-   saved as `ark.html`.
-3. They open it, click the word *click* and allow the microphone.
-4. The tones start. In about two minutes the page has built the rest of itself.
-   The title counts the parts; missed ones come round again.
-5. Press **Talk to them**: both pages are now the same chat, by sound.
+| step | how it arrives | what it is |
+|---|---|---|
+| `ark.html` | read aloud from `TRANSCRIPT.txt`: 100 things to type | hears one tone a letter, and types it into itself |
+| `ear.js` | by sound, about 80 s | hears 11 tones at once; every sound says where it belongs and carries a check |
+| `ark.js` | by sound, about 2 min | the ark page: type to each other by sound |
+| `burn.cmd` | by sound, about 5 min | the small rfOS (`ember/`) and its stick writer, in one file |
+| rfOS | by sound over a cable, about 5 min | the small one hears it, writes it over itself and starts it |
 
-| file | what |
-|---|---|
-| `ark.html` | the dictated line: hears tones, checks each part, runs the result |
-| `ark.js` | what the tones carry: the chat, sending and receiving |
-| `make-broadcast.py` | makes `mother.html` and `broadcast.wav`; the tone code is described at its top |
-| `mother.in.html` | the broadcaster page before the data goes in |
+At the end with the sound, open `mother.html` in Chrome or Edge:
+
+1. **The audio QR code** plays the three middle steps, round and round, first for
+   48000 Hz sound cards and then for 44100 Hz ones. What a round misses, the next one brings.
+2. **Talk to them** once their page says *ark*.
+3. **The whole rfOS**, for the computer started from the stick, with a cable from
+   these headphones to its microphone or line-in.
+
+`burn`, on their side: put in a USB stick, then
+
+- Windows: open `burn.cmd` and say yes to the administrator question. The browser may
+  ask whether to keep the file first.
+- Mac, Linux: `sudo sh burn.cmd`
+
+It lists USB sticks only, and everything on the chosen one goes. The computer must
+then start the old (BIOS) way.
 
 Plainly:
 
-- It is not sealed. Anyone in earshot can listen, answer, or send their own
-  code to a page that is still waiting for its first broadcast. After that, what
-  it hears is only shown, never run.
-- It is a chat between the two computers. It doesn't reach `hdgl://` by itself
-  yet: the person at the online end passes words to the ark.
-- It lights one rung of rfOS's tone ladder at a time (S2 to S6). rfOS's `say` and
-  `hear` light several at once, so the two don't understand each other yet.
-- Tested in Chrome with simulated echo and noise, not yet across a real room.
+- It is not sealed. Whoever makes the sound decides what the page runs, and anyone in
+  earshot can listen or answer. After the ark page is up, sound can still hand it code
+  and files.
+- The chat is between the two computers. The online end does not pass it on to the ark
+  by itself yet.
+- rfOS as it arrives by sound is without the 80 MB Linux pack that `wifi` needs. That
+  has to come on a stick.
+- Tested: real Chrome with added echo and noise, and an emulated computer hearing a
+  simulated cable. `burn` against pretend sticks. Not yet: a real room, a real cable, a
+  real stick, or a person typing the line.
+
+To make it again: `make`, `sh ember/build.sh`, `python3 tools/speaker/make.py`.
+`ark.html` is one line on purpose; if you change it, the transcript follows.
 
 ZCHG.org: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
