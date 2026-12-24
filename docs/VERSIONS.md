@@ -18,6 +18,7 @@ line, shortened where it ran long.
 | 7. Faces in their own screens | gate8w..9d | 22 Dec | Mutable rfOS with no VT-x, F12 / Shift+F12 / hold, outer shells as slivers; the household's pace; senses; low memory kept below the firmware's EBDA; TempleOS stepped by rfOS itself. |
 | 8. HolyC and visitors | gate9e..9i | 23 Dec | HolyC lowered onto the lattice and run from TempleOS's own disc; Josef's opcodes over telnet; TempleOS's Print with its formats and F64; visitors kept apart. |
 | 9. F12 on real hardware | gate9j + repair | 23 Dec | Face pictures never read before written; the same fix carried onto gate8w..9i. |
+| 10. Online by itself | rfnet (on gate9q) | 24 Dec | `wifi`: any PCI network adapter Linux knows, lent to a stepped Linux face through the gate; `wormhole`: the ark's terminal over it; `wifi hw` and `wifi help`: the survey and the guide, for a machine with no internet ([WIRELESS.md](WIRELESS.md)). |
 
 **Not on GitHub:** gate7m..7t and gate8h..8n exist only in later gates' history and
 in the bundles Josef received; GitHub's gate7l and gate8g are followed directly by

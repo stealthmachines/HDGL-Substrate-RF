@@ -6,6 +6,12 @@
 ;                lists the networks, asks which one and its key, joins
 ;   wifi wired   the same with a wired adapter rfOS has no words for
 ;   wifi off     the adapter comes back
+;   wifi hw      the computer's model, its USB controllers, and every network
+;                device: its ids, its windows, and which driver on this stick
+;                knows it. Changes nothing
+;   wifi help    the guide (docs/WIRELESS.md, carried in the pack): its parts;
+;                `wifi help 3` one of them, `wifi more` the next page. For a
+;                machine with no other way to look anything up
 ;
 ; Josef, 24 Dec 2026: universal wireless, "for any given wireless adapter on
 ; any given computer"; and "both": this way, and rfOS's own words for one
@@ -75,7 +81,13 @@ ld_open:
     lea  rsi, [rel m_off]
     call sub_puts
     jmp  .x
-.no:mov  ebx, 0x0280                     ; network, not wired: by what it says it is
+.no:cmp  word [rsi], 'hw'
+    je   ld_hw
+    cmp  dword [rsi], 'help'
+    je   ld_help
+    cmp  dword [rsi], 'more'
+    je   ld_more
+    mov  ebx, 0x0280                     ; network, not wired: by what it says it is
     cmp  dword [rsi], 'wire'
     jne  .c
     mov  ebx, 0x0200
@@ -136,6 +148,400 @@ ld_open:
     pop  r13
     pop  r12
     pop  rbx
+    ret
+
+; ── `wifi hw`: what is in the machine, and who here knows it ────────────────
+; (joined from ld_open, its registers saved: every way out is ld_open.x)
+ld_hw:
+    call ld_head                         ; no pack: the devices all the same
+    setnc [rel l_haspk]
+    call ld_maker
+    xor  r12d, r12d                      ; how many
+    xor  ebx, ebx
+.l: mov  eax, ebx
+    mov  ecx, 8
+    call pci_rd32
+    cmp  eax, -1
+    je   .n
+    mov  r13d, eax
+    shr  eax, 24
+    cmp  al, 2                           ; networks in full
+    je   .net
+    shr  r13d, 16
+    cmp  r13d, 0x0C03                    ; what USB hangs on, in a line
+    jne  .n
+    lea  rsi, [rel m_husb]
+    call sub_puts
+    mov  eax, ebx
+    xor  ecx, ecx
+    call pci_rd32
+    call ld_id
+    mov  al, 10
+    call sub_putc
+    jmp  .n
+.net:
+    inc  r12d
+    lea  rsi, [rel m_hdev]
+    call sub_puts
+    mov  eax, ebx
+    xor  ecx, ecx
+    call pci_rd32
+    mov  r14d, eax
+    call ld_id
+    lea  rsi, [rel m_hwless]
+    mov  eax, r13d
+    shr  eax, 16
+    cmp  eax, 0x0280
+    je   .k
+    lea  rsi, [rel m_hwired]
+    cmp  eax, 0x0200
+    je   .k
+    lea  rsi, [rel m_hother]
+.k: call sub_puts
+    mov  eax, r13d
+    shr  eax, 16
+    call ld_hex4
+    lea  rsi, [rel m_hrev]
+    call sub_puts
+    movzx eax, r13b
+    call ld_hex4
+    lea  rsi, [rel m_hsub]
+    call sub_puts
+    mov  eax, ebx
+    mov  ecx, 0x2C
+    call pci_rd32
+    call ld_id
+    lea  rsi, [rel m_hat]
+    call sub_puts
+    mov  eax, ebx                        ; bus and device, function
+    shr  eax, 8
+    call ld_hex4
+    lea  rsi, [rel m_hwin]
+    call sub_puts
+    xor  r15d, r15d
+.b: lea  ecx, [r15*4 + 0x10]
+    mov  eax, ebx
+    call pci_rd32
+    push rax
+    shr  eax, 16
+    call ld_hex4
+    pop  rax
+    call ld_hex4
+    mov  al, ' '
+    call sub_putc
+    inc  r15d
+    cmp  r15d, 6
+    jb   .b
+    lea  rsi, [rel m_hdrv]
+    call sub_puts
+    cmp  byte [rel l_haspk], 0
+    lea  rsi, [rel m_hnopk]
+    je   .d
+    mov  eax, r14d
+    call ld_driver
+.d: call sub_puts
+    mov  al, 10
+    call sub_putc
+.n: add  ebx, 0x100
+    cmp  ebx, 256 << 16
+    jb   .l
+    lea  rsi, [rel m_hnone]
+    test r12d, r12d
+    jz   .e
+    lea  rsi, [rel m_hend]
+.e: call sub_puts
+    jmp  ld_open.x
+
+; the computer's maker and model, from its own firmware's table (SMBIOS, types
+; 1 and 2). For this screen only; its serial numbers are never read
+ld_maker:
+    push rbx
+    push r12
+    push r13
+    mov  ebx, 0xF0000
+.f: cmp  dword [rbx], '_SM_'
+    je   .t
+    cmp  dword [rbx], '_SM3'             ; (the newer kind of anchor)
+    je   .t3
+    add  ebx, 16
+    cmp  ebx, 0x100000
+    jb   .f
+    jmp  .x
+.t: mov  r12d, [rbx + 0x18]              ; the table, and its end
+    movzx r13d, word [rbx + 0x16]
+    jmp  .t4
+.t3:cmp  dword [rbx + 0x14], 0           ; above 4 GB: not mapped here
+    jne  .x
+    mov  r12d, [rbx + 0x10]
+    mov  r13d, [rbx + 0x0C]
+.t4:add  r13, r12
+.s: lea  rax, [r12 + 8]
+    cmp  rax, r13
+    jae  .x
+    movzx eax, byte [r12 + 1]            ; the strings follow the fixed part
+    cmp  eax, 4
+    jb   .x
+    lea  rbx, [r12 + rax]
+    lea  rsi, [rel m_hpc]
+    cmp  byte [r12], 1
+    je   .p
+    lea  rsi, [rel m_hboard]
+    cmp  byte [r12], 2
+    jne  .nx
+.p: call sub_puts
+    movzx ecx, byte [r12 + 4]            ; maker
+    call .str
+    mov  al, ' '
+    call sub_putc
+    movzx ecx, byte [r12 + 5]            ; model
+    call .str
+    mov  al, 10
+    call sub_putc
+.nx:cmp  rbx, r13                        ; past the strings: two zero bytes
+    jae  .x
+    cmp  word [rbx], 0
+    lea  rbx, [rbx + 1]
+    jne  .nx
+    lea  r12, [rbx + 1]
+    jmp  .s
+.x: pop  r13
+    pop  r12
+    pop  rbx
+    ret
+.str:                                    ; string number ecx of those at rbx
+    mov  rdx, rbx
+.sn:test ecx, ecx
+    jz   .sx
+    dec  ecx
+    jz   .so
+.sz:cmp  rdx, r13
+    jae  .sx
+    inc  rdx
+    cmp  byte [rdx - 1], 0
+    jne  .sz
+    jmp  .sn
+.so:mov  ecx, 48                         ; at most, and only plain letters
+.sc:cmp  rdx, r13
+    jae  .sx
+    mov  al, [rdx]
+    cmp  al, ' '
+    jb   .sx
+    cmp  al, 126
+    ja   .sx
+    call sub_putc
+    inc  rdx
+    loop .sc
+.sx:ret
+
+ld_id:                                   ; eax = device:vendor → VVVV:DDDD
+    push rax
+    call ld_hex4
+    mov  al, ':'
+    call sub_putc
+    pop  rax
+    shr  eax, 16
+    jmp  ld_hex4
+
+; the drivers' table: 24 bytes a row, vendor and device (u16 each, device
+; 0xFFFF: any), the driver's name. eax = device:vendor → rsi = its name
+ld_driver:
+    push rbx
+    push r12
+    push r13
+    mov  ebx, eax
+    mov  r12d, [rel l_sec + 32]
+    mov  r13d, [rel l_sec + 36]
+.s: test r13d, r13d
+    jz   .no
+    lea  eax, [r12 + AP_LBA]
+    mov  ecx, 1
+    mov  edi, l_pg
+    call disk_read
+    test eax, eax
+    jnz  .no
+    inc  r12d
+    mov  ecx, 21                         ; rows a sector
+    lea  rsi, [rel l_pg]
+.r: cmp  [rsi], bx
+    jne  .nx
+    movzx eax, word [rsi + 2]
+    cmp  eax, 0xFFFF
+    je   .y
+    mov  edx, ebx
+    shr  edx, 16
+    cmp  eax, edx
+    je   .y
+.nx:add  rsi, 24
+    dec  r13d
+    jz   .no
+    loop .r
+    jmp  .s
+.no:lea  rsi, [rel m_hnodrv]
+    jmp  .x
+.y: add  rsi, 4
+.x: pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+ld_head:                                 ; the pack's first sector → CF=0 if there
+    mov  eax, AP_LBA
+    mov  ecx, 1
+    mov  edi, l_sec
+    call disk_read
+    test eax, eax
+    jnz  .no
+    mov  rax, 'RFADAPT1'
+    cmp  [rel l_sec], rax
+    jne  .no
+    clc
+    ret
+.no:stc
+    ret
+
+; ── `wifi help`: the guide, from the pack ───────────────────────────────────
+; plain text; a part starts at a line "## ". Read a sector at a time
+ld_help:
+    call ld_guide
+    jc   .none
+    add  rsi, 4
+.sp:cmp  byte [rsi], ' '
+    jne  .d
+    inc  rsi
+    jmp  .sp
+.d: xor  ebx, ebx                        ; the number, if one is given
+.g: movzx eax, byte [rsi]
+    sub  eax, '0'
+    cmp  eax, 9
+    ja   .h
+    imul ebx, ebx, 10
+    add  ebx, eax
+    cmp  ebx, 1000
+    ja   .h
+    inc  rsi
+    jmp  .g
+.h: xor  r12d, r12d                      ; parts met
+    xor  r13d, r13d                      ; where in the text
+.line:
+    mov  r14d, r13d
+    call ld_byte
+    jc   .end
+    cmp  al, '#'
+    jne  .skip
+    call ld_byte
+    cmp  al, '#'
+    jne  .skip
+    call ld_byte
+    cmp  al, ' '
+    jne  .skip
+    inc  r12d
+    test ebx, ebx
+    jnz  .one
+    lea  rsi, [rel m_ind]                ; the list: each part's own first line
+    call sub_puts
+.c: call ld_byte
+    jc   .end
+    call sub_putc
+    cmp  al, 10
+    jne  .c
+    jmp  .line
+.one:
+    cmp  r12d, ebx
+    jne  .skip
+    mov  [rel l_gpos], r14d
+    jmp  ld_page
+.skip:
+    cmp  al, 10
+    je   .line
+    call ld_byte
+    jc   .end
+    jmp  .skip
+.end:
+    lea  rsi, [rel m_hlist]
+    test ebx, ebx
+    jz   .p
+    lea  rsi, [rel m_hnopart]
+.p: call sub_puts
+    jmp  ld_open.x
+.none:
+    lea  rsi, [rel m_nopack]
+    jmp  .p
+
+ld_more:
+    call ld_guide
+    jc   ld_help.none
+    cmp  dword [rel l_gpos], 0
+    lea  rsi, [rel m_hlist]
+    je   ld_help.p
+ld_page:                                 ; 20 lines from l_gpos, to the part's end
+    mov  r13d, [rel l_gpos]
+    mov  ebx, 20
+    mov  r12d, r13d                      ; (its own heading doesn't end it)
+.line:
+    mov  r14d, r13d
+    call ld_byte
+    jc   .over
+    cmp  al, '#'
+    jne  .c
+    cmp  r14d, r12d
+    je   .c
+    call ld_byte
+    cmp  al, '#'
+    jne  .c1
+    call ld_byte
+    cmp  al, ' '
+    je   .over
+.c1:mov  r13d, r14d                      ; not a new part: from its start again
+    call ld_byte
+.c: call sub_putc
+    cmp  al, 10
+    je   .nl
+    call ld_byte
+    jnc  .c
+    jmp  .over
+.nl:dec  ebx
+    jnz  .line
+    mov  [rel l_gpos], r13d
+    lea  rsi, [rel m_hmore]
+    jmp  ld_help.p
+.over:
+    mov  dword [rel l_gpos], 0
+    lea  rsi, [rel m_hover]
+    jmp  ld_help.p
+
+ld_guide:                                ; → CF=0: the pack has a guide
+    push rsi
+    call ld_head
+    pop  rsi
+    jc   .x
+    mov  dword [rel l_glba], -1
+    cmp  dword [rel l_sec + 28], 1       ; (CF=1 if it holds none)
+.x: ret
+ld_byte:                                 ; the guide's byte r13 → al, r13 + 1; CF=1 at its end
+    cmp  r13d, [rel l_sec + 28]
+    jae  .no
+    mov  eax, r13d
+    shr  eax, 9
+    cmp  eax, [rel l_glba]
+    je   .h
+    mov  [rel l_glba], eax
+    add  eax, [rel l_sec + 24]
+    add  eax, AP_LBA
+    mov  ecx, 1
+    mov  edi, l_pg
+    push rbx
+    call disk_read
+    pop  rbx
+    test eax, eax
+    jnz  .no
+.h: mov  eax, r13d
+    and  eax, 511
+    lea  rdi, [rel l_pg]
+    mov  al, [rdi + rax]
+    inc  r13d
+    clc
+    ret
+.no:stc
     ret
 
 ld_ask:                                  ; lines typed go to the face
@@ -206,22 +612,16 @@ ld_isup:
 
 ; ── the pack: its kernel and its files into the face's RAM ──────────────────
 ; one sector at AP_LBA: "RFADAPT1", kernel bytes, files' bytes, where the
-; kernel goes, where it starts (u32 each), +64 its command line, +384 up to
+; kernel goes, where it starts, the guide's first sector (from AP_LBA) and
+; bytes, the drivers' table's first sector and rows (u32 each), +64 its command line, +384 up to
 ; ten makers: PCI vendor, first sector (from AP_LBA), bytes (u32 each). Then
 ; the kernel, the files, each maker's firmware, each from a sector of its own.
 ; Only the lent adapter's maker is read.
 ld_pack:
     lea  rsi, [rel m_read]
     call sub_puts
-    mov  eax, AP_LBA
-    mov  ecx, 1
-    mov  edi, l_sec
-    call disk_read
-    test eax, eax
-    jnz  .no
-    mov  rax, 'RFADAPT1'
-    cmp  [rel l_sec], rax
-    jne  .no
+    call ld_head
+    jc   .no
     mov  rdi, TF_GRAM                    ; its RAM starts clean
     mov  rcx, LG_RAM / 8
     xor  eax, eax
@@ -986,7 +1386,7 @@ m_prompt:  db "wifi> ",0
 m_khz:     db " tsc_early_khz=",0
 m_card:    db "[wifi] the adapter ",0
 m_card2:   db 10,0
-m_none:    db "[wifi] no such network adapter in this machine (`wifi`: wireless, `wifi wired`: wired)",10,0
+m_none:    db "[wifi] no such network adapter in this machine (`wifi`: wireless, `wifi wired`: wired; `wifi hw` lists what is here)",10,0
 m_read:    db "[wifi] reading the Linux face from the stick ",0
 m_ok:      db " here",10,0
 m_nopack:  db 10,"[wifi] no adapter pack on this stick (LBA 524288), or it can't be read",10,0
@@ -995,11 +1395,37 @@ m_wait:    db "[wifi] lent to a Linux face, stepped by rfOS. It starts now; its 
 m_again:   db "[wifi] already lent; type for it, or `quit`",10,0
 m_off:     db "[wifi] off: the adapter is rfOS's again",10,0
 m_stop:    db 10,"[wifi] the Linux face stopped:",10,0
+m_hdev:    db "[wifi] ",0
+m_husb:    db "[wifi] USB controller ",0
+m_hpc:     db "[wifi] this computer: ",0
+m_hboard:  db "[wifi] its board: ",0
+m_hwless:  db "  wireless, class ",0
+m_hwired:  db "  wired, class ",0
+m_hother:  db "  other network, class ",0
+m_hrev:    db ", revision ",0
+m_hsub:    db ", made as ",0
+m_hat:     db 10,"       at ",0
+m_hwin:    db ", windows ",0
+m_hdrv:    db 10,"       driver on this stick: ",0
+m_hnopk:   db "no adapter pack here",0
+m_hnodrv:  db "none knows it (`wifi help 9`)",0
+m_hnone:   db "[wifi] no network device on PCI. One on USB doesn't show here",10,0
+m_hend:    db "[wifi] nothing was changed. `wifi help`: the guide",10,0
+m_ind:     db "  ",0
+m_hlist:   db "`wifi help 1` reads part 1, and so on",10,0
+m_hnopart: db "the guide has no such part: `wifi help` lists them",10,0
+m_hmore:   db "-- `wifi more` for the rest --",10,0
+m_hover:   db "-- end of this part; `wifi help` lists them --",10,0
 ld_file_end:
 
     absolute LD_BASE + LD_SECTORS * 512
     alignb 64
 l_sec:     resb 512
+l_pg:      resb 512
+l_gpos:    resd 1                        ; the guide: where `wifi more` goes on
+l_glba:    resd 1
+l_haspk:   resb 1
+    alignb 8
 L_TXSZ     equ 8192
 l_bss:
 l_oldkeys: resq 1

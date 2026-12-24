@@ -14,6 +14,11 @@ layers as one flat payload. Built with `nasm` and `ld` only.
 What runs today on the H81 Pro BTC and in QEMU, newest first. Every gate, with
 what it added, is listed in [docs/VERSIONS.md](docs/VERSIONS.md).
 
+- **Online by itself, over wireless (branch rfnet).** `wifi` lends the machine's
+  own network adapter to a small Linux that rfOS steps itself (no VT-x), which
+  joins the network; `wormhole` then opens the ark's terminal. `wifi hw` lists the
+  adapters and which driver knows them, `wifi help` reads the guide from the stick.
+  What is proven, and how to add an adapter: [docs/WIRELESS.md](docs/WIRELESS.md).
 - **F12 works on real hardware (gate9j).** The faces kept a picture of each screen
   in RAM and read some of it before writing it. QEMU zeroes RAM, so tests passed
   there and the H81 crashed or hung. gate9j fixes it, and the same fix is one commit
