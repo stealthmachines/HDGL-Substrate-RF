@@ -153,6 +153,7 @@ tip is known here.
 | gate9j | 2026-12-23 | `c1655f0` |  | F12 and moire rfos on real hardware |
 | gate9k | 2026-12-23 | | | `moire templeos let`: TempleOS's ISO let be, its bytes into the L_i(z) gate as they are, every glyph shown page by page; `moire templeos both`: the stepper and the gate at the same time, 𝓛ᵢ(z) on the status row; the stepper reaches TempleOS's desktop (FCOMI flags) |
 | gate9l | 2026-12-24 | | | `moire templeos both` full size, keyboard and mouse until Scroll Lock, no page holds; the hatch answers during it |
+| gate9m | 2026-12-24 | | | `moire templeos self`: TempleOS compiles itself under the stepper while the L_i(z) gate takes its words from TempleOS's own memory |
 
 ## The repair of 23 December 2026
 
