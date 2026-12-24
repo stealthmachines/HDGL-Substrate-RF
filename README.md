@@ -4,6 +4,11 @@ One bare-metal x86-64 image built from the HDGL repos: the Router64 boot
 chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
 layers as one flat payload. Built with `nasm` and `ld` only.
 
+> **SECURITY WEAKNESS in this build: crumbs in RAM that survive a reset.** The stepper
+> writes the face's place and step count into RAM a reset keeps (`GX_CRUMB`, 0x36F80000),
+> and the hatch can read it. It is a bench aid, to be removed or narrowed to the user-only
+> eye before release. See [RELEASE-BLOCKERS.md](RELEASE-BLOCKERS.md).
+
 ## Status (2026-12-24, gate9m)
 
 What runs today on the H81 Pro BTC and in QEMU, newest first. Every gate, with
