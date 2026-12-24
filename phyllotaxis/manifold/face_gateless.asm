@@ -33,6 +33,9 @@ FB_GX       equ 3
 GX_AREA     equ 0x0B10000                ; 8 KB, above field.asm's sine table
 gx_fpu      equ GX_AREA                  ; 512: its x87/SSE state (FXSAVE layout)
 gx_bnc      equ GX_AREA + 0x200          ; 512: a copy of a memory operand
+gx_sxm      equ GX_AREA + 0x1000         ; 16: an SSE instruction's memory operand
+gx_sxm0     equ GX_AREA + 0x1010         ; 16: the same, as read
+gx_sxr      equ GX_AREA + 0x1020         ; 16: the instruction's own bytes
 gx_ft       equ GX_AREA + 0x400          ; 2 KB: VMCS fields not kept by name
 gx_trc      equ GX_AREA + 0xC00          ; 512: its last 64 steps
 gx_tro      equ GX_AREA + 0xE00          ; 64
@@ -3595,6 +3598,190 @@ gx_i_cpuid:
     call gx_len
     mov  eax, 10
     jmp  gx_exit
+; SSE and MMX (0F 10-17 28-2F 50-7F C2-C6 D0-FF, with 66 F2 F3 and REX): the
+; same instruction runs on this CPU's unit with the face's own registers in it
+; (gx_fpin: its XMM, MMX, MXCSR; its general registers but RSP), its memory
+; operand a 16-byte copy addressed RIP-relative; bytes the instruction changed
+; there go back to the face's memory. Flags from COMIS/UCOMIS go to its own.
+gx_i_sse:
+    call gx_modrm
+    mov  rax, [rel gx_rip]               ; its bytes so far, from the start
+    mov  [rel gx_tmp3], rax
+    mov  rax, [rel gx_ip0]
+    mov  [rel gx_rip], rax
+    xor  ebx, ebx
+.rb:call gx_fb
+    mov  [gx_sxr + rbx], al
+    inc  ebx
+    mov  rax, [rel gx_rip]
+    cmp  rax, [rel gx_tmp3]
+    jb   .rb
+    mov  ecx, [rel gx_op2]               ; an imm8 after it
+    cmp  cl, 0x70
+    jb   .ni
+    cmp  cl, 0x73
+    jbe  .im
+    cmp  cl, 0xC2
+    je   .im
+    cmp  cl, 0xC4
+    jb   .ni
+    cmp  cl, 0xC6
+    ja   .ni
+.im:call gx_fb
+    mov  [rel gx_sxi], al
+    mov  byte [rel gx_sxh], 1
+    jmp  .pt
+.ni:mov  byte [rel gx_sxh], 0
+.pt:lea  rdi, [rel gx_ssep]              ; the copy that runs: prefixes (not
+    xor  esi, esi                        ;   segment, not 67), 0F, the opcode
+.cp:movzx eax, byte [gx_sxr + rsi]
+    inc  esi
+    cmp  al, 0x0F
+    je   .op
+    cmp  al, 0x26
+    je   .cp
+    cmp  al, 0x2E
+    je   .cp
+    cmp  al, 0x36
+    je   .cp
+    cmp  al, 0x3E
+    je   .cp
+    cmp  al, 0x64
+    je   .cp
+    cmp  al, 0x65
+    je   .cp
+    cmp  al, 0x67
+    je   .cp
+    stosb
+    jmp  .cp
+.op:stosb
+    mov  al, [rel gx_op2]
+    stosb
+    movzx eax, byte [rel gx_mrb]
+    cmp  byte [rel gx_mod], 3
+    je   .rg
+    and  al, 0x38                        ; [rip + disp32] → gx_sxm
+    or   al, 5
+    stosb
+    lea  rdx, [rdi + 4]
+    movzx ecx, byte [rel gx_sxh]
+    add  rdx, rcx
+    mov  eax, gx_sxm
+    sub  rax, rdx
+    stosd
+    jmp  .i2
+.rg:stosb
+.i2:cmp  byte [rel gx_sxh], 0
+    je   .pd
+    mov  al, [rel gx_sxi]
+    stosb
+.pd:lea  rcx, [rel gx_ssep + 24]         ; the rest: NOPs
+.pn:cmp  rdi, rcx
+    jae  .mm
+    mov  byte [rdi], 0x90
+    inc  rdi
+    jmp  .pn
+.mm:cmp  byte [rel gx_mod], 3            ; the memory operand: 16 bytes (the
+    je   .run                            ;   second 8 only if they can be read)
+    call gx_ea
+    mov  [rel gx_tmp], rax
+    mov  cl, 8
+    call gx_rd
+    jc   gx_mfail
+    mov  [gx_sxm], rax
+    mov  [gx_sxm0], rax
+    mov  byte [rel gx_sxh], 0
+    mov  rax, [rel gx_tmp]
+    add  rax, 8
+    mov  cl, 8
+    call gx_rd
+    jnc  .m2
+    xor  eax, eax
+    mov  byte [rel gx_sxh], 1            ; (not there: never written back)
+.m2:mov  [gx_sxm + 8], rax
+    mov  [gx_sxm0 + 8], rax
+.run:
+    call gx_sxrun
+    cmp  byte [rel gx_mod], 3
+    je   .fl
+    mov  rdx, [gx_sxm]                   ; what it changed goes back
+    cmp  rdx, [gx_sxm0]
+    je   .w2
+    mov  rax, [rel gx_tmp]
+    mov  cl, 8
+    call gx_wr
+    jc   gx_mfail
+.w2:cmp  byte [rel gx_sxh], 0
+    jne  .fl
+    mov  rdx, [gx_sxm + 8]
+    cmp  rdx, [gx_sxm0 + 8]
+    je   .fl
+    mov  rax, [rel gx_tmp]
+    add  rax, 8
+    mov  cl, 8
+    call gx_wr
+    jc   gx_mfail
+.fl:mov  eax, [rel gx_op2]
+    cmp  al, 0x2E
+    je   .ff
+    cmp  al, 0x2F
+    jne  gx_go
+.ff:mov  rdx, [rel gx_sxfl]
+    call gx_mrg
+    jmp  gx_go
+
+gx_sxrun:                                ; the copy, with the face's registers in
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    call gx_fpin
+    mov  rax, [rel vx_g]
+    mov  rcx, [rel vx_g + 8]
+    mov  rdx, [rel vx_g + 16]
+    mov  rbx, [rel vx_g + 24]
+    mov  rbp, [rel vx_g + 40]
+    mov  rsi, [rel vx_g + 48]
+    mov  rdi, [rel vx_g + 56]
+    mov  r8,  [rel vx_g + 64]
+    mov  r9,  [rel vx_g + 72]
+    mov  r10, [rel vx_g + 80]
+    mov  r11, [rel vx_g + 88]
+    mov  r12, [rel vx_g + 96]
+    mov  r13, [rel vx_g + 104]
+    mov  r14, [rel vx_g + 112]
+    mov  r15, [rel vx_g + 120]
+    jmp  gx_ssep
+gx_ssep:
+    times 24 db 0x90
+    pushfq
+    pop  qword [rel gx_sxfl]
+    mov  [rel vx_g], rax
+    mov  [rel vx_g + 8], rcx
+    mov  [rel vx_g + 16], rdx
+    mov  [rel vx_g + 24], rbx
+    mov  [rel vx_g + 40], rbp
+    mov  [rel vx_g + 48], rsi
+    mov  [rel vx_g + 56], rdi
+    mov  [rel vx_g + 64], r8
+    mov  [rel vx_g + 72], r9
+    mov  [rel vx_g + 80], r10
+    mov  [rel vx_g + 88], r11
+    mov  [rel vx_g + 96], r12
+    mov  [rel vx_g + 104], r13
+    mov  [rel vx_g + 112], r14
+    mov  [rel vx_g + 120], r15
+    call gx_fpout
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbp
+    pop  rbx
+    ret
+
 ; 0F 05 SYSCALL, 0F 07 SYSRET (long mode): STAR's selectors, LSTAR's entry,
 ; FMASK's flags; RCX and R11 carry RIP and RFLAGS across
 gx_i_sysc:
@@ -4553,6 +4740,8 @@ gx_t2:
     dd gx_i_0f01 - gx_t2
   %elif o == 0x05 || o == 0x07
     dd gx_i_sysc - gx_t2
+  %elif (o >= 0x10 && o <= 0x17) || (o >= 0x28 && o <= 0x2F) || (o >= 0x50 && o <= 0x7F) || (o >= 0xC2 && o <= 0xC6) || o >= 0xD0
+    dd gx_i_sse - gx_t2
   %elif o == 0x06
     dd gx_i_clts - gx_t2
   %elif o == 0x08 || o == 0x09
@@ -5529,6 +5718,9 @@ gx_eoff:    resq 1
 gx_tmp:     resq 1
 gx_tmp2:    resq 1
 gx_tmp3:    resq 1
+gx_sxfl:    resq 1
+gx_sxi:     resb 1
+gx_sxh:     resb 1
 gx_ripadj:  resq 1
 gx_badpa:   resq 1
 gx_pferr:   resq 1
