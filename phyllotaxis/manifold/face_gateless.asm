@@ -33,9 +33,9 @@ FB_GX       equ 3
 GX_AREA     equ 0x0B10000                ; 8 KB, above field.asm's sine table
 gx_fpu      equ GX_AREA                  ; 512: its x87/SSE state (FXSAVE layout)
 gx_bnc      equ GX_AREA + 0x200          ; 512: a copy of a memory operand
-gx_sxm      equ GX_AREA + 0x1000         ; 16: an SSE instruction's memory operand
-gx_sxm0     equ GX_AREA + 0x1010         ; 16: the same, as read
-gx_sxr      equ GX_AREA + 0x1020         ; 16: the instruction's own bytes
+gx_sxm      equ GX_AREA + 0x1E00         ; 16: an SSE instruction's memory operand
+gx_sxm0     equ GX_AREA + 0x1E10         ; 16: the same, as read
+gx_sxr      equ GX_AREA + 0x1E20         ; 16: the instruction's own bytes
 gx_ft       equ GX_AREA + 0x400          ; 2 KB: VMCS fields not kept by name
 gx_trc      equ GX_AREA + 0xC00          ; 512: its last 64 steps
 gx_tro      equ GX_AREA + 0xE00          ; 64
