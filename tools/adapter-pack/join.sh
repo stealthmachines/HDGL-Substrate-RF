@@ -5,7 +5,7 @@ ask() { echo "[wifi] $*"; read -r ans; }
 cli() { wpa_cli -p /tmp/wpa -i "$IF" "$@" 2>/dev/null; }
 
 say "the Linux face is up ($(cut -d. -f1 /proc/uptime) s); finding a driver for the adapter"
-for d in /sys/bus/pci/devices/*; do
+[ -n "$HWSIM" ] || for d in /sys/bus/pci/devices/*; do
     case $(cat "$d/class") in 0x02*) modprobe "$(cat "$d/modalias")" ;; esac
 done
 IF= WL=
@@ -71,7 +71,7 @@ look() {
     done
     awk -F '\t' '{ k = ($4 ~ /EAP/) ? "company login" : ($4 ~ /PSK/) ? "key" : ($4 ~ /SAE/) ? "WPA3 only" : ($4 ~ /WEP/) ? "WEP" : "open";
         printf "  %2d  %s  (%s, %s dBm)\n", NR, $5, k, $3 }' /tmp/nets
-    [ -s /tmp/nets ] || say "none heard yet"
+    [ -s /tmp/nets ] || say "none heard yet (is the wireless switch or its Fn key off?)"
 }
 
 while :; do

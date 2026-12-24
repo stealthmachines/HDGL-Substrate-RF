@@ -24,6 +24,7 @@
 ; ════════════════════════════════════════════════════════════════════════════
 [bits 64]
 %include "wormhole_where.inc"
+%include "lend_where.inc"
     org WM_BASE
 %include "payload_syms.inc"
 %include "hw_macros.inc"
@@ -50,6 +51,20 @@ wm_open:
     mov  ecx, wm_bss_end - wm_bss
     xor  eax, eax
     rep  stosb
+    cmp  byte [ld_on], 0                 ; an adapter lent to a Linux face, and
+    je   .wire                           ;   online: over that (strands/lend.asm)
+    call [LD_BASE + LD_UP]
+    test al, al
+    jz   .wait
+    mov  byte [rel w_via], 1
+    call wm_clock
+    call wm_keys
+    jmp  .go
+.wait:
+    lea  rsi, [rel m_notyet]
+    call sub_puts
+    jmp  .x
+.wire:
     cmp  byte [ov_up], 0
     jne  .up
     call ov_init
@@ -66,6 +81,7 @@ wm_open:
     jc   .x
     call wm_gw
     jc   .x
+.go:
     ; the shell is the ark's from here: every line, and the wait for keys
     lea  rax, [rel m_prompt]
     mov  [sub_prompt], rax
@@ -565,7 +581,16 @@ wm_sum:                                  ; rsi, ecx bytes, eax = so far → ax =
 
 ; ── what comes in: one frame, if there is one ───────────────────────────────
 wm_poll:
-    call ov_rx_take
+    cmp  byte [rel w_via], 0
+    je   .w
+.v: lea  rdi, [rel w_vbuf]
+    call [LD_BASE + LD_RECV]
+    test ecx, ecx
+    jz   .x
+    lea  rsi, [rel w_vbuf]
+    call wm_answer
+    jmp  .v
+.w: call ov_rx_take
     test eax, eax
     jz   .x
     mov  ebx, OV_RXB
@@ -931,6 +956,22 @@ wm_ka:                                   ; "ARK0": the way back kept open
     lea  rsi, [rel m_ka]
     mov  ecx, 4
 wm_relay:                                ; rsi, ecx bytes → the relay
+    cmp  byte [rel w_via], 0
+    je   .w
+    push rbx                             ; through the face: address and port in
+    mov  ebx, ecx                        ;   front, then the datagram as it is
+    lea  rdi, [rel w_vbuf]
+    mov  eax, [rel w_rip]
+    stosd
+    mov  ax, [rel w_rport]
+    xchg al, ah
+    stosw
+    rep  movsb
+    lea  rsi, [rel w_vbuf]
+    lea  ecx, [rbx + 6]
+    pop  rbx
+    jmp  [LD_BASE + LD_SEND]
+.w:
     mov  eax, [rel w_rip]
     movzx edx, word [rel w_port]
     shl  edx, 16
@@ -1405,6 +1446,7 @@ m_ask:     db "[wormhole] asking the network for an address",10,0
 m_noaddr:  db "[wormhole] no address came (15 seconds). Is the cable in the router? Type wormhole to try again",10,0
 m_addr:    db "[wormhole] this machine is ",0
 m_gate:    db ", the way out is ",0
+m_notyet:  db "[wormhole] the lent adapter is not online yet: `wifi` first",10,0
 m_nogw:    db "[wormhole] the network gave an address but its way out doesn't answer",10,0
 m_key:     db "[wormhole] a key on the stick: yours",10,0
 m_nokey:   db "[wormhole] no admin key on this stick: from outside home the relay will not answer",10,0
@@ -1449,10 +1491,12 @@ w_hopm:    resb 6
 w_hopok:   resb 1
 w_dst:     resb 1
 w_first:   resb 1
+w_via:     resb 1
     alignb 8
 w_words:   resb 256
 w_in:      resb 280
 w_pkt:     resb 640
+w_vbuf:    resb 2048
 x_k:       resq 4
 x_x:       resq 4
 x_a:       resq 4                        ; a, c, d follow each other (set together)

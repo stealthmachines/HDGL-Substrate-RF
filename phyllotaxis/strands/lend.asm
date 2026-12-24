@@ -108,6 +108,7 @@ ld_open:
     call pci_rd32
     mov  ebx, eax
     movzx eax, bx
+    mov  [rel l_vend], eax
     call ld_hex4
     mov  al, ':'
     call sub_putc
@@ -205,8 +206,10 @@ ld_isup:
 
 ; ── the pack: its kernel and its files into the face's RAM ──────────────────
 ; one sector at AP_LBA: "RFADAPT1", kernel bytes, files' bytes, where the
-; kernel goes, where it starts (u32 each), +64 its command line. Then the
-; kernel, then the files, each from a sector of its own.
+; kernel goes, where it starts (u32 each), +64 its command line, +384 up to
+; ten makers: PCI vendor, first sector (from AP_LBA), bytes (u32 each). Then
+; the kernel, the files, each maker's firmware, each from a sector of its own.
+; Only the lent adapter's maker is read.
 ld_pack:
     lea  rsi, [rel m_read]
     call sub_puts
@@ -233,15 +236,53 @@ ld_pack:
     ja   .no
     call .get
     jc   .no
-    mov  ecx, [rel l_sec + 12]           ; its files, at the end of its RAM
-    cmp  ecx, LG_RAM / 2
+    mov  r8d, eax                        ; (the sector after the kernel)
+    mov  edx, [rel l_vend]               ; its maker's firmware, if any
+    lea  rsi, [rel l_sec + 384]
+    mov  ecx, 10
+.v: cmp  dword [rsi], 0
+    je   .vn
+    cmp  [rsi], edx
+    je   .vy
+    add  rsi, 12
+    loop .v
+.vn:lea  rsi, [rel l_novend]
+.vy:mov  r9d, [rsi + 4]
+    mov  r10d, [rsi + 8]
+    mov  ecx, [rel l_sec + 12]           ; its files, at the end of its RAM, the
+    mov  eax, LG_RAM / 4                 ;   firmware right after them
+    cmp  ecx, eax
     ja   .no
+    cmp  r10d, eax
+    ja   .no
+    add  ecx, 511
+    and  ecx, -512
+    lea  edx, [r10 + 511]
+    and  edx, -512
+    lea  eax, [rcx + rdx]
+    mov  [rel l_filen], eax
     mov  edi, TF_GRAM + LG_RAM
-    sub  edi, ecx
+    sub  edi, eax
     and  edi, -4096
     mov  [rel l_files], edi
-    call .get                            ; (eax: the sector after the kernel)
+    push r9
+    push r10
+    push rcx
+    mov  eax, r8d
+    call .get
+    pop  rcx
+    pop  r10
+    pop  r9
     jc   .no
+    test r10d, r10d
+    jz   .in
+    mov  edi, [rel l_files]
+    add  edi, ecx
+    lea  eax, [r9 + AP_LBA]
+    mov  ecx, r10d
+    call .get
+    jc   .no
+.in:
     lea  rsi, [rel m_ok]
     call sub_puts
     clc
@@ -408,7 +449,7 @@ ld_boot:
     mov  byte [rbx + 0x211], 1
     mov  eax, [rel l_files]
     mov  [rbx + 0x218], eax
-    mov  eax, [rel l_sec + 12]
+    mov  eax, [rel l_filen]
     mov  [rbx + 0x21C], eax
     mov  dword [rbx + 0x228], LG_CMD
     mov  byte [rbx + 0x1E8], 2           ; its RAM: two pieces
@@ -968,6 +1009,9 @@ l_look:    resq 1
 l_bar:     resd 24                       ; 6 each: as read, writable, real, size
 l_bdf:     resd 1
 l_files:   resd 1
+l_filen:   resd 1
+l_vend:    resd 1
+l_novend:  resd 3                        ; (stays zero)
 l_dot:     resd 1
 l_cmd:     resd 1
 l_oun:     resd 1
