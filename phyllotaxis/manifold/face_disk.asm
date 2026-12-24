@@ -956,6 +956,7 @@ ad_sig:                                  ; the ATA signature
     mov  byte [rel ad_lba2], 0
     mov  byte [rel ad_stat], 0x50
     mov  byte [rel ad_mode], 0
+    mov  byte [rel ad_err], 1            ; diagnostics passed
     ret
 
 ad_reset:                                ; each fresh face
