@@ -1,2 +1,2 @@
 K[1024]=t=>new Response(new Blob([Uint8Array.from(t,c=>c.charCodeAt())]).stream().pipeThrough(new DecompressionStream("deflate-raw"))).blob().then(b=>{let a=document.createElement("a");a.href=URL.createObjectURL(b);a.download=a.textContent="burn.cmd";W.append("\n",a,"\n");a.click()});
-setInterval(()=>{if(L[1024]){let n=L[1024].charCodeAt()*256+L[1024].charCodeAt(1);document.title="rfOS "+(200*L.slice(1025,3999).filter(x=>x).length/n|0)+"%"}},999)
+setInterval(()=>{if(L[1024]){let n=L[1024].charCodeAt()*256+L[1024].charCodeAt(1);document.title="rfOS "+(200*L.slice(1025,7999).filter(x=>x).length/n|0)+"%"}},999)

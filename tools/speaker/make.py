@@ -18,6 +18,7 @@ rd = lambda f: open(os.path.join(here, f)).read().strip().replace('\n', '')
 b64 = lambda b: base64.b64encode(b).decode()
 line, ear = rd('ark.html'), rd('ear.js')
 assert len(rd('ark.js')) + 46 < 2 * 768 and len(rd('save.js')) < 2 * 250
+assert 1025 + os.path.getsize(os.path.join(root, "burn.z")) / 2 < 8000
 c = zlib.compressobj(9, zlib.DEFLATED, -15)
 data = {'ear': ear, 'ark': rd('ark.js'), 'save': rd('save.js'),
         'burn': b64(open(os.path.join(root, 'burn.z'), 'rb').read()),

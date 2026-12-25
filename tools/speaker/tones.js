@@ -6,7 +6,7 @@
 //
 // Part 2 is for ear.js: 11 tones at once, each one of 16 steps of 3 bins. Together
 // they are one number, place and two letters inside a check:
-//     ((salt x 2^28 + place x 65536 + two letters) x 3497 + 1
+//     ((salt x 2^29 + place x 65536 + two letters) x 3497 + 1
 // Each says where it belongs, so a lost one is simply caught the next time round.
 const Tones = {
   letters(text, T, rate, R) {
@@ -21,7 +21,7 @@ const Tones = {
   chords(list, T, rate, R, round = 0) {
     const N = R * T | 0, x = new Float32Array(N * list.length);
     list.forEach(([p, v], i) => {
-      let n = ((i * 7 + round * 5) % 16 * 2 ** 28 + p * 65536 + v) * 3497 + 1;
+      let n = ((i * 7 + round * 5) % 8 * 2 ** 29 + p * 65536 + v) * 3497 + 1;
       for (let g = 512; g >= 32; g -= 48, n = Math.floor(n / 16)) {
         const w = 2 * Math.PI * (g + n % 16 * 3 + 1) * rate / 2048 / R;
         for (let j = 0; j < N; j++) x[i * N + j] += .05 * Math.min(1, j / 200, (N - j) / 200) * Math.cos(w * j + g * g);

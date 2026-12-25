@@ -5,7 +5,7 @@ For someone with a computer, its microphone, and no internet. Each step makes th
 | step | how it arrives | what it is |
 |---|---|---|
 | `ark.html` | read aloud from `TRANSCRIPT.txt`: 100 things to type | hears one tone a letter, and types it into itself |
-| `ear.js` | by sound, about 80 s | hears 11 tones at once; every sound says where it belongs and carries a check |
+| `ear.js` | by sound, about a minute | hears 11 tones at once; every sound says where it belongs and carries a check |
 | `ark.js` | by sound, about 2 min | the ark page: type to each other by sound |
 | `burn.cmd` | by sound, about 5 min | the small rfOS (`ember/`) and its stick writer, in one file |
 | rfOS | by sound over a cable, about 5 min | the small one hears it, writes it over itself and starts it |
@@ -36,7 +36,8 @@ Plainly:
   by itself yet.
 - rfOS as it arrives by sound is without the 80 MB Linux pack that `wifi` needs. That
   has to come on a stick.
-- Tested: real Chrome with added echo and noise, and an emulated computer hearing a
+- Tested: real Chrome with added echo and noise (heavy echo takes several rounds), one
+  browser into another through a simulated cable, and an emulated computer hearing a
   simulated cable. `burn` against pretend sticks. Not yet: a real room, a real cable, a
   real stick, or a person typing the line.
 

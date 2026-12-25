@@ -18,7 +18,7 @@ computer's headphones to its microphone or line-in with a cable. About five minu
 <script>
 /*TONES*/
 /*HURRY*/
-const D = /*DATA*/;
+const DATA = /*DATA*/;
 const $ = i => document.getElementById(i), un64 = s => atob(s), pause = s => new Promise(r => setTimeout(r, s * 1000));
 let run = 0, ctx, at = 0;
 const stop = () => { run++; at = 0; if (ctx) ctx.close(); ctx = null; $('now').textContent = 'Stopped.'; };
@@ -43,20 +43,20 @@ async function chords(list, T, rate, round, me, what) {
   return true;
 }
 $('qr').onclick = async () => {
-  const me = await start(), ark = Tones.program(D.ark), burn = Tones.block(1024, un64(D.burn));
+  const me = await start(), ark = Tones.program(DATA.ark), burn = Tones.block(1024, un64(DATA.burn));
   for (let round = 0; ; round++) {
     for (const rate of [48000, 44100]) {      // theirs is one or the other
       $('now').textContent = 'The first tones, round ' + (round + 1) + ', for ' + rate + ' Hz sound cards. Their page fills with letters, then clears.';
-      if (!await play(Tones.letters('<\/script><script>' + D.ear + '<\/script>', .2, rate, 48000), me, .3, round % 3 ? round % 2 : undefined)) return;
+      if (!await play(Tones.letters('<\/script><script>' + DATA.ear + '<\/script>', .2, rate, 48000), me, .3, round % 3 ? round % 2 : undefined)) return;
       for (let k = 0; k < 2; k++) if (!await chords(ark, .1, rate, round * 2 + k, me, 'The ark page')) return;
     }
-    for (let k = 0; k < 2; k++) if (!await chords(Tones.block(768, D.save), .1, 48000, round * 2 + k, me, 'burn')) return;
+    for (let k = 0; k < 2; k++) if (!await chords(Tones.block(768, DATA.save), .1, 48000, round * 2 + k, me, 'burn')) return;
     if (!await chords(burn, .08, 48000, round, me, 'burn')) return;
   }
 };
 $('os').onclick = async () => {
   const me = await start();
-  const core = new Uint8Array(await new Response(new Blob([Uint8Array.from(un64(D.core), c => c.charCodeAt())]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
+  const core = new Uint8Array(await new Response(new Blob([Uint8Array.from(un64(DATA.core), c => c.charCodeAt())]).stream().pipeThrough(new DecompressionStream('deflate-raw'))).arrayBuffer());
   const p = Hurry.pieces(core);
   for (let round = 1; ; round++) for (let i = 0; i < p.length; i++) {
     if (i % 10 == 0) $('now').textContent = 'The whole rfOS, round ' + round + ': ' + (i + 1) + ' of ' + p.length;
@@ -68,6 +68,6 @@ $('talk').onclick = async () => {              // this end becomes the same page
   stop();
   const a = new AudioContext(), m = await navigator.mediaDevices.getUserMedia({ audio: { echoCancellation: false } });
   window.n = a.createMediaStreamSource(m); window.f = a.createAnalyser(); window.d = new Float32Array(1024); n.connect(f);
-  (0, eval)(D.ear); L = []; (0, eval)(D.ark);
+  (0, eval)(DATA.ear); L = []; (0, eval)(DATA.ark);
 };
 </script>
