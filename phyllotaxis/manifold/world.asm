@@ -186,6 +186,14 @@ wd_line:
     call sub_word
     test eax, eax
     jnz  wd_talk
+    lea  rdi, [rel wd_w_say]             ; say and chat: the same as talk
+    call sub_word
+    test eax, eax
+    jnz  wd_talk
+    lea  rdi, [rel wd_w_chat]
+    call sub_word
+    test eax, eax
+    jnz  wd_talk
     lea  rdi, [rel wd_w_quit]
     call sub_word
     test eax, eax
@@ -483,9 +491,17 @@ wd_inv:
     lea  rsi, [rel wd_m_inv2]
     jmp  sub_puts
 
-wd_talk:                                 ; rsi = "talk <words>" → say <words>
+wd_talk:                                 ; rsi = "talk|say|chat <words>" → say <words>
     call wd_listen
-    add  rsi, 4
+.w0:cmp  byte [rsi], ' '                 ; past the word, then the spaces
+    jbe  .w1
+    inc  rsi
+    jmp  .w0
+.w1:cmp  byte [rsi], ' '
+    jne  .w2
+    inc  rsi
+    jmp  .w1
+.w2:
     lea  rdi, [rel wd_say]
     mov  dword [rdi], 'say '
     add  rdi, 4
@@ -3005,6 +3021,8 @@ wd_w_take:   db "take",0
 wd_w_inv:    db "inv",0
 wd_w_inv2:   db "inventory",0
 wd_w_talk:   db "talk",0
+wd_w_say:    db "say",0
+wd_w_chat:   db "chat",0
 wd_w_quit:   db "quit",0
 wd_w_exit:   db "exit",0
 wd_l_schema: db "sql get __schema/temple_",0
