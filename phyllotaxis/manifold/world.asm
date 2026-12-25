@@ -2721,11 +2721,20 @@ wd_visit:
     inc  ebx
     cmp  ebx, WV_N
     jb   .f
+    call hw_rdtsc                        ; a seat quiet a quarter hour is free
+    shl  rdx, 32                         ;   (its quit may never have come: the
+    or   rax, rdx                        ;   relay restarted, a wormhole dropped)
+    mov  r9, [rel wd_hour]
+    shr  r9, 2
     xor  ebx, ebx
 .e: mov  rdx, rbx
     shl  rdx, 5
     cmp  dword [WV_TAB + rdx], 0
     je   .new
+    mov  rcx, rax
+    sub  rcx, [WV_TAB + rdx + 24]
+    cmp  rcx, r9
+    ja   .new
     inc  ebx
     cmp  ebx, WV_N
     jb   .e
@@ -2746,6 +2755,10 @@ wd_visit:
     shl  r8, 5
     lea  r8, [WV_TAB + r8]               ; the visitor's row
     mov  [rel wd_vrow], r8
+    call hw_rdtsc                        ; seen now
+    shl  rdx, 32
+    or   rax, rdx
+    mov  [r8 + 24], rax
     ; this machine's player aside, the visitor's in
     lea  rdi, [rel wd_self]
     mov  al, [rel wd_z]
