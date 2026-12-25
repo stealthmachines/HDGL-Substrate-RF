@@ -99,6 +99,20 @@ se_have:
     or   ecx, 16
 .x: ret
 
+; se_scr_said: where the screen sense puts the frame
+se_scr_said:
+    cmp  qword [rel hw_vsz], 0x100000
+    jb   .t
+    lea  rsi, [rel se_m_vram]
+    call sub_puts
+    mov  rax, [rel hw_vsz]
+    shr  rax, 20
+    call sub_putdec
+    lea  rsi, [rel se_m_vram2]
+    jmp  sub_puts
+.t: lea  rsi, [rel se_m_scr]
+    jmp  sub_puts
+
 se_list:
     call se_have
     mov  ebx, ecx
@@ -116,6 +130,9 @@ se_list:
     inc  edx
     cmp  edx, 6
     jb   .l
+    lea  rsi, [rel se_m_wh]
+    call sub_puts
+    call se_scr_said
     lea  rsi, [rel se_m_foot]
     jmp  sub_puts
 
@@ -179,8 +196,7 @@ se_say:
 .s: lea  rsi, [rel se_n_scr]
     call sub_puts
     call se_scr_out
-    lea  rsi, [rel se_m_scr]
-    call sub_puts
+    call se_scr_said
     test ebx, 16
     jz   .x
     lea  rsi, [rel se_n_lit]
@@ -241,20 +257,36 @@ se_disk_in:                              ; the sector back into zd_out, opened
 .f: lea  rsi, [rel se_m_dfail]
     jmp  sub_puts
 
-; ── screen: the video memory window past the page that is shown ─────────────
+; ── screen: the card's own memory, at the far end of its biggest window ─────
+; (the census found it: a display's biggest memory window). Without one, the
+; video memory past the text page that is shown.
+; se_scr_at: → rbx = where the frame goes
+se_scr_at:
+    mov  ebx, SE_SCR
+    mov  rax, [rel hw_vsz]
+    cmp  rax, 0x100000                   ; a window of 1 MB or more
+    jb   .x
+    mov  rax, [rel hw_vwin]
+    add  rax, [rel hw_vsz]
+    sub  rax, 4096                       ; its last page
+    push rax
+    call au_map_mmio
+    pop  rbx
+.x: ret
+
 se_scr_out:
     push rbx
+    call se_scr_at
     mov  ecx, [rel say_pktlen]
-    mov  ebx, SE_SCR
     HWST 16, [rbx], cx                   ; length first
     lea  rsi, [rel rf_plain]
-    add  ebx, 2
+    add  rbx, 2
 .l: test ecx, ecx
     jz   .x
     mov  al, [rsi]
     HWST 8, [rbx], al
     inc  rsi
-    inc  ebx
+    inc  rbx
     dec  ecx
     jmp  .l
 .x: pop  rbx
@@ -266,19 +298,19 @@ se_scr_in:                               ; back into zd_out
     xor  eax, eax
     mov  ecx, ZD_BLOCK / 4
     rep  stosd
-    mov  ebx, SE_SCR
+    call se_scr_at
     HWLDZX 16, ecx, [rbx]
     cmp  ecx, ZD_BLOCK
     jbe  .c
     mov  ecx, ZD_BLOCK
-.c: add  ebx, 2
+.c: add  rbx, 2
     lea  rdi, [rel zd_out]
 .l: test ecx, ecx
     jz   .x
     HWLDZX 8, eax, [rbx]
     mov  [rdi], al
     inc  rdi
-    inc  ebx
+    inc  rbx
     dec  ecx
     jmp  .l
 .x: pop  rbx
@@ -361,6 +393,9 @@ se_m_dflt: db "in the beginning was the word",0
 se_m_lost: db "the frame did not come back whole",10,0
 se_m_left: db "left on the stick for the next reader (senses read)",10,0
 se_m_scr:  db "in the video memory past the shown page",10,0
+se_m_vram: db "in the card's own memory: the far end of its ",0
+se_m_vram2:db " MB window",10,0
+se_m_wh:   db "  the screen carries it ",0
 se_m_lit:  db "sent on the keyboard's lights",10,0
 se_m_dnone:db "no frame on the stick",10,0
 se_m_dfail:db "the disk did not answer",10,0

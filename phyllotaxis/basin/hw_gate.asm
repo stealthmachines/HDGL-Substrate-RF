@@ -305,6 +305,7 @@ hw_census:
     mov  dword [rel hw_nio], 0
     mov  dword [rel hw_ncap], 0
     mov  qword [rel hw_cells], 0
+    mov  qword [rel hw_vsz], 0
     xor  eax, eax
     cpuid                                ; leaf 0: vendor
     xor  ebx, ecx
@@ -383,6 +384,7 @@ hw_join:
     mov  r12d, eax                       ; bdf
     mov  ecx, 8                          ; class, subclass, interface, revision
     call pci_rd32
+    mov  [rel hw_cls], eax
     mov  ecx, 1
     call hw_fold
     mov  [rel hw_gfp], eax
@@ -443,6 +445,25 @@ hw_join:
     jz   .wn
     neg  edx                             ; its size (32-bit part)
     add  [rel hw_cells], rdx
+    cmp  byte [rel hw_cls + 3], 3        ; a display's biggest window: the
+    jne  .nv                             ;   screen sense's strand (its own memory)
+    cmp  rdx, [rel hw_vsz]
+    jbe  .nv
+    mov  [rel hw_vsz], rdx
+    mov  eax, [rel hw_bar]
+    and  eax, 0xFFFFFFF0
+    mov  [rel hw_vwin], rax
+    cmp  ecx, 4
+    jne  .nv
+    push rcx
+    push rdx
+    mov  eax, r12d                       ; 64-bit: its upper half
+    lea  ecx, [rbx*4 + 0x14]
+    call pci_rd32
+    mov  [rel hw_vwin + 4], eax
+    pop  rdx
+    pop  rcx
+.nv:
     cmp  ecx, 4                          ; 64-bit: the upper half is its own BAR
     jne  .fw
     inc  ebx
@@ -767,6 +788,9 @@ hw_m_face:  db "face, for its user",0
 hw_m5:      db 10,"  stick: image 0-2047, store module 2048-4095, sandbox store 4096-77831,"
             db " TempleOS ISO from 81920; the rest is unformatted, of the lattice",10,0
 
+HIRES hw_cls, 4                          ; (high bss: low memory is full)
+HIRES hw_vwin, 8                         ; a display's biggest window: where
+HIRES hw_vsz, 8                          ;   and how big (0: none)
 section .bss
 alignb 16                                ; Ω is one 16-byte pair (cores step it)
 hw_a:       resq 1
