@@ -3,15 +3,16 @@
 ; only the VGA registers every PC display answers (they are the card's own
 ; standard self, the same on Intel, NVIDIA and AMD), through the gate.
 ;
-;   picture [secs]   320x200, 256 colours: the phyllotaxis spiral (each seed
+;   picture [secs]   640x480, 16 colours: the phyllotaxis spiral (each seed
 ;                    137.5 degrees on from the last, as a sunflower's), shown
 ;                    for secs seconds (5 if none), then the text screen back
 ;                    as it was: its font, its colours and every character.
 ;                    The keyboard is never taken.
 ;
-; Plainly: digital. The card is set to its standard 256-colour picture by
+; Plainly: digital. The card is set to its standard 640x480 16-colour picture by
 ; writing its own registers (sequencer, CRT, graphics, attribute, colour
-; table); the seeds are bytes written into its memory window at 0xA0000. The
+; table): its four planes, one bit of colour each; a seed is a pixel's bit set
+; in all four at once (the card's set/reset), through its window at 0xA0000. The
 ; text mode's font (in the card's memory, plane 2), its colour table and its
 ; characters are kept first and put back after.
 ; ════════════════════════════════════════════════════════════════════════════
@@ -139,28 +140,39 @@ pi_cmd:                                  ; rsi = "picture [secs]"
     stosb
     inc  ebx
     loop .fr
-    lea  rsi, [rel pi_m13]               ; the 256-colour picture
+    lea  rsi, [rel pi_m12]               ; the 640x480 16-colour picture
     call pi_regs
-    xor  eax, eax                        ; its colours: gold through amber to
-    HWOUT 0x3C8, al                      ;   deep blue, a ramp of 256
+    xor  eax, eax                        ; its colours: black, then deep blue
+    HWOUT 0x3C8, al                      ;   through amber to gold, 16
     xor  ecx, ecx
 .pl:mov  eax, ecx
-    shr  eax, 2
+    shl  eax, 2
     HWOUT 0x3C9, al                      ; red
     mov  eax, ecx
-    shr  eax, 3
-    add  eax, 8
-    HWOUT 0x3C9, al                      ; green
-    mov  eax, 255
+    imul eax, eax, 3
+    test ecx, ecx
+    jz   .g0
+    add  eax, 10
+.g0:HWOUT 0x3C9, al                      ; green
+    mov  eax, 15
     sub  eax, ecx
-    shr  eax, 3
-    HWOUT 0x3C9, al                      ; blue
+    shl  eax, 2
+    test ecx, ecx
+    jnz  .b0
+    xor  eax, eax
+.b0:HWOUT 0x3C9, al                      ; blue
     inc  ecx
-    cmp  ecx, 256
+    cmp  ecx, 16
     jb   .pl
-    mov  ebx, 0xA0000                    ; black first
-    mov  ecx, 64000
-.cl:HWST 8, [rbx], 0
+    mov  ax, 0x0F01                      ; set/reset on all four planes
+    call pi_plane2.gc
+    xor  eax, eax                        ; black first: colour 0, every bit
+    call pi_plane2.gc
+    mov  ax, 0xFF08
+    call pi_plane2.gc
+    mov  ebx, 0xA0000
+    mov  ecx, 38400
+.cl:HWST 8, [rbx], 0xFF
     inc  ebx
     loop .cl
     mov  r13d, 1                         ; the seeds
@@ -178,29 +190,35 @@ pi_cmd:                                  ; rsi = "picture [secs]"
     fmul qword [rel pi_asp]
     fistp dword [PI_SCR + 4]             ; y
     fstp st0
-    mov  eax, [PI_SCR]
-    add  eax, 160
-    mov  edx, [PI_SCR + 4]
-    add  edx, 100
-    cmp  eax, 318
-    ja   .nx
-    cmp  edx, 198
-    ja   .nx
-    imul edx, edx, 320
-    lea  ebx, [rdx + rax + 0xA0000]
     mov  eax, r13d                       ; its colour: by how far out it is
-    shr  eax, 2
-    add  eax, 32
-    cmp  eax, 255
-    jbe  .co
-    mov  eax, 255
-.co:HWST 8, [rbx], al
-    HWST 8, [rbx + 1], al
-    HWST 8, [rbx + 320], al
-    HWST 8, [rbx + 321], al
+    imul eax, eax, 15
+    xor  edx, edx
+    mov  ecx, 2001
+    div  ecx
+    inc  eax
+    shl  eax, 8
+    call pi_plane2.gc                    ; (index 0: set/reset = the colour)
+    mov  eax, [PI_SCR]
+    add  eax, 320
+    mov  edx, [PI_SCR + 4]
+    add  edx, 240
+    cmp  eax, 638
+    ja   .nx
+    cmp  edx, 478
+    ja   .nx
+    call pi_dot
+    inc  eax
+    call pi_dot
+    inc  edx
+    call pi_dot
+    dec  eax
+    call pi_dot
 .nx:inc  r13d
-    cmp  r13d, 1000
+    cmp  r13d, 2000
     jbe  .sd
+    xor  eax, eax                        ; set/reset off again
+    mov  ax, 0x0001
+    call pi_plane2.gc
     imul ecx, r12d, 1000                 ; shown, then the text back
     call xh_delay_ms
     lea  rsi, [rel pi_m03]
@@ -233,15 +251,38 @@ pi_cmd:                                  ; rsi = "picture [secs]"
     pop  rbx
     ret
 
-pi_r:      dq 2.6
+; pi_dot: eax = x, edx = y: that pixel in the set/reset colour (its bit in
+; each plane: the bit mask picks it, a read fills the card's latches)
+pi_dot:
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    mov  ecx, eax
+    and  ecx, 7
+    imul edx, edx, 80
+    shr  eax, 3
+    lea  ebx, [rdx + rax + 0xA0000]
+    mov  eax, 0x8008
+    shr  ah, cl
+    call pi_plane2.gc
+    HWLD 8, al, [rbx]
+    HWST 8, [rbx], 0xFF
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+    ret
+
+pi_r:      dq 5.1
 pi_ga:     dq 2.399963229728653          ; 137.5077°, the golden angle
-pi_asp:    dq 0.83                       ; the screen's pixels are taller
-pi_m13:    db 0x63, 0x03,0x01,0x0F,0x00,0x0E
-           db 0x5F,0x4F,0x50,0x82,0x54,0x80,0xBF,0x1F,0x00,0x41,0x00,0x00,0x00,0x00,0x00,0x00
-           db 0x9C,0x0E,0x8F,0x28,0x40,0x96,0xB9,0xA3,0xFF
-           db 0x00,0x00,0x00,0x00,0x00,0x40,0x05,0x0F,0xFF
+pi_asp:    dq 1.0                        ; 640x480: square pixels
+pi_m12:    db 0xE3, 0x03,0x01,0x0F,0x00,0x06
+           db 0x5F,0x4F,0x50,0x82,0x54,0x80,0x0B,0x3E,0x00,0x40,0x00,0x00,0x00,0x00,0x00,0x00
+           db 0xEA,0x0C,0xDF,0x28,0x00,0xE7,0x04,0xE3,0xFF
+           db 0x00,0x00,0x00,0x00,0x00,0x00,0x05,0x0F,0xFF
            db 0x00,0x01,0x02,0x03,0x04,0x05,0x06,0x07,0x08,0x09,0x0A,0x0B,0x0C,0x0D,0x0E,0x0F
-           db 0x41,0x00,0x0F,0x00,0x00
+           db 0x01,0x00,0x0F,0x00,0x00
 pi_m03:    db 0x67, 0x03,0x00,0x03,0x00,0x02
            db 0x5F,0x4F,0x50,0x82,0x55,0x81,0xBF,0x1F,0x00,0x4F,0x0D,0x0E,0x00,0x00,0x00,0x50
            db 0x9C,0x0E,0x8F,0x28,0x1F,0x96,0xB9,0xA3,0xFF
