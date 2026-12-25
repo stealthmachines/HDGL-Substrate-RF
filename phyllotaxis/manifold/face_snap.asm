@@ -31,6 +31,19 @@ SN_IXLBA    equ TF_IX_LBA                ; the rider list (8 sectors)
 SN_R0       equ TF_ISO2_LBA              ; where riders start (2 GB)
 sn_ix       equ 0x0E468000               ; the list as read (4 KB)
 sn_ix2      equ 0x0E469000               ; the list as written (4 KB)
+sn_rv       equ 0x0E46A000               ; the rider's own words (out of low memory)
+sn_lba0     equ sn_rv                    ; the save's first sector (its header)
+sn_bytes    equ sn_rv + 4
+sn_rlba     equ sn_rv + 8                ; sn_rfind: the save's rider, if any
+sn_rend     equ sn_rv + 12
+sn_rnext    equ sn_rv + 16
+sn_rline    equ sn_rv + 24
+sn_rlast    equ sn_rv + 32
+sn_inl      equ sn_rv + 33               ; restore: pages in the save (rider) or by name
+sn_st       equ sn_rv + 64               ; the snapshot's own sponge (bk_name uses zh_st)
+sn_tag      equ sn_rv + 96
+sn_tag2     equ sn_rv + 112
+sn_name     equ sn_rv + 128
 SN_LBA      equ 115808
 SN_PAGES    equ TF_GSIZE >> 12            ; 151,552 pages of 4 KB
 SN_MAPB     equ SN_PAGES >> 3             ; 18,944 bytes
@@ -747,22 +760,10 @@ sn_map      equ 0x0E460000               ; the page map, out of low memory
                                          ;   (cleared or read before each use)
 section .bss
 alignb 8
-sn_st:      resq 4                  ; the snapshot keeps its own sponge (bk_name uses zh_st)
-sn_tag:     resb 16
-sn_tag2:    resb 16
-sn_name:    resb 16
 sn_fill:    resd 1
 sn_left:    resd 1
 sn_lba:     resd 1
 sn_bad:     resd 1
 sn_npg:     resd 1
 sn_secs:    resd 1
-sn_lba0:    resd 1                  ; the save's first sector (its header)
-sn_bytes:   resd 1
-sn_rlba:    resd 1                  ; sn_rfind: the save's rider, if any
-sn_rend:    resd 1
-sn_rnext:   resd 1
-sn_rline:   resq 1
-sn_rlast:   resb 1
-sn_inl:     resb 1                  ; restore: pages in the save (rider) or by name
 section .text
