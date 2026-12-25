@@ -30,6 +30,9 @@ TF_IX_LBA   equ 4190208                  ; the stick's ISO list: plain text, 8 s
                                          ;   LBA 2,235,392): 'moire templeos iso2'
 TF_ISO      equ 0x08000000               ; ISO node in substrate RAM (≤ 96 MB, to TF_INNK)
 TF_ISOMAX   equ 0x06000000
+TF_ISOB     equ TF_ISO + TF_ISOMAX - 0x100000   ; its last MB: a window for the rest
+TF_ISOLD    equ (TF_ISOMAX - 0x100000) / 512    ;   of a bigger ISO, read from the stick
+                                         ;   as the face asks (Windows, PBS: no cap)
 TF_GRAM     equ 0x10000000               ; the face's 512 MB (host physical)
 TF_GSIZE    equ 0x25000000               ; 592 MB: 528 for TempleOS, 64 for our OS
 TF_INNER    equ 0x21000000               ; guest: our own OS inside TempleOS (top 64 MB, kept from it)
@@ -165,14 +168,15 @@ tf_load_iso:
     cmp  dword [TF_ISO + 16*2048 + 1], 'CD00'
     jne  .none
     mov  eax, [TF_ISO + 16*2048 + 80]    ; volume space size (2048-B blocks)
-    shl  eax, 2                          ; → 512-B sectors
-    cmp  eax, TF_ISOMAX / 512
-    jbe  .ok
-    mov  eax, TF_ISOMAX / 512
-.ok:mov  [rel tf_iso_sec], eax
+    shl  eax, 2                          ; → 512-B sectors (the whole disc)
+    mov  [rel tf_iso_sec], eax
+    cmp  eax, TF_ISOMAX / 512            ; in memory: all of it, or the first
+    jbe  .ok                             ;   95 MB and the rest read as asked
+    mov  eax, TF_ISOLD
+.ok:mov  [rel tf_iso_ld], eax
     mov  r13d, 512
 .sz:
-    mov  eax, [rel tf_iso_sec]
+    mov  eax, [rel tf_iso_ld]
     sub  eax, r12d
     jbe  .end
     cmp  eax, r13d
@@ -187,6 +191,75 @@ tf_load_iso:
     pop  r13
     pop  r12
     pop  rbx
+    ret
+
+; tf_isoptr: eax = first 2048-B block, ecx = blocks → rsi = them in memory
+; (the part read at the start, or read now from the stick into the window,
+; up to 512 blocks), ecx kept. CF if past the disc or the stick refuses.
+tf_isoptr:
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rdi
+    mov  edx, [rel tf_iso_sec]
+    shr  edx, 2                          ; blocks on the disc
+    mov  ebx, eax
+    add  rbx, rcx
+    cmp  rbx, rdx
+    ja   .no
+    mov  edx, [rel tf_iso_ld]
+    shr  edx, 2                          ; blocks in memory
+    cmp  ebx, edx
+    ja   .rd
+    mov  esi, eax
+    shl  rsi, 11
+    add  rsi, TF_ISO
+    jmp  .ok
+.rd:cmp  ecx, 512                        ; the window: from the stick
+    ja   .no
+    mov  ebx, eax                        ; 512-B sectors from here
+    shl  rbx, 2
+    mov  eax, [rel tf_isolba]
+    test eax, eax
+    jnz  .lb
+    mov  eax, TF_ISO_LBA
+.lb:add  rbx, rax
+    shl  ecx, 2                          ; sectors to read, 512 at a time
+    mov  edi, TF_ISOB
+.p: mov  edx, ecx
+    cmp  edx, 512
+    jbe  .q
+    mov  edx, 512
+.q: push rcx
+    push rdx
+    mov  rax, rbx
+    mov  ecx, edx
+    call disk_read
+    pop  rdx
+    pop  rcx
+    test eax, eax
+    jnz  .no
+    add  rbx, rdx
+    mov  eax, edx
+    shl  eax, 9
+    add  edi, eax
+    sub  ecx, edx
+    jnz  .p
+    mov  esi, TF_ISOB
+.ok:pop  rdi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+    clc
+    ret
+.no:pop  rdi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+    stc
     ret
 
 ; tf_isofp: the ISO node's fingerprint, the same mix as tests/isofp.asm:
@@ -2334,8 +2407,8 @@ tf_fw:
     shr  edx, 2
     cmp  rax, rdx
     jae  .unk
-    shl  rax, 11
-    lea  rsi, [rax + TF_ISO]
+    call tf_isoptr                       ; in memory, or from the stick now
+    jc   .unk
     shl  ecx, 11
     rep  movsb
     mov  word [r13], 0
@@ -2560,7 +2633,8 @@ section .bss
 alignb 8
 tf_rsp_tmp: resq 1
 fc_n:       resd 1
-tf_iso_sec: resd 1
+tf_iso_sec: resd 1                       ; the disc's 512-B sectors
+tf_iso_ld:  resd 1                       ;   of them in memory (the rest as asked)
 tf_fp:      resq 2
 tf_sayn:    resd 1
 tf_saylen:  resd 1

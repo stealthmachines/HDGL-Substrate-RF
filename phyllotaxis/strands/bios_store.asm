@@ -34,13 +34,59 @@ bs_init:
     mov  [rel sub_sqlcall], rax
     ret
 
-; disk_read / disk_write: eax = LBA, ecx = sectors (≤ 512), rdi (read) /
+; disk_read / disk_write: rax = LBA (all 64 bits: no size limit on the disk),
+; ecx = sectors (≤ 512), rdi (read) /
 ; rsi (write) = buffer → eax = 0 ok. Each firmware call inside is one touch
 ; through the gate (ov_disk), the same as the hatch's own disk opcodes.
 disk_read:
     jmp  bs_read
 disk_write:
     jmp  bs_write
+
+; disk_read128 / disk_write128: rdx:rax = LBA, 128 bits (the golden dome's
+; width: rfOS's own sector numbers have no ceiling a drive could reach). What
+; crosses the wire to a drive is 64 bits (the BIOS's extended read, a USB
+; stick's READ(16), SATA, NVMe all carry 64), so a number past 64 bits is
+; refused here (eax = 1) and every other goes on as it is.
+disk_read128:
+    test rdx, rdx
+    jz   bs_read
+    mov  eax, 1
+    ret
+disk_write128:
+    test rdx, rdx
+    jz   bs_write
+    mov  eax, 1
+    ret
+
+; num128: rsi = decimal digits → rdx:rax (128 bits), rsi past them and one
+; space. Past 128 bits the count wraps (39 digits).
+num128:
+    push rbx
+    push rcx
+    push r8
+    xor  eax, eax
+    xor  edx, edx
+.l: movzx ecx, byte [rsi]
+    sub  ecx, '0'
+    cmp  ecx, 9
+    ja   .x
+    mov  r8, rdx                         ; rdx:rax · 10 + digit
+    mov  ebx, 10
+    mul  rbx
+    imul r8, rbx
+    add  rdx, r8
+    add  rax, rcx
+    adc  rdx, 0
+    inc  rsi
+    jmp  .l
+.x: cmp  byte [rsi], ' '
+    jne  .r
+    inc  rsi
+.r: pop  r8
+    pop  rcx
+    pop  rbx
+    ret
 
 ; bs_sql: rsi = "sql …" line. The module is read once, its vector pointed
 ; at disk_read/disk_write, then it runs the line.
@@ -210,9 +256,8 @@ bs_flush:
     xor  eax, eax
     ret
 
-bs_setup:                                ; eax = LBA, r10d = count → the request
+bs_setup:                                ; rax = LBA, r10d = count → the request
     mov  [OV_RXB + 16], rax
-    mov  dword [OV_RXB + 20], 0
     mov  [OV_RXB + 24], r10w
     movzx edx, byte [0x7FD7]             ; the drive the machine booted from
     mov  [rel ov_drive], dl

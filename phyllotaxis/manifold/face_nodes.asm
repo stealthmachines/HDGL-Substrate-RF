@@ -770,15 +770,8 @@ at_packet:
 .rd:
     lea  rsi, [rsi + 2]
     call at_be32                         ; eax = first block
-    mov  edx, [rel tf_iso_sec]
-    shr  edx, 2                          ; blocks on the disc
-    mov  r8d, eax
-    add  r8d, ecx
+    call tf_isoptr                       ; in memory, or from the stick now
     jc   at_fail
-    cmp  r8d, edx
-    ja   at_fail
-    shl  rax, 11
-    lea  rsi, [rax + TFN_ISO]
     shl  ecx, 11
     jmp  at_data
 .cap:
