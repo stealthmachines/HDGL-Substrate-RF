@@ -688,6 +688,7 @@ tf_cmd:
     add  rsi, 4
     call tf_ixfind
     jc   .x
+    sub  rsi, 4                          ;   rsi is past the name already
     jmp  .i1
 .w1i:cmp dword [rsi], 'iso2'             ; "iso2" / "iso1": which ISO the next
     je   .i2                             ;   fresh face boots (read anew)

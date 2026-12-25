@@ -63,8 +63,9 @@ if (-not $stick) { throw "No rfOS stick found (looked for its TempleOS volume at
 Write-Host "rfOS stick: $($stick.Model) $([math]::Round($stick.Size / 1GB, 1)) GB at $($stick.Path)"
 
 if (-not $Iso) {
-    $dir = Join-Path (Split-Path -Parent (Split-Path -Parent (Split-Path -Parent $here))) 'isos'
-    if (-not (Test-Path $dir)) { $dir = Join-Path (Split-Path -Parent $here) 'isos' }
+    # the isos folder: beside this tool's folder, or up to three folders above
+    $up = $here; $dir = Join-Path $here 'isos'
+    foreach ($k in 1..3) { if (-not (Test-Path $dir)) { $up = Split-Path -Parent $up; if (-not $up) { break }; $dir = Join-Path $up 'isos' } }
     $Iso = @(Get-ChildItem -Path $dir -Filter *.iso -ErrorAction SilentlyContinue | ForEach-Object FullName)
     if (-not $Iso) { throw "No .iso files given, and none in $dir" }
 }
