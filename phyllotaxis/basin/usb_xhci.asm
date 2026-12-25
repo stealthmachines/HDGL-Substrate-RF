@@ -1472,6 +1472,22 @@ xh_report:
     call xh_keys
     jmp  .x
 .mouse:
+    call ms_report
+.x: pop  rdi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+    ret
+
+; ms_report: rdi = a mouse report, USB's shape (buttons, dx, dy; down is +),
+; from any mouse: USB, or PS/2 through ps2_aux. One pointer for all of them.
+ms_report:
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rdi
     call xh_pointer                      ; one pointer over both: CF = click used
     jc   .x
     cmp  byte [rel xh_face], 0
@@ -1508,6 +1524,192 @@ xh_report:
     pop  rbx
     pop  rax
     ret
+
+; ── PS/2: the keyboard controller's second port, as every PC has it (a mouse,
+; a laptop's pad, or a USB mouse the firmware shows as PS/2). Polled, no IRQ:
+; the console's key poll hands each of its bytes here (sub_auxsink). The
+; device is asked only for the standard stream every PS/2 pointer speaks
+; (F6 defaults, F4 on): three bytes, buttons and signs, dx, dy (up is +).
+; Every touch goes through the hardware gate (hw_in_al / hw_out_al).
+ps2_wi:                                  ; wait until the controller takes a byte
+    push rcx
+    push rdx
+    mov  ecx, 100000
+.w: mov  dx, 0x64
+    call hw_in_al
+    cmp  al, 0xFF
+    je   .n
+    test al, 2
+    jz   .y
+    dec  ecx
+    jnz  .w
+.n: stc
+    jmp  .x
+.y: clc
+.x: pop  rdx
+    pop  rcx
+    ret
+ps2_wo:                                  ; wait for a byte from it → al (CF: none)
+    push rcx
+    push rdx
+    mov  ecx, 200000
+.w: mov  dx, 0x64
+    call hw_in_al
+    cmp  al, 0xFF
+    je   .n
+    test al, 1
+    jnz  .y
+    dec  ecx
+    jnz  .w
+.n: stc
+    jmp  .x
+.y: mov  dx, 0x60
+    call hw_in_al
+    clc
+.x: pop  rdx
+    pop  rcx
+    ret
+ps2_cmd:                                 ; al → the controller (0x64)
+    push rdx
+    push rax
+    call ps2_wi
+    pop  rax
+    jc   .x
+    mov  dx, 0x64
+    call hw_out_al
+    clc
+.x: pop  rdx
+    ret
+ps2_dat:                                 ; al → the data port (0x60)
+    push rdx
+    push rax
+    call ps2_wi
+    pop  rax
+    jc   .x
+    mov  dx, 0x60
+    call hw_out_al
+    clc
+.x: pop  rdx
+    ret
+ps2_aux_cmd:                             ; al → the pointer; CF unless it said FA
+    push rcx
+    mov  cl, al
+    mov  al, 0xD4
+    call ps2_cmd
+    jc   .x
+    mov  al, cl
+    call ps2_dat
+    jc   .x
+    mov  ecx, 4                          ; its answer (a stray byte or two first)
+.r: call ps2_wo
+    jc   .x
+    cmp  al, 0xFA
+    je   .ok
+    dec  ecx
+    jnz  .r
+    stc
+    jmp  .x
+.ok:clc
+.x: pop  rcx
+    ret
+
+ps2_on:
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    mov  ecx, 32                         ; what was waiting: dropped
+.f: mov  dx, 0x64
+    call hw_in_al
+    cmp  al, 0xFF
+    je   .no                             ; no controller here
+    test al, 1
+    jz   .f1
+    mov  dx, 0x60
+    call hw_in_al
+    loop .f
+.f1:mov  al, 0xA8                        ; the second port on
+    call ps2_cmd
+    jc   .no
+    mov  al, 0x20                        ; its clock on, its IRQ off (polled)
+    call ps2_cmd
+    jc   .no
+    call ps2_wo
+    jc   .no
+    and  al, ~0x22
+    mov  cl, al
+    mov  al, 0x60
+    call ps2_cmd
+    jc   .no
+    mov  al, cl
+    call ps2_dat
+    jc   .no
+    mov  al, 0xF6                        ; defaults
+    call ps2_aux_cmd
+    jc   .no
+    mov  al, 0xF4                        ; streaming on
+    call ps2_aux_cmd
+    jc   .no
+    mov  byte [rel ps2_n], 0
+    lea  rax, [rel ps2_aux]
+    mov  [rel sub_auxsink], rax
+    lea  rsi, [rel ps2_m_on]
+    call sub_puts
+.no:pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rax
+    ret
+
+; ps2_aux: al = one byte from the pointer. Three make a report.
+ps2_aux:
+    push rax
+    push rcx
+    push rdi
+    movzx ecx, byte [rel ps2_n]
+    test ecx, ecx
+    jnz  .k
+    test al, 8                           ; a first byte always has bit 3
+    jz   .x                              ;   (out of step: wait for one)
+.k: lea  rdi, [rel ps2_pk]
+    mov  [rdi + rcx], al
+    inc  ecx
+    mov  [rel ps2_n], cl
+    cmp  ecx, 3
+    jb   .x
+    mov  byte [rel ps2_n], 0
+    mov  al, [rdi]
+    test al, 0xC0                        ; overflowed: dropped
+    jnz  .x
+    lea  rdi, [rel ps2_rep]
+    and  al, 7
+    mov  [rdi], al                       ; buttons: left 1, right 2, middle 4
+    movzx eax, byte [rel ps2_pk + 1]     ; dx: 9 bits, its sign in bit 4
+    test byte [rel ps2_pk], 0x10
+    jz   .xp
+    or   eax, 0xFFFFFF00
+.xp:call .clamp
+    mov  [rdi + 1], al
+    movzx eax, byte [rel ps2_pk + 2]     ; dy: sign in bit 5; up is +, USB's
+    test byte [rel ps2_pk], 0x20         ;   down is +
+    jz   .yp
+    or   eax, 0xFFFFFF00
+.yp:neg  eax
+    call .clamp
+    mov  [rdi + 2], al
+    call ms_report
+.x: pop  rdi
+    pop  rcx
+    pop  rax
+    ret
+.clamp:
+    cmp  eax, 127
+    jle  .c1
+    mov  eax, 127
+.c1:cmp  eax, -127
+    jge  .c2
+    mov  eax, -127
+.c2:ret
 
 ; xh_pointer: rdi = mouse report. One pointer across the machine's screen:
 ; rows 0..TF_VIEW_ROWS-1 show TempleOS, the rows below are our console. A
@@ -1629,7 +1831,7 @@ xh_pointer:
     jne  .du
     cmp  eax, TF_VIEW_ROWS
     jae  .dn
-    cmp  byte [rel tf_mode], 0           ; no face kept: a click starts none
+    cmp  byte [rel vx_alive], 0          ; no face kept (running or paused):
     je   .dn                             ;   (castle law: only the user starts a face)
     call xh_draw
     call xh_undraw                       ; clicked the face's rows: go back in
@@ -2424,6 +2626,7 @@ xh_m_fail:  db "[usb] step failed, code ",0
 xh_m_gone:  db 10,"[ark epoch] the stick was pulled: this ark epoch ends.",10,0
 xh_m_sdisk: db ": the boot disk (USB storage): its sectors served by this OS from now on",10,0
 xh_m_sother:db ": USB storage, not the boot disk (left alone)",10,0
+ps2_m_on:   db "[ps2] the pointer on the keyboard controller is on (a mouse or a pad): one pointer with USB's",10,0
 xh_m_back:  db "[usb] the boot disk is not on this controller: its ports go back to the firmware",10,0
 xh_m_sfail: db ": USB storage that did not answer its setup",10,0
 xh_m_nl:    db 10,0
@@ -2447,6 +2650,9 @@ xh_cmd_i:   resd 1
 xh_evt_i:   resd 1
 xh_ndev:    resd 1
 xh_mps:     resd 1
+ps2_n:      resb 1
+ps2_pk:     resb 3
+ps2_rep:    resb 4
 xh_px:      resd 1
 xh_py:      resd 1
 xh_pcell:   resd 1

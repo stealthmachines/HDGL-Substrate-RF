@@ -129,7 +129,32 @@ wm_line:
     jmp  .l
 .ld:cmp  ecx, SAY_MAX - 24
     jbe  .ok
-    lea  rsi, [rel m_long]
+    cmp  dword [rsi], 'clau'             ; a long line to claude: in pieces, each
+    jne  .lg                             ;   "claude " and up to 190 of its words,
+    cmp  dword [rsi + 3], 'ude '         ;   one frame each, in order
+    jne  .lg
+    add  rsi, 7
+.pc:lea  rdi, [rel w_piece]
+    mov  dword [rdi], 'clau'
+    mov  dword [rdi + 3], 'ude '
+    add  rdi, 7
+    mov  ecx, 190
+.pm:lodsb
+    test al, al
+    jz   .pz
+    stosb
+    loop .pm
+    jmp  .pe
+.pz:dec  rsi
+.pe:mov  byte [rdi], 0
+    push rsi
+    lea  rsi, [rel w_piece]
+    call wm_say
+    pop  rsi
+    cmp  byte [rsi], 0
+    jne  .pc
+    jmp  .x
+.lg:lea  rsi, [rel m_long]
     call sub_puts
     jmp  .x
 .ok:call wm_say
@@ -1494,6 +1519,7 @@ w_first:   resb 1
 w_via:     resb 1
     alignb 8
 w_words:   resb 256
+w_piece:   resb 208                     ; one piece of a long line to claude
 w_in:      resb 280
 w_pkt:     resb 640
 w_vbuf:    resb 2048

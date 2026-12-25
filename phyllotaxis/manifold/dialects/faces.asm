@@ -1226,5 +1226,5 @@ alp_col:    resb 1
 alp_row:    resb 1
 alp_kbuf:   resb 16
 HIRES alp_line, 96                      ; (high bss: low memory is full)
-alp_scr:    resb FC_COLS*FC_ROWS
+HIRES alp_scr, FC_COLS*FC_ROWS                 ; (high bss: low memory is full)
 section .text

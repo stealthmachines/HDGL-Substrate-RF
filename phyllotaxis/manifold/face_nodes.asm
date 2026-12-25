@@ -1425,6 +1425,8 @@ view_cmd:
     je   fp_split
     cmp  dword [rsi], 'down'             ; F12 pressed: the time noted
     je   fp_down
+    cmp  dword [rsi], 'live'             ; Ctrl+F12: into the face, as a click
+    je   .lv
     cmp  word [rsi], 'up'                ; F12 let go: a tap or a hold
     je   fp_up
     cmp  word [rsi], 'in'                ; Shift+F12: one face inward
@@ -1453,6 +1455,12 @@ view_cmd:
 .rno:
     lea  rsi, [rel vw_m_nrf]
     jmp  sub_puts
+.lv:cmp  byte [rel vx_alive], 0          ; no face kept: a click starts none
+    jne  .lg                             ;   (castle law), nor does this
+    lea  rsi, [rel vw_m_nolive]
+    jmp  sub_puts
+.lg:lea  rsi, [rel vw_s_live]            ; what a left click on its rows types
+    jmp  sub_dispatch
 .con:
     cmp  byte [0x4F0], TF_VIEW_ROWS      ; from TempleOS: page 0 as it was
     je   .c0
@@ -1461,8 +1469,10 @@ view_cmd:
     jmp  fp_go
 
 vw_m_con:  db "[view] immutable rfOS (F12: the next face)",10,0
-vw_m_tem:  db "[view] TempleOS above, the console below (F12: immutable rfOS)",10,0
+vw_m_tem:  db "[view] TempleOS above, the console below (Ctrl+F12: go into it, as a click; F12: immutable rfOS)",10,0
 vw_m_none: db "[view] immutable rfOS; no other face is open ('moire rfos' or 'moire templeos' opens one)",10,0
+vw_m_nolive: db "[view] no face is kept to go into ('moire templeos self' starts TempleOS; F12 alone shows the mutable rfOS faces)",10,0
+vw_s_live:  db "moire templeos live",0
 vw_m_nrf:  db "[view] no such mutable rfOS ('moire rfos new' opens one)",10,0
 
 ; one status line per command; the whole report only for 'screen'

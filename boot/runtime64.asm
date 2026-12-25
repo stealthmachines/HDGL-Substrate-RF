@@ -418,6 +418,7 @@ runtime_entry:
 .kbd_shift  db 0
 .kbd_f12    db 0             ; F12 held down (its repeats dropped)
 .kbd_e0     db 0
+.kbd_ctrl   db 0             ; Ctrl held (either one)
 .kbd_poll:
     push rbx
     cmp  qword [SUB_BASE+72], 0  ; the payload reads USB keyboards itself:
@@ -427,10 +428,12 @@ runtime_entry:
     jnz  .kp_byte
 .kp_8042:
     GIN  al, 0x64, 1
+    cmp  al, 0xFF               ; claimed by a face (all ones): nothing for us
+    je   .kp_none
     test al, 0x01               ; output buffer full?
     jz   .kp_none
-    test al, 0x20               ; from the mouse: drop it
-    jnz  .kp_drop
+    test al, 0x20               ; from the mouse: to the payload's pointer
+    jnz  .kp_aux
     GIN  al, 0x60, 1
 .kp_byte:
     cmp  al, 0xE0               ; extended key follows
@@ -438,6 +441,10 @@ runtime_entry:
     cmp  byte [.kbd_e0], 0
     je   .kp_ne
     mov  byte [.kbd_e0], 0
+    cmp  al, 0x1D               ; right Ctrl
+    je   .kp_cd
+    cmp  al, 0x9D
+    je   .kp_cu
     test al, 0x80
     jnz  .kp_none
     mov  bl, 0x80
@@ -460,6 +467,10 @@ runtime_entry:
     mov  byte [.kbd_e0], 1
     jmp  .kp_none
 .kp_ne:
+    cmp  al, 0x1D               ; left Ctrl
+    je   .kp_cd
+    cmp  al, 0x9D
+    je   .kp_cu
     cmp  al, 0x2A               ; shift down
     je   .kp_sd
     cmp  al, 0x36
@@ -513,19 +524,31 @@ runtime_entry:
     cmp  byte [.kbd_f12], 0
     je   .kp_none
     mov  byte [.kbd_f12], 0
+    mov  eax, 0x87              ; Ctrl+F12: into the face on screen, as a
+    cmp  byte [.kbd_ctrl], 0    ;   left click on it does
+    jne  .kp_x
     mov  eax, 0x84              ; let go: F12
     cmp  byte [.kbd_shift], 0   ; Shift+F12: one face inward
     je   .kp_x
     inc  eax
     jmp  .kp_x
+.kp_cd:
+    mov  byte [.kbd_ctrl], 1
+    jmp  .kp_none
+.kp_cu:
+    mov  byte [.kbd_ctrl], 0
+    jmp  .kp_none
 .kp_sd:
     mov  byte [.kbd_shift], 1
     jmp  .kp_none
 .kp_su:
     mov  byte [.kbd_shift], 0
     jmp  .kp_none
-.kp_drop:
+.kp_aux:
     GIN  al, 0x60, 1
+    cmp  qword [SUB_BASE+88], 0
+    je   .kp_none
+    call [SUB_BASE+88]
 .kp_none:
     xor  eax, eax
 .kp_x:
@@ -665,8 +688,19 @@ runtime_entry:
     mov  byte [.vga_col], 0
     jmp  .vg_cur
 .vg_bs:
-    cmp  byte [.vga_col], 0
-    je   .vg_cur
+    cmp  byte [.vga_col], 0      ; at the start of a row: back to the end of the
+    jne  .vg_bd                  ;   row above (a long line folded onto this
+    movzx ecx, byte [0x4F0]      ;   one), never above the console's own rows
+    cmp  ecx, 24
+    jb   .vg_bt
+    xor  ecx, ecx
+.vg_bt:
+    cmp  [.vga_row], cl
+    jbe  .vg_cur
+    dec  byte [.vga_row]
+    mov  byte [.vga_col], 79
+    jmp  .vg_cur
+.vg_bd:
     dec  byte [.vga_col]
     jmp  .vg_cur
 .vg_lf:
@@ -1233,6 +1267,8 @@ runtime_entry:
     je   .sh_sf12
     cmp  al, 0x86
     je   .sh_f12dn
+    cmp  al, 0x87
+    je   .sh_cf12
     cmp  qword [.vga_off], 0     ; any other key: back to the live screen
     je   .sh_rk
     call .sb_live
@@ -1249,8 +1285,8 @@ runtime_entry:
     je   .sh_got
     cmp  al, 8
     je   .sh_bs
-    cmp  rcx, 255
-    jge  .sh_read
+    cmp  rcx, 1023               ; a line holds 1023 characters (a long one to
+    jge  .sh_read                ;   claude goes in several frames)
     call .com1_send
     mov  byte [rdi], al
     inc  rdi
@@ -1288,6 +1324,9 @@ runtime_entry:
     jmp  .sh_read
 .sh_sf12:                       ; Shift+F12: `view in`
     mov  qword [.sh_vp], .sh_vin_s
+    jmp  .sh_fv
+.sh_cf12:                       ; Ctrl+F12: `view live`, a left click from the keys
+    mov  qword [.sh_vp], .sh_vlive_s
     jmp  .sh_fv
 .sh_f12:                        ; F12: the payload's `view` (the next picture),
     mov  qword [.sh_vp], .sh_view_s
@@ -1328,6 +1367,7 @@ runtime_entry:
 .sh_view_s db 'view up',0
 .sh_vin_s  db 'view upin',0
 .sh_vdn_s  db 'view down',0
+.sh_vlive_s db 'view live',0
 .sh_vp     dq 0
 .sh_up:
     mov  rax, [.hist_pos]
@@ -4760,8 +4800,12 @@ HIST_N    equ 16
     shl  eax, 8
     lea  rdi, [HIST_AT + rax]
     mov  rsi, .sh_buf
-    inc  ecx
+    cmp  ecx, 255                ; a remembered line keeps its first 255
+    jbe  .ha_c
+    mov  ecx, 255
+.ha_c:
     rep  movsb
+    mov  byte [rdi], 0
     mov  rax, [.hist_w]
     inc  eax
     and  eax, HIST_N - 1
@@ -4952,7 +4996,7 @@ align 8
 .sh_cmd_b4096_s   db 'b4096',0
 .sh_cmd_xform_s   db 'xform',0
 
-.sh_buf           times 256 db 0
+.sh_buf           times 1024 db 0
 .sh_dec_buf       times 24  db 0
 
 ; Phi-seed table (from conscious ll_analog.c, verified)

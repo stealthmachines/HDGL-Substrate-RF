@@ -104,6 +104,8 @@ sub_keysrc:  dq 0                       ; +72 nonzero: keys (set-1 bytes) the pa
                                         ;     read itself (USB) → runtime console
 sub_gate:    dq 0                       ; +80 nonzero: the runtime's port touches go
                                         ;     here (the hardware gate), set after the census
+sub_auxsink: dq 0                       ; +88 nonzero: a byte from the keyboard controller's
+                                        ;     second port (any PS/2 mouse or pad) → here
 %else
 section .data
 sub_capture: dq 0
@@ -810,6 +812,7 @@ sub_boot:
     call bs_init                         ; sql on any boot disk (firmware path)
     call usb_boot                        ; the USB controller joins the lattice
                                          ;   whole: keys, mice, the boot stick
+    call ps2_on                          ; and every PS/2 mouse or pad: one pointer
     call st_boot                         ; every disk one storage transform
     call ph_identity                     ; the immutable volume as one string
     call ph_say
