@@ -4,6 +4,9 @@
 ;   wormhole     the network cable brought up (an address, the way out), then
 ;                every line typed goes to the ark relay and its answers come
 ;                back; `quit` returns to the shell
+;   send <name>  (in the wormhole) a rider on this stick into the ark's file
+;                drop, 64 bytes a frame, each answered before the next
+;                (the admin's wormhole only); dls there lists the ark's drop
 ;
 ; What travels is what ark-telnet's wormhole.c sends: "WH1", this machine's
 ; X25519 public key, then a sealed say frame, as one hdgl:// datagram to the
@@ -121,6 +124,13 @@ wm_line:
     jne  .send
 .q: cmp  byte [rsi + 4], 0
     je   .bye
+    cmp  dword [rsi], 'send'             ; send <rider>: into the ark's drop
+    jne  .send
+    cmp  byte [rsi + 4], ' '
+    jne  .send
+    add  rsi, 5
+    call wm_send
+    jmp  .x
 .send:
     xor  ecx, ecx
 .l: cmp  byte [rsi + rcx], 0
@@ -175,6 +185,221 @@ wm_line:
     lea  rsi, [rel m_bye]
     call sub_puts
     jmp  .x
+
+; ── send <name>: a rider into the ark's file drop ───────────────────────────
+WD_IX       equ 4190208                  ; the stick's rider list
+wm_send:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+.sk:cmp  byte [rsi], ' '
+    jne  .nm
+    inc  rsi
+    jmp  .sk
+.nm:mov  r12, rsi                        ; the name, r15d long
+    xor  r15d, r15d
+.nl0:
+    cmp  byte [rsi + r15], ' '
+    jbe  .nld
+    inc  r15d
+    jmp  .nl0
+.nld:
+    test r15d, r15d
+    jz   .use
+    cmp  r15d, 40
+    ja   .long
+    mov  eax, WD_IX
+    mov  ecx, 8
+    lea  rdi, [rel w_list]
+    call disk_read
+    test eax, eax
+    jnz  .fail
+    mov  byte [rel w_list + 4095], 0
+    lea  rsi, [rel w_list]
+.nl:lodsb                                ; its line "<name> <lba> <bytes>"
+    test al, al
+    jz   .nf
+    cmp  al, 10
+    jne  .nl
+    xor  ecx, ecx
+.c: cmp  ecx, r15d
+    jae  .e
+    mov  al, [r12 + rcx]
+    cmp  al, [rsi + rcx]
+    jne  .nl
+    inc  ecx
+    jmp  .c
+.e: cmp  byte [rsi + rcx], ' '
+    jne  .nl
+    lea  rsi, [rsi + rcx + 1]
+    call wm_num
+    mov  r13, rax                        ; first LBA
+    call wm_num
+    mov  r14, rax                        ; bytes
+    xor  ebx, ebx                        ; how far
+    mov  qword [rel w_dack], -1
+.ch:cmp  rbx, r14
+    jae  .done
+    test ebx, 4095
+    jnz  .hv
+    mov  rax, rbx                        ; the next 4 KB of it
+    shr  rax, 9
+    add  rax, r13
+    mov  ecx, 8
+    lea  rdi, [rel w_blk]
+    call disk_read
+    test eax, eax
+    jnz  .fail
+    test rbx, rbx
+    jz   .hv
+    mov  al, '.'                         ; a dot each 4 KB
+    call sub_putc
+.hv:lea  rdi, [rel w_piece]              ; "dput <name> <at> <hex>"
+    mov  dword [rdi], 'dput'
+    mov  byte [rdi + 4], ' '
+    add  rdi, 5
+    mov  rsi, r12
+    mov  ecx, r15d
+    rep  movsb
+    mov  byte [rdi], ' '
+    inc  rdi
+    mov  rax, rbx
+    call wm_dec
+    mov  byte [rdi], ' '
+    inc  rdi
+    mov  rcx, r14                        ; 64 bytes, or what is left
+    sub  rcx, rbx
+    cmp  rcx, 64
+    jbe  .n
+    mov  ecx, 64
+.n: mov  [rel w_sn], ecx
+    mov  esi, ebx
+    and  esi, 4095
+    lea  rsi, [rel w_blk + rsi]
+.hx:lodsb
+    mov  ah, al
+    shr  al, 4
+    call .dg
+    mov  al, ah
+    and  al, 15
+    call .dg
+    loop .hx
+    mov  byte [rdi], 0
+    mov  eax, [rel w_sn]                 ; the answer it waits for: the end
+    add  rax, rbx
+    mov  [rel w_want], rax
+    mov  dword [rel w_try], 8
+.try:
+    push rbx                             ; (the ark's answers come in through
+    push r12                             ;   wm_poll, which keeps no register)
+    push r13
+    push r14
+    push r15
+    lea  rsi, [rel w_piece]
+    call wm_say
+    call wm_now
+    add  rax, 800
+    mov  [rel w_until], rax
+.w: call wm_poll
+    mov  rax, [rel w_dack]
+    cmp  rax, [rel w_want]
+    je   .ok
+    call wm_now
+    cmp  rax, [rel w_until]
+    jb   .w
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    dec  dword [rel w_try]
+    jnz  .try
+    lea  rsi, [rel m_snoans]
+    call sub_puts
+    jmp  .x
+.ok:pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    mov  rbx, [rel w_want]
+    jmp  .ch
+.dg:add  al, '0'
+    cmp  al, '9'
+    jbe  .dp
+    add  al, 'a' - '0' - 10
+.dp:stosb
+    ret
+.done:
+    lea  rsi, [rel m_sent]
+    call sub_puts
+    mov  rax, r14
+    call sub_putdec
+    lea  rsi, [rel m_sent2]
+    call sub_puts
+    jmp  .x
+.use:
+    lea  rsi, [rel m_suse]
+    call sub_puts
+    jmp  .x
+.long:
+    lea  rsi, [rel m_slong]
+    call sub_puts
+    jmp  .x
+.nf:lea  rsi, [rel m_snf]
+    call sub_puts
+    jmp  .x
+.fail:
+    lea  rsi, [rel m_sfail]
+    call sub_puts
+.x: lea  rsi, [rel m_prompt]
+    call sub_puts
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; wm_num: rsi = digits → rax, rsi past them and one space
+wm_num:
+    xor  eax, eax
+.l: movzx edx, byte [rsi]
+    sub  edx, '0'
+    cmp  edx, 9
+    ja   .x
+    imul rax, rax, 10
+    add  rax, rdx
+    inc  rsi
+    jmp  .l
+.x: cmp  byte [rsi], ' '
+    jne  .r
+    inc  rsi
+.r: ret
+
+; wm_dec: rax → its digits at rdi (rdi past them)
+wm_dec:
+    push rbx
+    push rcx
+    push rdx
+    mov  ebx, 10
+    xor  ecx, ecx
+.d: xor  edx, edx
+    div  rbx
+    push rdx
+    inc  ecx
+    test rax, rax
+    jnz  .d
+.p: pop  rax
+    add  al, '0'
+    stosb
+    loop .p
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
 
 ; ── while the shell waits for a key: what came in, and the way kept open ────
 ; (the runtime calls this for each look at the keyboard) → al = a key or 0
@@ -897,7 +1122,21 @@ wm_answer:
     inc  rsi
     cmp  al, 10
     jne  .nl
-    cmp  byte [rel w_first], 0
+    cmp  dword [rsi], '[dro'             ; "[drop] put <name> <end>": the drop's
+    jne  .f0                             ;   answer to send, not shown
+    cmp  dword [rsi + 4], 'p] p'
+    jne  .f0
+    cmp  word [rsi + 8], 'ut'
+    jne  .f0
+    add  rsi, 11
+.f1:lodsb
+    cmp  al, ' '
+    ja   .f1
+    jb   .x
+    call wm_num
+    mov  [rel w_dack], rax
+    jmp  .x
+.f0:cmp  byte [rel w_first], 0
     jne  .p
     mov  byte [rel w_first], 1
     push rsi
@@ -1480,6 +1719,13 @@ m_open2:   db ". Type a line: look, n, s, e, w, claude <words> ... quit to leave
 m_through: db 13,"[wormhole] the relay answers: rfOS is online",10,0
 m_long:    db "[wormhole] that line is too long for one frame (203 characters at most)",10,0
 m_bye:     db "[wormhole] closed. wormhole opens it again",10,0
+m_sent:    db 10,"[drop] in the ark: ",0
+m_sent2:   db " bytes (dls lists the ark's drop)",10,0
+m_suse:    db "[drop] send <name>: one of this stick's riders (drop lists them, outside the wormhole)",10,0
+m_slong:   db "[drop] that name is too long to send (40 characters at most)",10,0
+m_snf:     db "[drop] no rider by that name on this stick",10,0
+m_sfail:   db "[drop] the stick did not answer",10,0
+m_snoans:  db 10,"[drop] the ark stopped answering (only the admin's wormhole may drop there): stopped",10,0
 wm_file_end:
 
     absolute WM_BASE + WM_SECTORS * 512
@@ -1520,6 +1766,13 @@ w_via:     resb 1
     alignb 8
 w_words:   resb 256
 w_piece:   resb 208                     ; one piece of a long line to claude
+w_dack:    resq 1                        ; send: the ark's last "put" end
+w_want:    resq 1
+w_until:   resq 1
+w_sn:      resd 1
+w_try:     resd 1
+w_list:    resb 4096                     ; send: the rider list
+w_blk:     resb 4096                     ;   and 4 KB of the rider
 w_in:      resb 280
 w_pkt:     resb 640
 w_vbuf:    resb 2048
