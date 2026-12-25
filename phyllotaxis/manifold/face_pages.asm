@@ -16,6 +16,11 @@
 ; then each face opened in it, then TempleOS if it was started there);
 ; Shift+F12 steps one level in.
 ;
+;   (the claude handle's lines, my tasks among them, come over the admin's
+;   wormhole into a face of their own, "claude tasks": one more F12 stop,
+;   opened in immutable rfOS the first time a line comes. It never takes the
+;   screen: its lines are written into its picture where it is kept.)
+;
 ; Plainly: a picture is 4,000 bytes of screen kept in RAM with its cursor,
 ; colours and prompt; F12 keeps the one leaving and puts back the next.
 ; ════════════════════════════════════════════════════════════════════════════
@@ -408,6 +413,107 @@ fp_new:
     pop  rbx
     ret
 
+; fp_tline: rsi = a line of the claude handle → its own face's picture (made
+; the first time, opened in immutable rfOS, not shown), scrolled up a row
+; when full. On screen already: printed there as any line.
+fp_tline:
+    push r8
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    mov  ebx, [rel fp_cl]
+    test ebx, ebx
+    jnz  .have
+    mov  ebx, [rel fp_n]                 ; a picture of its own
+    cmp  ebx, FP_MAX
+    jae  .x
+    inc  ebx
+    mov  [rel fp_n], ebx
+    mov  [rel fp_cl], ebx
+    mov  edx, ebx                        ; its colours: the next of the set
+    shl  rdx, 32
+    or   rdx, 'rfmu'
+    call fc_facek
+    mov  ecx, ebx
+    call fp_base
+    mov  [rdi + FP_CUR + 2], ax
+    movzx eax, al                        ; a clear screen in them
+    shl  eax, 8
+    mov  al, ' '
+    push rdi
+    mov  ecx, 2000
+    rep  stosw
+    pop  rdi
+    mov  word [rdi + FP_CUR], 0
+    mov  dword [rdi + FP_PAR], 0
+    mov  byte [rdi + FP_LAY], 0
+    lea  rax, [rdi + FP_PROMPT + 8]      ; its prompt: "claude tasks> "
+    mov  [rdi + FP_PROMPT], rax
+    push rsi
+    lea  rsi, [rel fp_s_cl]
+    lea  rdi, [rax]
+.cp:lodsb
+    stosb
+    test al, al
+    jnz  .cp
+    pop  rsi
+    lea  rax, [rel fp_seen]
+    mov  byte [rax + rbx], 1
+    push rsi
+    lea  rsi, [rel fp_m_cl]
+    call sub_puts
+    pop  rsi
+.have:
+    cmp  ebx, [rel fp_cur]               ; on screen: as any line
+    jne  .off
+    call sub_puts
+    mov  al, 10
+    call sub_putc
+    jmp  .x
+.off:
+    mov  ecx, ebx
+    call fp_base                         ; rdi = its picture
+    mov  r8, rdi
+    movzx edx, byte [r8 + FP_CUR + 1]    ; its row
+    movzx eax, byte [r8 + FP_CUR + 2]    ; its colours (in ah)
+    shl  eax, 8
+    cmp  edx, 24                         ; full: up a row
+    jb   .r
+    push rsi
+    lea  rsi, [r8 + 160]
+    mov  rdi, r8
+    mov  ecx, 24 * 80
+    rep  movsw
+    mov  al, ' '
+    mov  ecx, 80
+    rep  stosw
+    pop  rsi
+    mov  edx, 23
+.r: imul edi, edx, 160                   ; the line, up to 80 characters
+    add  rdi, r8
+    mov  ecx, 80
+.c: lodsb
+    test al, al
+    jz   .e
+    cmp  al, 10
+    je   .e
+    stosw
+    loop .c
+.e: inc  edx
+    mov  byte [r8 + FP_CUR], 0
+    mov  [r8 + FP_CUR + 1], dl
+.x: pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+    pop  r8
+    ret
+
 ; fp_dec: eax (0 … 999) as digits at rdi, rdi past them (subtraction only)
 fp_dec:
     push rcx
@@ -604,6 +710,8 @@ fp_say:
 
 fp_s_pr:   db "rfOS mutable ",0
 fp_s_imm:  db "immutable rfOS",0
+fp_s_cl:   db "claude tasks> ",0
+fp_m_cl:   db 13,"[view] claude's lines and tasks have a face of their own now (F12 reaches it)",10,0
 fp_m_fs:   db "[view] full screen: only this face's shell (hold F12: the greater shells below again)",10,0
 fp_m_split:db "[view] the greater shells kept as slivers at the bottom, immutable rfOS lowest (hold F12: full screen)",10,0
 fp_m_new:  db "[rfos] mutable rfOS ",0
@@ -620,6 +728,7 @@ fp_cur:    resd 1
 fp_lvl:    resd 1                        ; the face whose level F12 goes round
 fp_tpar:   resd 1                        ; the face TempleOS was started in
 fp_lvlnew: resd 1
+fp_cl:     resd 1                        ; the claude handle's face (0: none yet)
 fp_full:   resb 1                        ; 1: faces full screen (F12 held)
 alignb 8
 fp_t12:    resq 1                        ; when F12 went down

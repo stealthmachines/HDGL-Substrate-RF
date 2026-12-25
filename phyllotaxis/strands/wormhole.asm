@@ -1428,7 +1428,17 @@ wm_answer:
 .g9:cmp  dword [rsi + 4], 'p] n'          ; "[drop] no such file in the ark"
     jne  .g0
     mov  byte [rel w_gerr], 1
-.g0:cmp  byte [rel w_first], 0
+.g0:cmp  dword [rsi], '[cla'             ; the claude handle's lines: also into
+    jne  .g8                             ;   its own face (F12), my tasks there
+    cmp  dword [rsi + 4], 'ude]'
+    jne  .g8
+    push rsi
+    call fp_tline
+    pop  rsi
+    mov  eax, [rel fp_cl]
+    cmp  eax, [rel fp_cur]               ; on screen there: printed once already
+    je   .x
+.g8:cmp  byte [rel w_first], 0
     jne  .p
     mov  byte [rel w_first], 1
     push rsi
