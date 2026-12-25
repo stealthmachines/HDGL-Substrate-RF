@@ -22,5 +22,6 @@ section .text
 %include "blocks.asm"
 %include "senses.asm"
 %include "drop.asm"
+%include "picture.asm"
 %endif
 %endif

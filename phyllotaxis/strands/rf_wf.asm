@@ -656,10 +656,10 @@ section .bss
 alignb 8
 wf_o:      resq 1
 wf_et:     resq 1
-wf_xr:     resq WF_NB
-wf_xi:     resq WF_NB
-wf_pr:     resq WF_NB
-wf_pi:     resq WF_NB
+HIRES wf_xr, WF_NB * 8                   ; (high bss: low memory is full)
+HIRES wf_xi, WF_NB * 8
+HIRES wf_pr, WF_NB * 8
+HIRES wf_pi, WF_NB * 8
 wf_q:      resd 1
 wf_got:    resd 1
 wf_msg:    resb 8

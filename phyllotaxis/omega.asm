@@ -1167,6 +1167,13 @@ sub_dispatch:
     call se_cmd
     jmp  .done
 .fse:
+    lea  rdi, [rel c_pict]
+    call sub_word
+    test eax, eax
+    jz   .fpi
+    call pi_cmd
+    jmp  .done
+.fpi:
     lea  rdi, [rel c_drop]
     call sub_word
     test eax, eax
@@ -1468,6 +1475,7 @@ c_rf:        db "rf",0
 c_say:       db "say",0
 c_senses:    db "senses",0
 c_drop:      db "drop",0
+c_pict:      db "picture",0
 c_tunnel:    db "tunnel",0
 c_hear:      db "hear",0
 c_help:      db "help",0
@@ -1496,7 +1504,7 @@ hp_top:      db "help <branch> shows one branch:",10
              db "  moire     self, both, let...: how each runs; save, restore",10
              db "  screen    view, F12, Shift+F12, Ctrl+F12, mouse: select, copy, paste",10
              db "  disks     disk, sql, identity, drop, ls, cat, sectors, exec",10
-             db "  hardware  hw, senses, usb, cores, info, dna, nic, uart, audio, vmx",10
+             db "  hardware  hw, senses, picture, usb, cores, info, dna, nic, uart, audio, vmx",10
              db "  hatch     overlord, eye: the cable to this machine",10
              db "  lattice   omega, tick, ring, f4096, field, lattice, flash, genome, substrate",10
              db "  radio     wormhole, wifi, rf, say, hear, tunnel, zchg://, hdgl://, boot",10
@@ -1549,6 +1557,7 @@ hp_disks:    db "disks:",10
              db "  exec S               load and run sector S",10,0
 hp_hw:       db "hardware: all of it one lattice",10
              db "  senses [loop|say|read]   every device a sense; one sealed frame rides each",10
+             db "  picture [secs]           the card draws the phyllotaxis spiral, no driver",10
              db "  hw [claim|release kbd]   census, Omega, claims",10
              db "  usb [watch]              keyboards, mice, the stick",10
              db "  cores                    every core more steps of the one Omega",10
