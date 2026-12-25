@@ -1,8 +1,13 @@
-# drop-iso.ps1: put ISO files onto the rfOS stick, plugged into this PC.
+# drop-iso.ps1: the local file drop. Put files onto the rfOS stick, plugged
+# into this PC: ISOs, wifi.pack (the `wifi` Linux face), or any file at all.
 #
-#   Drop .iso files (and wifi.pack, the `wifi` Linux face) into
-#   Deploy World Computer\isos\  and run drop-iso.cmd
-#   (or: powershell -File drop-iso.ps1 [file.iso ...]).
+#   Drop files into  Deploy World Computer\isos\  and run drop-iso.cmd
+#   (or: powershell -File drop-iso.ps1 [file ...]).
+#   An .iso or .pack is named by the first word of its name (alpine-virt.iso:
+#   alpine); any other file keeps its whole name (notes.txt).
+#   -Take <name>: copy that rider off the stick into isos\taken\ (anything
+#   rfOS left there too, such as templeos.save).
+#   In rfOS (bare metal or rfos-self): drop lists them, drop <name> shows one.
 #
 # Each ISO is written whole, as it is, to the stick past 2 GB, read back and
 # compared, then given one line in the stick's ISO list: plain text at LBA
@@ -18,7 +23,7 @@
 # The stick is found by what is on it (rfOS's TempleOS volume at LBA 81920),
 # never by guessing; nothing below 2 GB is touched. Needs Administrator (raw
 # disk writes). No third-party code.
-param([string[]]$Iso, [string]$Image)   # -Image: a stick image file instead of the stick
+param([string[]]$Iso, [string]$Image, [string]$Take)   # -Image: a stick image file instead of the stick
 
 $ErrorActionPreference = 'Stop'
 if (-not $Image -and -not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')) {
@@ -67,8 +72,10 @@ if (-not $Iso) {
     # the isos folder: beside this tool's folder, or up to three folders above
     $up = $here; $dir = Join-Path $here 'isos'
     foreach ($k in 1..3) { if (-not (Test-Path $dir)) { $up = Split-Path -Parent $up; if (-not $up) { break }; $dir = Join-Path $up 'isos' } }
-    $Iso = @(Get-ChildItem -Path $dir -Include *.iso, *.pack -File -Recurse -Depth 0 -ErrorAction SilentlyContinue | ForEach-Object FullName)
-    if (-not $Iso) { throw "No .iso files given, and none in $dir" }
+    if (-not $Take) {
+        $Iso = @(Get-ChildItem -Path $dir -File -ErrorAction SilentlyContinue | ForEach-Object FullName)
+        if (-not $Iso) { throw "No files given, and none in $dir" }
+    }
 }
 
 $fs = New-Object IO.FileStream($stick.Path, 'Open', 'ReadWrite', 'ReadWrite')
@@ -88,9 +95,32 @@ try {
         if ($end -gt $next) { $next = [long]$end }
     }
 
+    if ($Take) {
+        $l = @($lines | Where-Object { $_.Split(' ')[0] -eq $Take })
+        if (-not $l) { throw "No rider '$Take' on the stick" }
+        $p = $l[0].Split(' '); $left = [long]$p[2]
+        $tdir = Join-Path (Join-Path (Split-Path -Parent $here) 'isos') 'taken'
+        New-Item -ItemType Directory -Force $tdir | Out-Null
+        $outf = Join-Path $tdir $Take
+        $o = [IO.File]::Create($outf)
+        $buf = New-Object byte[] (1MB)
+        $fs.Seek([long]$p[1] * 512, 'Begin') | Out-Null
+        while ($left -gt 0) {
+            $n = [int][math]::Min($buf.Length, [math]::Ceiling($left / 512) * 512)
+            $got = 0
+            while ($got -lt $n) { $got += $fs.Read($buf, $got, $n - $got) }
+            $use = [int][math]::Min($n, $left)
+            $o.Write($buf, 0, $use); $left -= $use
+        }
+        $o.Close()
+        Write-Host "$Take ($($p[2]) bytes) -> $outf"
+        return
+    }
+
     foreach ($f in $Iso) {
         $item = Get-Item $f
-        $name = ($item.BaseName -split '[-_ ]')[0].ToLower()
+        if ($item.Extension -in '.iso', '.pack') { $name = ($item.BaseName -split '[-_ ]')[0].ToLower() }
+        else { $name = ($item.Name -replace '\s', '_').ToLower() }
         $taken = @($lines | ForEach-Object { $_.Split(' ')[0] })
         $base = $name; $k = 2
         while ($taken -contains $name) { $name = "$base$k"; $k++ }
@@ -134,7 +164,8 @@ try {
 
         $lines.Add("$name $next $bytes")
         $next = [math]::Ceiling(($next + $sectors) / $ALIGN) * $ALIGN
-        Write-Host "  read back identical; on the H81: moire templeos iso $name self"
+        if ($item.Extension -eq '.iso') { Write-Host "  read back identical; in rfOS: moire templeos iso $name self" }
+        else { Write-Host "  read back identical; in rfOS: drop $name" }
     }
 
     $out = "ISOS on this stick: name, first LBA, bytes`n" + (($lines -join "`n") + "`n")

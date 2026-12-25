@@ -1167,6 +1167,13 @@ sub_dispatch:
     call se_cmd
     jmp  .done
 .fse:
+    lea  rdi, [rel c_drop]
+    call sub_word
+    test eax, eax
+    jz   .fdr
+    call dr_cmd
+    jmp  .done
+.fdr:
 %endif
 %endif
     lea  rdi, [rel c_say]
@@ -1460,6 +1467,7 @@ c_audio:     db "audio",0
 c_rf:        db "rf",0
 c_say:       db "say",0
 c_senses:    db "senses",0
+c_drop:      db "drop",0
 c_tunnel:    db "tunnel",0
 c_hear:      db "hear",0
 c_help:      db "help",0
@@ -1487,7 +1495,7 @@ hp_top:      db "help <branch> shows one branch:",10
              db "  faces     moire templeos ..., moire rfos ..., c64, alpine, world, face",10
              db "  moire     self, both, let...: how each runs; save, restore",10
              db "  screen    view, F12, Shift+F12, Ctrl+F12, mouse: select, copy, paste",10
-             db "  disks     disk, sql, identity, ls, cat, sectors, exec",10
+             db "  disks     disk, sql, identity, drop, ls, cat, sectors, exec",10
              db "  hardware  hw, senses, usb, cores, info, dna, nic, uart, audio, vmx",10
              db "  hatch     overlord, eye: the cable to this machine",10
              db "  lattice   omega, tick, ring, f4096, field, lattice, flash, genome, substrate",10
@@ -1535,6 +1543,7 @@ hp_disks:    db "disks:",10
              db "  disk [check N]       every disk one storage transform: USB stick, SATA",10
              db "  sql open <secret>|put|get|del|begin|end|stat|close|<SQL>   the store",10
              db "  identity             the immutable volume as one string (hdgl://omega)",10
+             db "  drop [name]          files dropped on the stick (any format): list, show",10
              db "  ls | sectors         disk layout",10
              db "  cat S                hex dump of sector S",10
              db "  exec S               load and run sector S",10,0
