@@ -19,7 +19,7 @@
 ; real adapter.
 ;
 ; Plainly: the face is Linux (its kernel and its makers' wireless drivers, on
-; the stick from LBA AP_LBA), stepped by rfOS (face_gateless.asm), no VT-x.
+; the stick: the ISO list's rider "wifi", or LBA AP_LBA), stepped by rfOS (face_gateless.asm), no VT-x.
 ; It never touches the machine itself:
 ;   - the adapter's configuration space: each access is made here. Where its
 ;     window sits is never changed; its interrupt pin stays off and rfOS looks
@@ -48,7 +48,7 @@
 %include "payload_syms.inc"
 %include "hw_macros.inc"
 
-AP_LBA      equ 524288                   ; the adapter pack on the stick (256 MB)
+AP_LBA      equ 524288                   ; where the 24 Dec road image had the pack (256 MB)
 LG_LOW      equ 0x90000                  ; in the face's first MB: what its kernel
 LG_CMD      equ LG_LOW + 0x1000          ;   is told, its command line, its first
 LG_PML4     equ LG_LOW + 0x2000          ;   page tables
@@ -354,7 +354,8 @@ ld_driver:
     mov  r13d, [rel l_sec + 36]
 .s: test r13d, r13d
     jz   .no
-    lea  eax, [r12 + AP_LBA]
+    mov  eax, [rel l_ap]
+    add  eax, r12d
     mov  ecx, 1
     mov  edi, l_pg
     call disk_read
@@ -385,8 +386,56 @@ ld_driver:
     pop  rbx
     ret
 
+; Where the pack is: a rider in the stick's ISO list (tools/drop-iso: plain
+; text at IX_LBA, lines "name first-LBA bytes"), by the name "wifi", written
+; there like any ISO, so the stick image itself doesn't carry it. A stick that
+; still has it at AP_LBA (the road image of 24 Dec) is read from there.
+IX_LBA      equ 4190208
+ld_where:
+    push rsi
+    push rcx
+    mov  dword [rel l_ap], AP_LBA
+    mov  eax, IX_LBA
+    mov  ecx, 8
+    mov  edi, l_ix
+    call disk_read
+    test eax, eax
+    jnz  .x
+    mov  byte [l_ix + 4095], 0
+    cmp  dword [l_ix], 'ISOS'
+    jne  .x
+    mov  esi, l_ix
+.l: cmp  byte [rsi], 0
+    je   .x
+    cmp  byte [rsi], 10                  ; a line starts after each newline
+    jne  .n
+    cmp  dword [rsi + 1], 'wifi'
+    jne  .n
+    cmp  byte [rsi + 5], ' '
+    jne  .n
+    add  rsi, 6
+    xor  eax, eax
+.d: movzx ecx, byte [rsi]
+    sub  ecx, '0'
+    cmp  ecx, 9
+    ja   .e
+    imul eax, eax, 10
+    add  eax, ecx
+    inc  rsi
+    jmp  .d
+.e: test eax, eax
+    jz   .x
+    mov  [rel l_ap], eax
+    jmp  .x
+.n: inc  rsi
+    jmp  .l
+.x: pop  rcx
+    pop  rsi
+    ret
+
 ld_head:                                 ; the pack's first sector → CF=0 if there
-    mov  eax, AP_LBA
+    call ld_where
+    mov  eax, [rel l_ap]
     mov  ecx, 1
     mov  edi, l_sec
     call disk_read
@@ -527,7 +576,7 @@ ld_byte:                                 ; the guide's byte r13 → al, r13 + 1;
     je   .h
     mov  [rel l_glba], eax
     add  eax, [rel l_sec + 24]
-    add  eax, AP_LBA
+    add  eax, [rel l_ap]
     mov  ecx, 1
     mov  edi, l_pg
     push rbx
@@ -629,7 +678,8 @@ ld_pack:
     rep  stosq
     mov  edi, [rel l_sec + 16]           ; the kernel
     mov  ecx, [rel l_sec + 8]
-    mov  eax, AP_LBA + 1
+    mov  eax, [rel l_ap]
+    inc  eax
     cmp  edi, TF_GRAM + 0x100000
     jb   .no
     lea  edx, [rdi + rcx]
@@ -679,7 +729,8 @@ ld_pack:
     jz   .in
     mov  edi, [rel l_files]
     add  edi, ecx
-    lea  eax, [r9 + AP_LBA]
+    mov  eax, [rel l_ap]
+    add  eax, r9d
     mov  ecx, r10d
     call .get
     jc   .no
@@ -1499,7 +1550,7 @@ m_card2:   db 10,0
 m_none:    db "[wifi] no such network adapter in this machine (`wifi`: wireless, `wifi wired`: wired; `wifi hw` lists what is here)",10,0
 m_read:    db "[wifi] reading the Linux face from the stick ",0
 m_ok:      db " here",10,0
-m_nopack:  db 10,"[wifi] no adapter pack on this stick (LBA 524288), or it can't be read",10,0
+m_nopack:  db 10,"[wifi] no wifi pack on this stick: add wifi.pack with drop-iso",10,0
 m_nowin:   db "[wifi] the firmware left this adapter without a usable window",10,0
 m_wait:    db "[wifi] lent to a Linux face, stepped by rfOS. It starts now; its first question takes a minute or a few. `quit` stops it",10,0
 m_again:   db "[wifi] already lent; type for it, or `quit`",10,0
@@ -1535,6 +1586,9 @@ l_pg:      resb 512
 l_gpos:    resd 1                        ; the guide: where `wifi more` goes on
 l_glba:    resd 1
 l_haspk:   resb 1
+    alignb 4
+l_ap:      resd 1                        ; where the pack starts (ld_where)
+l_ix:      resb 4096                     ; the stick's ISO list
     alignb 8
 L_TXSZ     equ 8192
 l_bss:

@@ -1,6 +1,7 @@
 # drop-iso.ps1: put ISO files onto the rfOS stick, plugged into this PC.
 #
-#   Drop .iso files into  Deploy World Computer\isos\  and run drop-iso.cmd
+#   Drop .iso files (and wifi.pack, the `wifi` Linux face) into
+#   Deploy World Computer\isos\  and run drop-iso.cmd
 #   (or: powershell -File drop-iso.ps1 [file.iso ...]).
 #
 # Each ISO is written whole, as it is, to the stick past 2 GB, read back and
@@ -66,7 +67,7 @@ if (-not $Iso) {
     # the isos folder: beside this tool's folder, or up to three folders above
     $up = $here; $dir = Join-Path $here 'isos'
     foreach ($k in 1..3) { if (-not (Test-Path $dir)) { $up = Split-Path -Parent $up; if (-not $up) { break }; $dir = Join-Path $up 'isos' } }
-    $Iso = @(Get-ChildItem -Path $dir -Filter *.iso -ErrorAction SilentlyContinue | ForEach-Object FullName)
+    $Iso = @(Get-ChildItem -Path $dir -Include *.iso, *.pack -File -Recurse -Depth 0 -ErrorAction SilentlyContinue | ForEach-Object FullName)
     if (-not $Iso) { throw "No .iso files given, and none in $dir" }
 }
 
