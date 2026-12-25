@@ -13,6 +13,7 @@
 DR_IX       equ 4190208                  ; the rider list (8 sectors)
 DR_BUF      equ 0x0E470000               ; the list (4 KB, out of low memory)
 DR_PG       equ 0x0E471000               ; a rider's first 4 KB
+dr_hi       equ 0x0E472000               ; its first LBA's upper 64 bits
 
 section .text
 
@@ -34,6 +35,7 @@ dr_cmd:                                  ; rsi = "drop ..."
     test eax, eax
     jnz  .fail
     mov  byte [DR_BUF + 4095], 0
+    mov  qword [rel dr_hi], 0
     cmp  dword [DR_BUF], 'ISOS'
     jne  .none
     cmp  byte [r12], ' '
@@ -68,14 +70,16 @@ dr_cmd:                                  ; rsi = "drop ..."
 .e: cmp  byte [rbx], ' '
     jne  .nl
     lea  rsi, [rbx + 1]
-    call dr_num
-    mov  r13, rax                        ; first LBA
-    call dr_num
+    call num128                          ; first LBA, 128 bits
+    mov  r13, rax
+    mov  [rel dr_hi], rdx
+    call num128
     mov  r14, rax                        ; bytes
-    mov  eax, r13d
+    mov  rax, r13
+    mov  rdx, [rel dr_hi]
     mov  ecx, 8
     mov  edi, DR_PG
-    call disk_read
+    call disk_read128
     test eax, eax
     jnz  .fail
     lea  rsi, [rel dr_m_sz]
@@ -163,28 +167,15 @@ dr_cmd:                                  ; rsi = "drop ..."
     jmp  .x
 .fail:
     lea  rsi, [rel dr_m_fail]
-    call sub_puts
+    cmp  qword [rel dr_hi], 0
+    je   .fp
+    lea  rsi, [rel dr_m_far]
+.fp:call sub_puts
 .x: pop  r14
     pop  r13
     pop  r12
     pop  rbx
     ret
-
-; dr_num: rsi = digits → rax, rsi past them and one space
-dr_num:
-    xor  eax, eax
-.l: movzx edx, byte [rsi]
-    sub  edx, '0'
-    cmp  edx, 9
-    ja   .x
-    imul rax, rax, 10
-    add  rax, rdx
-    inc  rsi
-    jmp  .l
-.x: cmp  byte [rsi], ' '
-    jne  .r
-    inc  rsi
-.r: ret
 
 ; dr_hex: al → two hex digits
 dr_hex:
@@ -206,3 +197,4 @@ dr_m_at:   db " bytes, from LBA ",0
 dr_m_nf:   db "[drop] no rider by that name (drop lists them)",10,0
 dr_m_none: db "[drop] nothing dropped on this stick yet",10,0
 dr_m_fail: db "[drop] the stick did not answer",10,0
+dr_m_far:  db "[drop] that place is past 64 bits: rfOS counts 128, but no drive can be asked past 64",10,0

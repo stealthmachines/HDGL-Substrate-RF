@@ -243,8 +243,9 @@ wm_send:
 .e: cmp  byte [rsi + rcx], ' '
     jne  .nl
     lea  rsi, [rsi + rcx + 1]
-    call wm_num
-    mov  r13, rax                        ; first LBA
+    call num128                          ; first LBA, 128 bits
+    mov  r13, rax
+    mov  [rel w_lhi], rdx
     call wm_num
     mov  r14, rax                        ; bytes
     xor  ebx, ebx                        ; how far
@@ -255,10 +256,12 @@ wm_send:
     jnz  .hv
     mov  rax, rbx                        ; the next 4 KB of it
     shr  rax, 9
+    mov  rdx, [rel w_lhi]
     add  rax, r13
+    adc  rdx, 0
     mov  ecx, 8
     lea  rdi, [rel w_blk]
-    call disk_read
+    call disk_read128
     test eax, eax
     jnz  .fail
     test rbx, rbx
@@ -2075,6 +2078,7 @@ w_via:     resb 1
 w_words:   resb 256
 w_piece:   resb 208                     ; one piece of a long line to claude
 w_dack:    resq 1                        ; send: the ark's last "put" end
+w_lhi:     resq 1                        ;   the rider's LBA, upper 64 bits
 w_want:    resq 1
 w_until:   resq 1
 w_sn:      resd 1
