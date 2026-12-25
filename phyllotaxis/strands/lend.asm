@@ -6,6 +6,11 @@
 ;                lists the networks, asks which one and its key, joins
 ;   wifi wired   the same with a wired adapter rfOS has no words for
 ;   wifi off     the adapter comes back
+;   wifi wired lite   the light Alpine: Alpine virt's own kernel and, of its
+;                drivers, the kinds Josef listed (network, keyboard, mouse,
+;                touchpad, USB, sound, SCSI, serial): the rider "alpinelite"
+;                (tools/adapter-pack/alpinelite.sh). Virt has no wireless
+;                drivers, so with it this is wired only
 ;   wifi hw      the computer's model, its USB controllers, and every network
 ;                device: its ids, its windows, and which driver on this stick
 ;                knows it. Changes nothing
@@ -71,6 +76,18 @@ ld_open:
     push r14
     push r15
     push rbp
+    mov  byte [rel l_lite], 0            ; "lite" anywhere on the line: the
+    push rsi                             ;   light Alpine pack
+.lt:cmp  byte [rsi], 0
+    je   .ltx
+    cmp  dword [rsi], 'lite'
+    je   .lty
+    inc  rsi
+    jmp  .lt
+.lty:
+    mov  byte [rel l_lite], 1
+.ltx:
+    pop  rsi
 .sp:cmp  byte [rsi], ' '
     jne  .w
     inc  rsi
@@ -395,7 +412,10 @@ ld_where:
     push rsi
     push rcx
     mov  dword [rel l_ap], AP_LBA
-    mov  eax, IX_LBA
+    cmp  byte [rel l_lite], 0
+    je   .rd
+    mov  dword [rel l_ap], 0             ; (the light one has no old place)
+.rd:mov  eax, IX_LBA
     mov  ecx, 8
     mov  edi, l_ix
     call disk_read
@@ -409,11 +429,23 @@ ld_where:
     je   .x
     cmp  byte [rsi], 10                  ; a line starts after each newline
     jne  .n
+    cmp  byte [rel l_lite], 0
+    jne  .al
     cmp  dword [rsi + 1], 'wifi'
     jne  .n
     cmp  byte [rsi + 5], ' '
     jne  .n
     add  rsi, 6
+    jmp  .num
+.al:mov  rax, 'alpineli'
+    cmp  [rsi + 1], rax
+    jne  .n
+    cmp  word [rsi + 9], 'te'
+    jne  .n
+    cmp  byte [rsi + 11], ' '
+    jne  .n
+    add  rsi, 12
+.num:
     xor  eax, eax
 .d: movzx ecx, byte [rsi]
     sub  ecx, '0'
@@ -1588,6 +1620,7 @@ l_glba:    resd 1
 l_haspk:   resb 1
     alignb 4
 l_ap:      resd 1                        ; where the pack starts (ld_where)
+l_lite:    resb 1                        ; 1: the light Alpine pack
 l_ix:      resb 4096                     ; the stick's ISO list
     alignb 8
 L_TXSZ     equ 8192
