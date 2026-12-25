@@ -14,7 +14,7 @@
 ; good one; every byte is folded with phimix(K_64) and checked on restore. Its
 ; C: is not in the snapshot: C: is the HDGL-SQL table temple_<name>, flushed
 ; before the save and read back after the restore (so `sql open` first).
-;   LBA 115808          header: 'ZRSNAP02', Sigma_Omega, sizes, tag, page count
+;   LBA 115808          header: 'ZRSNAP03', Sigma_Omega, sizes, tag, page count
 ;   LBA 115809 ...      state, pages 0x0CB0000, page map, then one 16-byte
 ;                       NAME per kept page: the pages themselves live once
 ;                       in the block store (strands/blocks.asm), so saving
@@ -26,6 +26,7 @@ SN_BUF      equ 0x0D00000                 ; staging, 256 KB (the rf capture area
 SN_BUFSEC   equ 512
 SN_VXB      equ 0x0CB0000                 ; face window, EPT, VMXON, VMCS, TSS, GDT, x87, APIC, HPET pages
 SN_VXLEN    equ 0x20000
+SN_GXLEN    equ 0x2000                   ; GX_AREA: the stepped face's record
 
 section .text
 
@@ -202,6 +203,12 @@ sn_save:
     mov  esi, SN_VXB
     mov  ecx, SN_VXLEN
     call sn_w
+    mov  esi, GX_AREA                    ; a stepped face (gateless, both, self):
+    mov  ecx, SN_GXLEN                   ;   its record and x87/SSE state, and the
+    call sn_w                            ;   faces' high bss, so it carries on
+    mov  esi, MF_HIB                     ;   where it was, compiled already
+    mov  ecx, MF_HIL
+    call sn_w
 %ifdef SN_TEST
     mov  rax, [rel ph_k64]               ; test build: two pages with a pattern
     mov  [TF_GRAM], rax
@@ -268,7 +275,7 @@ sn_save:
     xor  eax, eax
     mov  ecx, 128
     rep  stosd
-    mov  rax, 'ZRSNAP02'
+    mov  rax, 'ZRSNAP03'
     mov  [SN_BUF], rax
     mov  eax, [rel bk_new]
     mov  [SN_BUF + 52], eax
@@ -336,7 +343,7 @@ sn_restore:
     call disk_read
     test eax, eax
     jnz  .bad
-    mov  rax, 'ZRSNAP02'
+    mov  rax, 'ZRSNAP03'
     cmp  [SN_BUF], rax
     jne  .none
     call bk_open
@@ -379,6 +386,12 @@ sn_restore:
     call sn_r
     mov  edi, SN_HOLD + 0x40000
     mov  ecx, SN_VXLEN
+    call sn_r
+    mov  edi, GX_AREA                    ; face-only state, read in place: a torn
+    mov  ecx, SN_GXLEN                   ;   restore leaves no face running anyway
+    call sn_r
+    mov  edi, MF_HIB
+    mov  ecx, MF_HIL
     call sn_r
     lea  rdi, [rel sn_map]
     mov  ecx, SN_MAPB

@@ -8,6 +8,9 @@
 section .bss
 alignb 16
 mf_snap0:
+%ifdef HDGL_METAL
+%assign MF_HI0 HI_NEXT                   ; the faces' part of high bss starts here
+%endif
 section .text
 %include "face_operator.asm"
 %include "faces.asm"
@@ -26,6 +29,10 @@ section .text
 section .bss
 alignb 16
 mf_snap1:
+%ifdef HDGL_METAL
+MF_HIB      equ MF_HI0                   ; the faces' high bss (their state that low
+MF_HIL      equ HI_NEXT - MF_HI0         ;   memory had no room for): saved with them
+%endif
 %ifdef HDGL_METAL
 %ifndef NO_OVERLORD
 section .text

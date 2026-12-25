@@ -1469,7 +1469,8 @@ c_game:      db "game",0
     align 8, db 0
 hp_tab:      dq hp_n_faces, hp_faces, hp_n_disks, hp_disks, hp_n_hw, hp_hw
              dq hp_n_hatch, hp_hatch, hp_n_lat, hp_lat, hp_n_radio, hp_radio
-             dq hp_n_keys, hp_keys, hp_n_con, hp_con, hp_n_games, hp_games, 0, 0
+             dq hp_n_keys, hp_keys, hp_n_con, hp_con, hp_n_games, hp_games
+             dq hp_n_scr, hp_scr, 0, 0
 hp_n_faces:  db "faces",0
 hp_n_disks:  db "disks",0
 hp_n_hw:     db "hardware",0
@@ -1479,44 +1480,54 @@ hp_n_radio:  db "radio",0
 hp_n_keys:   db "keys",0
 hp_n_con:    db "console",0
 hp_n_games:  db "games",0
+hp_n_scr:    db "screen",0
 hp_unk:      db "no such branch",10,0
 hp_top:      db "help <branch> shows one branch:",10
-             db "  faces     moire templeos ..., moire rfos ..., view (F12), c64, alpine, world, face",10
+             db "  faces     moire templeos ..., moire rfos ..., c64, alpine, world, face",10
+             db "  screen    view, F12, Shift+F12, Ctrl+F12, mouse: select, copy, paste",10
              db "  disks     disk, sql, identity, ls, cat, sectors, exec",10
              db "  hardware  hw, senses, usb, cores, info, dna, nic, uart, audio, vmx",10
-             db "  hatch     overlord: the cable to this machine",10
+             db "  hatch     overlord, eye: the cable to this machine",10
              db "  lattice   omega, tick, ring, f4096, field, lattice, flash, genome, substrate",10
-             db "  radio     wifi, wormhole (online), rf, say, hear, tunnel, zchg://, hdgl://, boot",10
+             db "  radio     wormhole, wifi, rf, say, hear, tunnel, zchg://, hdgl://, boot",10
              db "  keys      seal, unseal, attest, cap, advance",10
-             db "  console   reboot, halt, cls, history, arrows, PgUp/PgDn, F12",10
+             db "  console   reboot, halt, cls, history, arrows, PgUp/PgDn, Backspace",10
              db "  games     nik (Ninja Nik); game is the same word",10,0
 hp_faces:    db "faces: other operating systems, each a moire of the lattice",10
-             db "  moire templeos [N]            run TempleOS N rounds (it is kept between lines)",10
-             db "  moire templeos new            start it over",10
-             db "  moire templeos type <text>    type to it, then run 600 rounds",10
-             db "  moire templeos screen         its screen and what it is doing",10
-             db "  moire templeos live           this keyboard and mouse are its; Scroll Lock gives them back",10
-             db "  moire templeos off            the whole screen back to the console",10
-             db "  moire templeos save|restore   the session to the stick, and back after a reboot",10
-             db "  moire templeos disk [check|trace [clear]|last|box|reset]   its C: in HDGL-SQL",10
-             db "  moire templeos inner <cmd>    this OS inside TempleOS runs cmd",10
-             db "  moire rfos [N]                rfOS (this OS) as a face, N rounds; booted from its own C: (temple_rfos)",10
-             db "  moire rfos new                reboot it; its C: and everything it wrote stay",10
-             db "  moire rfos image              this OS's current boot image onto its C:, then reboot it",10
+             db "  moire templeos [N]          run TempleOS N rounds (kept between lines)",10
+             db "  moire templeos new          start it over",10
+             db "  moire templeos boot         a fresh one from its own C: (not the CD)",10
+             db "  moire templeos isos|iso <name>|iso1|iso2   the ISO a fresh one boots",10
+             db "  moire templeos gateless     a fresh one stepped by this OS (no VT-x)",10
+             db "  moire templeos both|self    gateless, the gate beside it (self: its memory)",10
+             db "  moire templeos type <text>  type to it, then run 600 rounds",10
+             db "  moire templeos screen       its screen and what it is doing",10
+             db "  moire templeos live         keys and mouse are its; Scroll Lock: back",10
+             db "  moire templeos off          the whole screen back to the console",10
+             db "  moire templeos save|restore the session to the stick; back after a reboot",10
+             db "  moire templeos disk [check|trace [clear]|last|box|reset]  C: in HDGL-SQL",10
+             db "  moire templeos inner <cmd>  this OS inside TempleOS runs cmd",10
+             db "  moire rfos [N]|new|image    this OS as a face, from its own C:",10
              db "  moire rfos screen|type|live|off   as for TempleOS",10
-             db "  view [console|templeos|rfos]  which picture the screen shows; F12 = the next one",10
-             db "  c64 | alpine                  enter that face (exit leaves)",10
-             db "  world                         places and their private faces (n s e w look map get inv talk)",10
-             db "  face [settle]                 face status / settle to the LOCK edge",10,0
+             db "  c64 | alpine                enter that face (exit leaves)",10
+             db "  world                       places and faces (n s e w look map get inv talk)",10
+             db "  face [settle]               face status / settle to the LOCK edge",10,0
+hp_scr:      db "screen: one picture at a time, the console or a face",10
+             db "  view [console|templeos|rfos|split]   which picture; no word: the next",10
+             db "  F12               the next picture (view)",10
+             db "  Shift+F12         one face inward",10
+             db "  Ctrl+F12          into the face on screen (as a click on it)",10
+             db "  mouse, left       a face's rows: into it; drag: select; twice: a word",10
+             db "  mouse, right      once: copy the selection; twice: paste",10,0
 hp_disks:    db "disks:",10
              db "  disk [check N]       every disk one storage transform: USB stick, SATA",10
-             db "  sql open <secret>|put|get|del|begin|end|stat|close|<SQL>   the HDGL-SQL store",10
+             db "  sql open <secret>|put|get|del|begin|end|stat|close|<SQL>   the store",10
              db "  identity             the immutable volume as one string (hdgl://omega)",10
              db "  ls | sectors         disk layout",10
              db "  cat S                hex dump of sector S",10
              db "  exec S               load and run sector S",10,0
 hp_hw:       db "hardware: all of it one lattice",10
-             db "  senses [loop|say|read]   every device a sense; the same sealed frame rides each",10
+             db "  senses [loop|say|read]   every device a sense; one sealed frame rides each",10
              db "  hw [claim|release kbd]   census, Omega, claims",10
              db "  usb [watch]              keyboards, mice, the stick",10
              db "  cores                    every core more steps of the one Omega",10
@@ -1528,7 +1539,9 @@ hp_hatch:    db "hatch: Overlord, the cable to this machine (EtherType 0x88B5)",
              db "  overlord                 open it (any local key closes it)",10
              db "  overlord last            what it was doing at the last reset",10
              db "  overlord disk            the disk path it uses, tested here",10
-             db "  overlord seal <secret>   only frames tagged with the secret obeyed (seal off opens it)",10,0
+             db "  overlord write           the cable may write memory and disk too",10
+             db "  overlord seal <secret>   only frames with the secret obeyed (seal off)",10
+             db "  eye open|close|show      the eye's hatch (0x88B6), this keyboard only",10,0
 hp_lat:      db "lattice:",10
              db "  omega [N] | tick | dn | aphase | ps | uptime | wave | phi",10
              db "  strand N | glyph N S | tree | b4096 N | xform N",10
@@ -1537,26 +1550,30 @@ hp_lat:      db "lattice:",10
              db "  substrate                all layer checks",10
              db "  reset                    run the boot sequence again",10,0
 hp_radio:    db "radio and names:",10
-             db "  rf cal|send|get|loop|regs                 the ladder modem (rf help)",10
+             db "  wormhole                         online: every line to the ark (quit)",10
+             db "  wifi [wired|off|hw]              a real adapter lent to a Linux face",10
+             db "  wifi help [N] | wifi more        the wireless guide, a part at a time",10
+             db "  rf cal|send|get|loop|regs        the ladder modem (rf help)",10
              db "  say <words> | say key <secret> | say loop <words> | hear [secs] [mic]",10
-             db "  tunnel serve [n] | tunnel name <name> <value> | tunnel mic | tunnel loop <url>",10
+             db "  tunnel serve [n]|name <name> <value>|mic|loop <url>",10
              db "  zchg://<name> | hdgl://genome|lattice|field|ring|flash|omega",10
-             db "  boot [N]                                  phi-bridge, then chainload drive N",10,0
+             db "  boot [N]                         phi-bridge, then chainload drive N",10,0
 hp_keys:     db "keys:",10
              db "  seal <msg> | unseal <hex>       seal (AEAD) / open (constant time)",10
-             db "  attest | cap <name> | advance   PCR chain step | capability token | entropy ratchet",10,0
+             db "  attest | cap <name> | advance   PCR chain step | capability | ratchet",10,0
 hp_games:    db "games: played on this console's screen and keyboard",10
              db "  games  (or game)                 the list",10
-             db "  games nik [name1 [name2]]        Ninja Nik: two fighters, one keyboard, best of 3",10
+             db "  games nik [name1 [name2]]   Ninja Nik: two fighters, one keyboard, best of 3",10
              db "      Nik (left):   guard A F, march S, punch Q R, kick Z V, clinch D",10
              db "      NoNo (right): guard J ;, march L, punch U P, kick N /, clinch K",10
-             db "      pump the guard to block punches, march to check kicks; in a clinch pump both",10
-             db "      arms to push the other down. M sound, Space a new match, Esc leaves",10,0
+             db "      pump the guard to block punches, march to check kicks; in a clinch",10
+             db "      pump both arms to push the other down. M sound, Space: again, Esc",10,0
 hp_con:      db "console:",10
              db "  reboot | halt | cls | history",10
              db "  arrow up/down     recall commands",10
              db "  PgUp/PgDn         scroll back",10
-             db "  F12               the next picture: the console, then each face with a screen",10,0
+             db "  Backspace         at a row's start, back onto the row above (a folded line)",10
+             db "  F12 and the mouse: help screen",10,0
 %ifdef HDGL_INNER
 section .data
 inner_init:  db 0
