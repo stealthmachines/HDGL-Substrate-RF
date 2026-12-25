@@ -20,9 +20,13 @@
 ; rider list (plain text at LBA 4190208, the list drop-iso keeps), by the name
 ; templeos.save, and it carries everything in itself, its pages included, so
 ; it can be copied to another stick or opened by rfos-self as it is:
-;   its first sector     header: 'ZRSNAP04', Sigma_Omega, sizes, tag, page count
+;   its first sector     header: 'ZRSNAP05', Sigma_Omega, sizes, tag, page count
 ;   then                 state, pages 0x0CB0000, the stepped face's record and
-;                        the faces' high bss, page map, then each kept page
+;                        the faces' high bss, page map, then each kept page,
+;                        folded by Josef's fold26 (Analog-Prime's hdgl_fold26:
+;                        delta, then RLE with escape 0xFF; lossless): a dword
+;                        (bytes, way: 0 as it is, 1 RLE, 2 delta + RLE), then
+;                        those bytes, padded to a dword
 ; A compile made on bare metal is restored in Windows (rfos-self) and back.
 ; The list's line is written last; until then the old line, and the old save,
 ; stand. A stick saved before riders (ZRSNAP03 at LBA 115808, its pages in the
@@ -32,6 +36,8 @@ SN_R0       equ TF_ISO2_LBA              ; where riders start (2 GB)
 sn_ix       equ 0x0E468000               ; the list as read (4 KB)
 sn_ix2      equ 0x0E469000               ; the list as written (4 KB)
 sn_rv       equ 0x0E46A000               ; the rider's own words (out of low memory)
+sn_dl       equ 0x0E46B000               ; fold26: a page's deltas (4 KB)
+sn_pk       equ 0x0E46C000               ; fold26: a page folded (up to 12 KB)
 sn_lba0     equ sn_rv                    ; the save's first sector (its header)
 sn_bytes    equ sn_rv + 4
 sn_rlba     equ sn_rv + 8                ; sn_rfind: the save's rider, if any
@@ -44,6 +50,7 @@ sn_st       equ sn_rv + 64               ; the snapshot's own sponge (bk_name us
 sn_tag      equ sn_rv + 96
 sn_tag2     equ sn_rv + 112
 sn_name     equ sn_rv + 128
+sn_fhd      equ sn_rv + 144              ; fold26: a page's dword (bytes, way)
 SN_LBA      equ 115808
 SN_PAGES    equ TF_GSIZE >> 12            ; 151,552 pages of 4 KB
 SN_MAPB     equ SN_PAGES >> 3             ; 18,944 bytes
@@ -379,6 +386,210 @@ sn_dec:
     pop  rbx
     ret
 
+; ── fold26, a page at a time ────────────────────────────────────────────────
+; sn_rle: rsi = 4096 bytes → sn_pk, eax = bytes (more than 4096: not worth it)
+sn_rle:
+    push rbx
+    push rcx
+    push rdx
+    push rdi
+    push rsi
+    mov  edi, sn_pk
+    xor  ecx, ecx                        ; at
+.l: cmp  ecx, 4096
+    jae  .x
+    mov  al, [rsi + rcx]
+    mov  edx, 1                          ; its run
+.r: lea  ebx, [rcx + rdx]
+    cmp  ebx, 4096
+    jae  .rd
+    cmp  edx, 255
+    jae  .rd
+    cmp  [rsi + rbx], al
+    jne  .rd
+    inc  edx
+    jmp  .r
+.rd:cmp  edx, 3
+    jb   .lit
+    mov  byte [rdi], 0xFF                ; ESC, the byte, how many
+    mov  [rdi + 1], al
+    mov  [rdi + 2], dl
+    add  rdi, 3
+    add  ecx, edx
+    jmp  .c
+.lit:
+    cmp  al, 0xFF                        ; a lone 0xFF: ESC FF 01
+    jne  .one
+    mov  word [rdi], 0xFFFF
+    mov  byte [rdi + 2], 1
+    add  rdi, 3
+    jmp  .n
+.one:
+    mov  [rdi], al
+    inc  rdi
+.n: inc  ecx
+.c: lea  eax, [rdi - sn_pk]
+    cmp  eax, 4096
+    jbe  .l
+.x: lea  eax, [rdi - sn_pk]
+    pop  rsi
+    pop  rdi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
+; sn_fold: rsi = a page → the stream: the better of as it is, RLE, delta + RLE
+sn_fold:
+    push rbx
+    push rcx
+    push rdi
+    push r12
+    mov  r12, rsi
+    call sn_rle                          ; RLE alone
+    mov  ebx, eax
+    mov  edi, sn_dl                      ; the deltas
+    mov  al, [r12]
+    mov  [rdi], al
+    mov  ecx, 1
+.d: mov  al, [r12 + rcx]
+    sub  al, [r12 + rcx - 1]
+    mov  [rdi + rcx], al
+    inc  ecx
+    cmp  ecx, 4096
+    jb   .d
+    cmp  ebx, 4096                       ; RLE alone is kept in sn_pk if it won;
+    jbe  .k1                             ;   else try the deltas
+    mov  esi, sn_dl
+    call sn_rle
+    cmp  eax, 4096
+    ja   .raw
+    mov  ebx, eax
+    mov  ecx, 2
+    jmp  .out
+.k1:mov  esi, sn_dl                      ; both fit: keep the smaller
+    push rbx
+    mov  edi, sn_pk + 0x1800             ;   (RLE alone moved aside first)
+    mov  esi, sn_pk
+    mov  ecx, ebx
+    rep  movsb
+    mov  esi, sn_dl
+    call sn_rle
+    pop  rbx
+    cmp  eax, ebx
+    jae  .rl
+    mov  ebx, eax
+    mov  ecx, 2
+    jmp  .out
+.rl:mov  esi, sn_pk + 0x1800
+    mov  edi, sn_pk
+    mov  ecx, ebx
+    rep  movsb
+    mov  ecx, 1
+    jmp  .out
+.raw:
+    mov  rsi, r12
+    mov  edi, sn_pk
+    mov  ecx, 1024
+    rep  movsd
+    mov  ebx, 4096
+    xor  ecx, ecx
+.out:
+    shl  ecx, 16                         ; the dword: bytes, way
+    or   ecx, ebx
+    mov  [rel sn_fhd], ecx
+    lea  rsi, [rel sn_fhd]
+    mov  ecx, 4
+    call sn_w
+    lea  ecx, [rbx + 3]                  ; the bytes, padded to a dword
+    and  ecx, -4
+    mov  edi, sn_pk
+    add  edi, ebx
+    mov  dword [rdi], 0
+    mov  esi, sn_pk
+    call sn_w
+    pop  r12
+    pop  rdi
+    pop  rcx
+    pop  rbx
+    ret
+
+; sn_unfold: rdi = the page ← the stream; CF if it doesn't make 4096 bytes
+sn_unfold:
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push rdi
+    lea  rdi, [rel sn_fhd]
+    mov  ecx, 4
+    call sn_r
+    pop  rdi
+    mov  ebx, [rel sn_fhd]
+    movzx edx, bx                        ; bytes
+    shr  ebx, 16                         ; way
+    cmp  edx, 4096
+    ja   .bad
+    test ebx, ebx
+    jnz  .f
+    mov  ecx, 4096                       ; as it is
+    call sn_r
+    jmp  .ok
+.f: push rdi
+    mov  edi, sn_pk
+    lea  ecx, [rdx + 3]
+    and  ecx, -4
+    call sn_r
+    pop  rdi
+    mov  esi, sn_pk                      ; RLE back
+    lea  r8, [rsi + rdx]
+    xor  ecx, ecx                        ; bytes out
+.u: cmp  rsi, r8
+    jae  .ue
+    lodsb
+    cmp  al, 0xFF
+    jne  .put
+    lodsb                                ; ESC: the byte, how many
+    mov  ah, al
+    lodsb
+    movzx edx, al
+    mov  al, ah
+.rp:test edx, edx
+    jz   .u
+    cmp  ecx, 4096
+    jae  .bad
+    mov  [rdi + rcx], al
+    inc  ecx
+    dec  edx
+    jmp  .rp
+.put:
+    cmp  ecx, 4096
+    jae  .bad
+    mov  [rdi + rcx], al
+    inc  ecx
+    jmp  .u
+.ue:cmp  ecx, 4096
+    jne  .bad
+    cmp  ebx, 2                          ; delta back: a running sum
+    jne  .ok
+    mov  ecx, 1
+.ds:mov  al, [rdi + rcx - 1]
+    add  [rdi + rcx], al
+    inc  ecx
+    cmp  ecx, 4096
+    jb   .ds
+.ok:clc
+    jmp  .x
+.bad:
+    stc
+.x: pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
 ; ── moire templeos save ─────────────────────────────────────────────────────
 sn_save:
     push rbx
@@ -477,11 +688,10 @@ sn_save:
     jae  .pd
     bt   [rel sn_map], ebx
     jnc  .pn
-    mov  esi, ebx                        ; the page itself, in the rider
+    mov  esi, ebx                        ; the page itself, folded, in the rider
     shl  rsi, 12
     add  rsi, TF_GRAM
-    mov  ecx, 4096
-    call sn_w
+    call sn_fold
     OVTICK
 .pn:inc  ebx
     jmp  .p
@@ -501,7 +711,7 @@ sn_save:
     xor  eax, eax
     mov  ecx, 128
     rep  stosd
-    mov  rax, 'ZRSNAP04'
+    mov  rax, 'ZRSNAP05'
     mov  [SN_BUF], rax
     lea  rsi, [rel ph_sigma]
     mov  edi, SN_BUF + 8
@@ -572,7 +782,7 @@ sn_restore:
     test eax, eax
     jnz  .bad
     mov  byte [rel sn_inl], 1
-    mov  rax, 'ZRSNAP04'
+    mov  rax, 'ZRSNAP05'
     cmp  [SN_BUF], rax
     je   .fmt
     mov  byte [rel sn_inl], 0
@@ -644,10 +854,11 @@ sn_restore:
     xor  eax, eax
     rep  stosq
     jmp  .pn
-.rd:cmp  byte [rel sn_inl], 0           ; in the rider: the page itself
+.rd:cmp  byte [rel sn_inl], 0           ; in the rider: the page, folded
     je   .rdn
-    mov  ecx, 4096
-    call sn_r
+    call sn_unfold
+    jnc  .pn
+    or   dword [rel sn_bad], 1
     jmp  .pn
 .rdn:push rdi                            ; its name from the save, the block
     lea  rdi, [rel sn_name]              ;   from the store, checked by name

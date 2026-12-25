@@ -707,13 +707,13 @@ fs_t_line_up: db "PRINT 3+4"
 fs_t_seven:  db " 7 "
 fs_t_host:   db "[lattice] Hostname: phi4096-"
 
+HIRES face_alp, FN_SIZE                  ; (high bss: low memory is full)
 section .bss
 alignb 8
 fs_cur:      resq 1
 fs_bound:    resd 1
 alignb 64
 face_c64:    resb FN_SIZE
-face_alp:    resb FN_SIZE
 %ifndef HDGL_METAL
 alignb 4096
 fs_c64_space: resb 65536
