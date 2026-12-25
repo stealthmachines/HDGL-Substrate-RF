@@ -14,11 +14,23 @@
 ; good one; every byte is folded with phimix(K_64) and checked on restore. Its
 ; C: is not in the snapshot: C: is the HDGL-SQL table temple_<name>, flushed
 ; before the save and read back after the restore (so `sql open` first).
-;   LBA 115808          header: 'ZRSNAP03', Sigma_Omega, sizes, tag, page count
-;   LBA 115809 ...      state, pages 0x0CB0000, page map, then one 16-byte
-;                       NAME per kept page: the pages themselves live once
-;                       in the block store (strands/blocks.asm), so saving
-;                       the same session twice costs only the list
+;
+; The save is a rider (Josef: "the reboot-survive moire compile is also a
+; rider"): it sits among the stick's riders past 2 GB, one line in the stick's
+; rider list (plain text at LBA 4190208, the list drop-iso keeps), by the name
+; templeos.save, and it carries everything in itself, its pages included, so
+; it can be copied to another stick or opened by rfos-self as it is:
+;   its first sector     header: 'ZRSNAP04', Sigma_Omega, sizes, tag, page count
+;   then                 state, pages 0x0CB0000, the stepped face's record and
+;                        the faces' high bss, page map, then each kept page
+; A compile made on bare metal is restored in Windows (rfos-self) and back.
+; The list's line is written last; until then the old line, and the old save,
+; stand. A stick saved before riders (ZRSNAP03 at LBA 115808, its pages in the
+; block store) still restores.
+SN_IXLBA    equ TF_IX_LBA                ; the rider list (8 sectors)
+SN_R0       equ TF_ISO2_LBA              ; where riders start (2 GB)
+sn_ix       equ 0x0E468000               ; the list as read (4 KB)
+sn_ix2      equ 0x0E469000               ; the list as written (4 KB)
 SN_LBA      equ 115808
 SN_PAGES    equ TF_GSIZE >> 12            ; 151,552 pages of 4 KB
 SN_MAPB     equ SN_PAGES >> 3             ; 18,944 bytes
@@ -159,6 +171,201 @@ sn_begin:
     mov  edx, 8
     jmp  zs_absorb
 
+; ── the rider list ──────────────────────────────────────────────────────────
+; sn_rfind: the list into sn_ix → sn_rlba = the save's first LBA (0: none),
+; sn_rline = its line in sn_ix, sn_rnext = the first free LBA after every rider
+; (1 MB aligned), sn_rlast = 1 if the save is the farthest rider (it can grow)
+sn_rfind:
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    mov  dword [rel sn_rlba], 0
+    mov  qword [rel sn_rline], 0
+    mov  dword [rel sn_rnext], SN_R0
+    mov  byte [rel sn_rlast], 0
+    mov  eax, SN_IXLBA
+    mov  ecx, 8
+    mov  edi, sn_ix
+    call disk_read
+    mov  byte [sn_ix + 4095], 0
+    test eax, eax
+    jnz  .none
+    cmp  dword [sn_ix], 'ISOS'
+    je   .go
+.none:
+    mov  byte [sn_ix], 0                 ; no list yet: one is made
+    jmp  .x
+.go:mov  esi, sn_ix
+.ln:mov  al, [rsi]                       ; to the next line
+    inc  rsi
+    test al, al
+    jz   .x
+    cmp  al, 10
+    jne  .ln
+    cmp  byte [rsi], 0
+    je   .x
+    mov  rdi, rsi                        ; a line: name lba bytes
+    lea  rbx, [rel sn_rname]
+.nm:mov  al, [rbx]
+    test al, al
+    jz   .ne
+    cmp  al, [rsi]
+    jne  .other
+    inc  rbx
+    inc  rsi
+    jmp  .nm
+.ne:cmp  byte [rsi], ' '
+    sete dl                              ; dl = 1: it is the save's line
+    jmp  .num
+.other:
+    xor  edx, edx
+.num:
+.sk:cmp  byte [rsi], ' '                 ; past the name
+    je   .n2
+    cmp  byte [rsi], 10
+    je   .ln0
+    cmp  byte [rsi], 0
+    je   .x
+    inc  rsi
+    jmp  .sk
+.n2:push rdx
+    call hz_dec
+    pop  rdx
+    jc   .ln0
+    mov  ebx, eax                        ; its first LBA
+    push rdx
+    call hz_dec
+    pop  rdx
+    jc   .ln0
+    add  rax, 511                        ; its end, 1 MB aligned
+    shr  rax, 9
+    add  rax, rbx
+    add  rax, 2047
+    and  rax, -2048
+    test dl, dl
+    jz   .nx
+    mov  [rel sn_rlba], ebx
+    mov  [rel sn_rline], rdi
+    mov  [rel sn_rend], eax
+.nx:cmp  eax, [rel sn_rnext]
+    jbe  .ln0
+    mov  [rel sn_rnext], eax
+.ln0:
+    dec  rsi
+    jmp  .ln
+.x: mov  eax, [rel sn_rend]              ; the save is the farthest: it can grow
+    cmp  dword [rel sn_rlba], 0          ;   where it is
+    je   .y
+    cmp  eax, [rel sn_rnext]
+    jne  .y
+    mov  byte [rel sn_rlast], 1
+.y: pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
+; sn_rput: the list again, the save's old line out and its new one in
+; (name, sn_lba0, sn_bytes), written to the stick → eax = 0 ok
+sn_rput:
+    push rbx
+    push rcx
+    push rsi
+    push rdi
+    mov  edi, sn_ix2
+    mov  ecx, 1024
+    xor  eax, eax
+    rep  stosd
+    mov  edi, sn_ix2
+    mov  esi, sn_ix
+    cmp  byte [rsi], 0
+    jne  .cp
+    lea  rsi, [rel sn_rhead]             ; a new list: its first line
+.h: lodsb
+    test al, al
+    jz   .add
+    stosb
+    jmp  .h
+.cp:mov  rbx, [rel sn_rline]
+.l: cmp  rsi, rbx                        ; every line but the save's old one
+    jne  .c
+    test rbx, rbx
+    jz   .c
+.d: lodsb
+    test al, al
+    jz   .add0
+    cmp  al, 10
+    jne  .d
+    jmp  .l
+.c: lodsb
+    test al, al
+    jz   .add0
+    stosb
+    jmp  .l
+.add0:
+    cmp  edi, sn_ix2
+    je   .add
+    cmp  byte [rdi - 1], 10
+    je   .add
+    mov  al, 10
+    stosb
+.add:
+    lea  rsi, [rel sn_rname]
+.n: lodsb
+    test al, al
+    jz   .n1
+    stosb
+    jmp  .n
+.n1:mov  al, ' '
+    stosb
+    mov  eax, [rel sn_lba0]
+    call sn_dec
+    mov  al, ' '
+    stosb
+    mov  eax, [rel sn_bytes]
+    call sn_dec
+    mov  al, 10
+    stosb
+    cmp  edi, sn_ix2 + 4000
+    ja   .full
+    mov  eax, SN_IXLBA
+    mov  ecx, 8
+    mov  esi, sn_ix2
+    call disk_write
+    jmp  .x
+.full:
+    mov  eax, 1
+.x: pop  rdi
+    pop  rsi
+    pop  rcx
+    pop  rbx
+    ret
+
+; sn_dec: eax → its decimal digits at rdi
+sn_dec:
+    push rbx
+    push rcx
+    push rdx
+    mov  ebx, 10
+    xor  ecx, ecx
+.d: xor  edx, edx
+    div  ebx
+    add  dl, '0'
+    push rdx
+    inc  ecx
+    test eax, eax
+    jnz  .d
+.p: pop  rax
+    stosb
+    loop .p
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
 ; ── moire templeos save ─────────────────────────────────────────────────────
 sn_save:
     push rbx
@@ -176,25 +383,37 @@ sn_save:
     jne  .id
     call ph_identity
 .id:call td_flush                        ; C: up to date in its table
-    lea  rsi, [rel sn_m_go]
-    call sub_puts
-    mov  edi, SN_BUF                     ; the old header out first: a save cut
-    xor  eax, eax                        ;   off half way is never "good"
+    call sn_rfind                        ; where the rider goes: over the old
+    mov  eax, [rel sn_rnext]             ;   save if it is the farthest (its old
+    cmp  byte [rel sn_rlast], 0          ;   header out first: a save cut off
+    je   .at                             ;   half way is never "good"), else
+    mov  eax, [rel sn_rlba]              ;   past every rider, the old one
+    mov  edi, SN_BUF                     ;   standing until the list says so
+    push rax
+    xor  eax, eax
     mov  ecx, 128
     rep  stosd
-    mov  eax, SN_LBA
+    pop  rax
+    push rax
     mov  ecx, 1
     mov  esi, SN_BUF
     call disk_write
-    test eax, eax
+    mov  edx, eax
+    pop  rax
+    test edx, edx
     jnz  .bad
-    call bk_open                         ; the block store (names in RAM)
-    test eax, eax
-    jz   .bad
-    mov  dword [rel bk_new], 0
+.at:mov  [rel sn_lba0], eax
+    lea  rsi, [rel sn_m_go]
+    call sub_puts
+    mov  eax, [rel sn_lba0]
+    call sub_putdec
+    lea  rsi, [rel sn_m_go2]
+    call sub_puts
     mov  dword [rel sn_bad], 0
     mov  dword [rel sn_fill], 0
-    mov  dword [rel sn_lba], SN_LBA + 1
+    mov  eax, [rel sn_lba0]
+    inc  eax
+    mov  [rel sn_lba], eax
     call sn_begin
     ; the face's state in this OS, then its pages at 0x0CC0000
     lea  rsi, [rel mf_snap0]
@@ -245,28 +464,22 @@ sn_save:
     jae  .pd
     bt   [rel sn_map], ebx
     jnc  .pn
-    mov  esi, ebx                        ; the page into the block store (kept
-    shl  rsi, 12                         ;   once, whoever else has it), its
-    add  rsi, TF_GRAM                    ;   name into the save
-    call bk_put
-    test eax, eax
-    jz   .full
-    lea  rsi, [rel bk_id]
-    mov  ecx, 16
+    mov  esi, ebx                        ; the page itself, in the rider
+    shl  rsi, 12
+    add  rsi, TF_GRAM
+    mov  ecx, 4096
     call sn_w
     OVTICK
 .pn:inc  ebx
     jmp  .p
 .pd:call sn_flush
-    call bk_sync
-    test eax, eax
-    jz   .bad
     cmp  dword [rel sn_bad], 0
     jne  .bad
     ; the header, last
     lea  rdi, [rel sn_st]
     mov  eax, [rel sn_lba]
-    sub  eax, SN_LBA + 1
+    sub  eax, [rel sn_lba0]
+    dec  eax
     mov  [rel sn_secs], eax
     lea  rsi, [rel sn_tag]
     mov  edx, 16
@@ -275,10 +488,8 @@ sn_save:
     xor  eax, eax
     mov  ecx, 128
     rep  stosd
-    mov  rax, 'ZRSNAP03'
+    mov  rax, 'ZRSNAP04'
     mov  [SN_BUF], rax
-    mov  eax, [rel bk_new]
-    mov  [SN_BUF + 52], eax
     lea  rsi, [rel ph_sigma]
     mov  edi, SN_BUF + 8
     mov  ecx, 16
@@ -296,33 +507,32 @@ sn_save:
     mov  edi, SN_BUF + 64
     mov  ecx, 32
     rep  movsb
-    mov  eax, SN_LBA
+    mov  eax, [rel sn_lba0]
     mov  ecx, 1
     mov  esi, SN_BUF
     call disk_write
     test eax, eax
     jnz  .bad
+    mov  eax, [rel sn_secs]              ; then its line in the rider list
+    inc  eax
+    shl  eax, 9
+    mov  [rel sn_bytes], eax
+    call sn_rput
+    test eax, eax
+    jnz  .nolist
     lea  rsi, [rel sn_m_ok]
     call sub_puts
     mov  eax, [rel sn_npg]
     call sub_putdec
     lea  rsi, [rel sn_m_ok2]
     call sub_puts
-    mov  eax, [rel bk_new]
-    call sub_putdec
-    lea  rsi, [rel sn_m_ok4]
-    call sub_puts
-    mov  eax, [rel bk_nblk]
-    call sub_putdec
-    lea  rsi, [rel sn_m_ok5]
-    call sub_puts
     mov  eax, [rel sn_secs]
-    shr  eax, 1
+    shr  eax, 11
     call sub_putdec
     lea  rsi, [rel sn_m_ok3]
     call sub_puts
     jmp  .x
-.full:
+.nolist:
     lea  rsi, [rel sn_m_full]
     call sub_puts
     jmp  .x
@@ -337,18 +547,29 @@ sn_save:
 sn_restore:
     push rbx
     push r12
+    call sn_rfind                        ; the rider; else a save from before
+    mov  eax, [rel sn_rlba]              ;   riders, at LBA 115808
+    test eax, eax
+    jnz  .rd0
     mov  eax, SN_LBA
+.rd0:mov [rel sn_lba0], eax
     mov  ecx, 1
     mov  edi, SN_BUF
     call disk_read
     test eax, eax
     jnz  .bad
+    mov  byte [rel sn_inl], 1
+    mov  rax, 'ZRSNAP04'
+    cmp  [SN_BUF], rax
+    je   .fmt
+    mov  byte [rel sn_inl], 0
     mov  rax, 'ZRSNAP03'
     cmp  [SN_BUF], rax
     jne  .none
     call bk_open
     test eax, eax
     jz   .bad
+.fmt:
     cmp  byte [rel ph_have], 0
     jne  .id
     call ph_identity
@@ -378,7 +599,9 @@ sn_restore:
     call sub_puts
     mov  dword [rel sn_bad], 0
     mov  dword [rel sn_left], 0
-    mov  dword [rel sn_lba], SN_LBA + 1
+    mov  eax, [rel sn_lba0]
+    inc  eax
+    mov  [rel sn_lba], eax
     call sn_begin
     ; state: into a holding place first, copied in only when all checks out
     mov  edi, SN_HOLD
@@ -408,7 +631,12 @@ sn_restore:
     xor  eax, eax
     rep  stosq
     jmp  .pn
-.rd:push rdi                             ; its name from the save, the block
+.rd:cmp  byte [rel sn_inl], 0           ; in the rider: the page itself
+    je   .rdn
+    mov  ecx, 4096
+    call sn_r
+    jmp  .pn
+.rdn:push rdi                            ; its name from the save, the block
     lea  rdi, [rel sn_name]              ;   from the store, checked by name
     mov  ecx, 16
     call sn_r
@@ -497,13 +725,14 @@ SN_HOLD     equ 0x0E800000               ; 256 KB + 64 KB holding place (above t
 
 section .rodata
 sn_m_none:   db "[temple] no session to save: start one (moire templeos) first",10,0
-sn_m_go:     db "[temple] saving the whole session to the stick (LBA 115808 on) ...",10,0
+sn_m_go:     db "[temple] saving the whole session as the rider templeos.save (LBA ",0
+sn_m_go2:    db " on) ...",10,0
 sn_m_ok:     db "[temple] saved: ",0
 sn_m_ok2:    db " pages of its RAM, ",0
-sn_m_ok4:    db " of them new to the block store (the rest were stored already); the store holds ",0
-sn_m_ok5:    db " blocks; the save itself ",0
-sn_m_full:   db "[temple] the block store is full or the stick refused a block: not saved",10,0
-sn_m_ok3:    db " KB on the stick; after a reboot: sql open <secret>, moire templeos restore",10,0
+sn_m_full:   db "[temple] the rider list is full or the stick refused it: the old save stands",10,0
+sn_m_ok3:    db " MB; after a reboot, here or in rfos-self: sql open <secret>, moire templeos restore",10,0
+sn_rname:    db "templeos.save",0
+sn_rhead:    db "ISOS on this stick: name, first LBA, bytes",10,0
 sn_m_bad:    db "[temple] the stick did not take it (disk error); nothing changed in the session",10,0
 sn_m_rgo:    db "[temple] restoring the saved session ...",10,0
 sn_m_rok:    db "[temple] restored: moire templeos screen (or live) carries on where it was saved",10,0
@@ -528,4 +757,12 @@ sn_lba:     resd 1
 sn_bad:     resd 1
 sn_npg:     resd 1
 sn_secs:    resd 1
+sn_lba0:    resd 1                  ; the save's first sector (its header)
+sn_bytes:   resd 1
+sn_rlba:    resd 1                  ; sn_rfind: the save's rider, if any
+sn_rend:    resd 1
+sn_rnext:   resd 1
+sn_rline:   resq 1
+sn_rlast:   resb 1
+sn_inl:     resb 1                  ; restore: pages in the save (rider) or by name
 section .text

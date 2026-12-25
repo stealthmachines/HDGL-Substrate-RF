@@ -1470,7 +1470,7 @@ c_game:      db "game",0
 hp_tab:      dq hp_n_faces, hp_faces, hp_n_disks, hp_disks, hp_n_hw, hp_hw
              dq hp_n_hatch, hp_hatch, hp_n_lat, hp_lat, hp_n_radio, hp_radio
              dq hp_n_keys, hp_keys, hp_n_con, hp_con, hp_n_games, hp_games
-             dq hp_n_scr, hp_scr, 0, 0
+             dq hp_n_scr, hp_scr, hp_n_moire, hp_moire, 0, 0
 hp_n_faces:  db "faces",0
 hp_n_disks:  db "disks",0
 hp_n_hw:     db "hardware",0
@@ -1481,9 +1481,11 @@ hp_n_keys:   db "keys",0
 hp_n_con:    db "console",0
 hp_n_games:  db "games",0
 hp_n_scr:    db "screen",0
+hp_n_moire:  db "moire",0
 hp_unk:      db "no such branch",10,0
 hp_top:      db "help <branch> shows one branch:",10
              db "  faces     moire templeos ..., moire rfos ..., c64, alpine, world, face",10
+             db "  moire     self, both, let...: how each runs; save, restore",10
              db "  screen    view, F12, Shift+F12, Ctrl+F12, mouse: select, copy, paste",10
              db "  disks     disk, sql, identity, ls, cat, sectors, exec",10
              db "  hardware  hw, senses, usb, cores, info, dna, nic, uart, audio, vmx",10
@@ -1512,6 +1514,16 @@ hp_faces:    db "faces: other operating systems, each a moire of the lattice",10
              db "  c64 | alpine                enter that face (exit leaves)",10
              db "  world                       places and faces (n s e w look map get inv talk)",10
              db "  face [settle]               face status / settle to the LOCK edge",10,0
+hp_moire:    db "moire: the ways a face runs, and keeping one across reboots",10
+             db "  moire templeos         VT-x if the CPU has it: fastest (not in rfos-self)",10
+             db "  moire templeos gateless  stepped by rfOS itself: anywhere, far slower",10
+             db "  moire templeos both    gateless + the L_i(z) gate on the ISO's bytes",10
+             db "  moire templeos self    gateless + the gate on TempleOS's live memory",10
+             db "  moire templeos let     the ISO as the gate's words, no OS runs",10
+             db "  moire templeos iso <name> self   an ISO from the rider list, as self",10
+             db "  moire templeos save    keep it as the rider templeos.save",10
+             db "  moire templeos restore back after a reboot, here or in rfos-self:",10
+             db "                         compile once on bare metal, then restore",10,0
 hp_scr:      db "screen: one picture at a time, the console or a face",10
              db "  view [console|templeos|rfos|split]   which picture; no word: the next",10
              db "  F12               the next picture (view)",10
