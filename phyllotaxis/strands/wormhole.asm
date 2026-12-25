@@ -7,6 +7,8 @@
 ;   send <name>  (in the wormhole) a rider on this stick into the ark's file
 ;                drop, 64 bytes a frame, each answered before the next
 ;                (the admin's wormhole only); dls there lists the ark's drop
+;   fetch <name> (in the wormhole) a file in the ark's drop onto this stick as
+;                a rider past all the others, and its line in the rider list
 ;
 ; What travels is what ark-telnet's wormhole.c sends: "WH1", this machine's
 ; X25519 public key, then a sealed say frame, as one hdgl:// datagram to the
@@ -125,11 +127,18 @@ wm_line:
 .q: cmp  byte [rsi + 4], 0
     je   .bye
     cmp  dword [rsi], 'send'             ; send <rider>: into the ark's drop
-    jne  .send
+    jne  .f
     cmp  byte [rsi + 4], ' '
     jne  .send
     add  rsi, 5
     call wm_send
+    jmp  .x
+.f: cmp  dword [rsi], 'fetc'             ; fetch <name>: from the ark's drop
+    jne  .send
+    cmp  word [rsi + 4], 'h '
+    jne  .send
+    add  rsi, 6
+    call wm_fetch
     jmp  .x
 .send:
     xor  ecx, ecx
@@ -349,6 +358,246 @@ wm_send:
     call sub_puts
     jmp  .x
 .nf:lea  rsi, [rel m_snf]
+    call sub_puts
+    jmp  .x
+.fail:
+    lea  rsi, [rel m_sfail]
+    call sub_puts
+.x: lea  rsi, [rel m_prompt]
+    call sub_puts
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; ── fetch <name>: a file of the ark's drop onto the stick as a rider ────────
+wm_fetch:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+.sk:cmp  byte [rsi], ' '
+    jne  .nm
+    inc  rsi
+    jmp  .sk
+.nm:mov  r12, rsi
+    xor  r15d, r15d
+.n0:cmp  byte [rsi + r15], ' '
+    jbe  .n1
+    inc  r15d
+    jmp  .n0
+.n1:test r15d, r15d
+    jz   .use
+    cmp  r15d, 40
+    ja   .long
+    mov  eax, WD_IX                      ; the list: where riders end, and the
+    mov  ecx, 8                          ;   name not already there
+    lea  rdi, [rel w_list]
+    call disk_read
+    test eax, eax
+    jnz  .fail
+    mov  byte [rel w_list + 4095], 0
+    mov  r13d, 4194304                   ; the first rider's place (2 GB)
+    cmp  dword [rel w_list], 'ISOS'
+    jne  .fresh
+    lea  rsi, [rel w_list]
+.nl:lodsb
+    test al, al
+    jz   .ld
+    cmp  al, 10
+    jne  .nl
+    cmp  byte [rsi], ' '
+    jbe  .nl
+    xor  ecx, ecx                        ; this name?
+.c: cmp  ecx, r15d
+    jae  .ce
+    mov  al, [r12 + rcx]
+    cmp  al, [rsi + rcx]
+    jne  .sk2
+    inc  ecx
+    jmp  .c
+.ce:cmp  byte [rsi + rcx], ' '
+    je   .have
+.sk2:lodsb                               ; past its name
+    cmp  al, ' '
+    ja   .sk2
+    jb   .nl0
+    call wm_num                          ; its end, 1 MB aligned: the next place
+    mov  rdx, rax
+    call wm_num
+    add  rax, 511
+    shr  rax, 9
+    add  rax, rdx
+    add  rax, 2047
+    and  rax, -2048
+    cmp  rax, r13
+    jbe  .nl0
+    mov  r13, rax
+.nl0:dec rsi
+    jmp  .nl
+.ld:jmp  .go
+.fresh:
+    lea  rdi, [rel w_list]               ; no list yet: its first line
+    lea  rsi, [rel m_ixhead]
+.fh:lodsb
+    stosb
+    test al, al
+    jnz  .fh
+.go:xor  ebx, ebx                        ; how far
+    mov  qword [rel w_gtot], -1
+    lea  rdi, [rel w_blk]
+    xor  eax, eax
+    mov  ecx, 512
+    rep  stosq
+.ch:cmp  rbx, [rel w_gtot]
+    jae  .done
+    lea  rdi, [rel w_piece]              ; "dget <name> <at> 64"
+    mov  dword [rdi], 'dget'
+    mov  byte [rdi + 4], ' '
+    add  rdi, 5
+    mov  rsi, r12
+    mov  ecx, r15d
+    rep  movsb
+    mov  byte [rdi], ' '
+    inc  rdi
+    mov  rax, rbx
+    call wm_dec
+    mov  dword [rdi], ' 64'
+    mov  qword [rel w_goff], -1
+    mov  byte [rel w_gerr], 0
+    mov  dword [rel w_try], 8
+.try:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  [rel w_want], rbx
+    lea  rsi, [rel w_piece]
+    call wm_say
+    call wm_now
+    add  rax, 800
+    mov  [rel w_until], rax
+.w: call wm_poll
+    cmp  byte [rel w_gerr], 0
+    jne  .gone
+    mov  rax, [rel w_goff]
+    cmp  rax, [rel w_want]
+    je   .ok
+    call wm_now
+    cmp  rax, [rel w_until]
+    jb   .w
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    dec  dword [rel w_try]
+    jnz  .try
+    lea  rsi, [rel m_snoans]
+    call sub_puts
+    jmp  .x
+.gone:
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    jmp  .x
+.ok:pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    cmp  qword [rel w_gtot], 0
+    je   .done
+    mov  eax, [rel w_gn]
+    test eax, eax
+    jz   .done
+    add  rbx, rax
+    test ebx, 4095                       ; 4 KB full, or the end: to the stick
+    jz   .wr
+    cmp  rbx, [rel w_gtot]
+    jb   .ch
+.wr:lea  rax, [rbx - 1]
+    shr  rax, 12
+    shl  rax, 3
+    add  rax, r13
+    mov  ecx, 8
+    lea  rsi, [rel w_blk]
+    call disk_write
+    test eax, eax
+    jnz  .fail
+    lea  rdi, [rel w_blk]
+    xor  eax, eax
+    mov  ecx, 512
+    rep  stosq
+    mov  al, '.'
+    call sub_putc
+    jmp  .ch
+.done:
+    cmp  qword [rel w_gtot], 0           ; an empty file: nothing to keep
+    jle  .x
+    lea  rdi, [rel w_list]               ; its line at the list's end
+    xor  eax, eax
+    mov  ecx, 4000
+    repne scasb
+    jne  .full
+    dec  rdi
+    cmp  byte [rdi - 1], 10
+    je   .ap
+    mov  byte [rdi], 10
+    inc  rdi
+.ap:lea  rax, [rdi + 120]
+    lea  rdx, [rel w_list + 4000]
+    cmp  rax, rdx
+    ja   .full
+    mov  rsi, r12
+    mov  ecx, r15d
+    rep  movsb
+    mov  byte [rdi], ' '
+    inc  rdi
+    mov  rax, r13
+    call wm_dec
+    mov  byte [rdi], ' '
+    inc  rdi
+    mov  rax, [rel w_gtot]
+    call wm_dec
+    mov  word [rdi], 10
+    mov  eax, WD_IX
+    mov  ecx, 8
+    lea  rsi, [rel w_list]
+    call disk_write
+    test eax, eax
+    jnz  .fail
+    lea  rsi, [rel m_got]
+    call sub_puts
+    mov  rax, [rel w_gtot]
+    call sub_putdec
+    lea  rsi, [rel m_got2]
+    call sub_puts
+    mov  rax, r13
+    call sub_putdec
+    mov  al, 10
+    call sub_putc
+    jmp  .x
+.have:
+    lea  rsi, [rel m_fhave]
+    call sub_puts
+    jmp  .x
+.full:
+    lea  rsi, [rel m_ffull]
+    call sub_puts
+    jmp  .x
+.use:
+    lea  rsi, [rel m_fuse]
+    call sub_puts
+    jmp  .x
+.long:
+    lea  rsi, [rel m_slong]
     call sub_puts
     jmp  .x
 .fail:
@@ -1136,7 +1385,47 @@ wm_answer:
     call wm_num
     mov  [rel w_dack], rax
     jmp  .x
-.f0:cmp  byte [rel w_first], 0
+.f0:cmp  dword [rsi], '[dro'             ; "[drop] got <name> <at> <size> <hex>"
+    jne  .g0
+    cmp  dword [rsi + 4], 'p] g'
+    jne  .g9
+    cmp  word [rsi + 8], 'ot'
+    jne  .g0
+    add  rsi, 11
+.g1:lodsb
+    cmp  al, ' '
+    ja   .g1
+    jb   .x
+    call wm_num
+    mov  rdx, rax                        ; at
+    call wm_num
+    mov  [rel w_gtot], rax
+    mov  rdi, rdx
+    and  edi, 4095
+    lea  rax, [rel w_blk]
+    add  rdi, rax
+    xor  ecx, ecx
+.g2:mov  al, [rsi]
+    call .hv
+    jc   .g3
+    mov  ah, al
+    mov  al, [rsi + 1]
+    call .hv
+    jc   .g3
+    shl  ah, 4
+    or   al, ah
+    stosb
+    add  rsi, 2
+    inc  ecx
+    cmp  ecx, 64
+    jb   .g2
+.g3:mov  [rel w_gn], ecx
+    mov  [rel w_goff], rdx
+    jmp  .x
+.g9:cmp  dword [rsi + 4], 'p] n'          ; "[drop] no such file in the ark"
+    jne  .g0
+    mov  byte [rel w_gerr], 1
+.g0:cmp  byte [rel w_first], 0
     jne  .p
     mov  byte [rel w_first], 1
     push rsi
@@ -1163,6 +1452,19 @@ wm_answer:
     call sub_puts
 .x: pop  r12
     pop  rbx
+    ret
+
+.hv:sub  al, '0'                         ; al: a hex digit → its value, CF if not
+    cmp  al, 9
+    jbe  .hk
+    sub  al, 'a' - '0' - 10
+    cmp  al, 10
+    jb   .hn
+    cmp  al, 15
+    ja   .hn
+.hk:clc
+    ret
+.hn:stc
     ret
 
 ; ── a line to the ark: rsi ──────────────────────────────────────────────────
@@ -1725,6 +2027,12 @@ m_suse:    db "[drop] send <name>: one of this stick's riders (drop lists them, 
 m_slong:   db "[drop] that name is too long to send (40 characters at most)",10,0
 m_snf:     db "[drop] no rider by that name on this stick",10,0
 m_sfail:   db "[drop] the stick did not answer",10,0
+m_got:     db 10,"[drop] on this stick: ",0
+m_got2:    db " bytes, a rider from LBA ",0
+m_fhave:   db "[drop] a rider by that name is already on this stick",10,0
+m_ffull:   db "[drop] the rider list is full",10,0
+m_fuse:    db "[drop] fetch <name>: a file in the ark's drop (dls lists them)",10,0
+m_ixhead:  db "ISOS on this stick: name, first LBA, bytes",10,0
 m_snoans:  db 10,"[drop] the ark stopped answering (only the admin's wormhole may drop there): stopped",10,0
 wm_file_end:
 
@@ -1771,6 +2079,11 @@ w_want:    resq 1
 w_until:   resq 1
 w_sn:      resd 1
 w_try:     resd 1
+w_goff:    resq 1                        ; fetch: the ark's last "got": where,
+w_gtot:    resq 1                        ;   the file's size,
+w_gn:      resd 1                        ;   how many bytes came
+w_gerr:    resb 1                        ;   or "no such file"
+    alignb 8
 w_list:    resb 4096                     ; send: the rider list
 w_blk:     resb 4096                     ;   and 4 KB of the rider
 w_in:      resb 280
