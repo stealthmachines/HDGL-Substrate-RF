@@ -1584,7 +1584,6 @@ hp_radio:    db "radio and names:",10
              db "  wormhole                         online: every line to the ark (quit)",10
              db "    send <name> | fetch <name>     inside it: a rider to the ark, or back",10
              db "  wifi [wired|off|hw]              a real adapter lent to a Linux face",10
-             db "  wifi wired lite                  the same, the light Alpine pack (alpinelite)",10
              db "  wifi help [N] | wifi more        the wireless guide, a part at a time",10
              db "  rf cal|send|get|loop|regs        the ladder modem (rf help)",10
              db "  say <words> | say key <secret> | say loop <words> | hear [secs] [mic]",10
