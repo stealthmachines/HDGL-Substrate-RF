@@ -1545,6 +1545,7 @@ hp_scr:      db "screen: one picture at a time, the console or a face",10
              db "  F12               the next picture (view)",10
              db "  Shift+F12         one face inward",10
              db "  Ctrl+F12          into the face on screen (as a click on it)",10
+             db "  claude tasks      a picture of its own: claude's lines and tasks (F12)",10
              db "  mouse, left       a face's rows: into it; drag: select; twice: a word",10
              db "  mouse, right      once: copy the selection; twice: paste",10,0
 hp_disks:    db "disks:",10
@@ -1581,6 +1582,7 @@ hp_lat:      db "lattice:",10
              db "  reset                    run the boot sequence again",10,0
 hp_radio:    db "radio and names:",10
              db "  wormhole                         online: every line to the ark (quit)",10
+             db "    send <name> | fetch <name>     inside it: a rider to the ark, or back",10
              db "  wifi [wired|off|hw]              a real adapter lent to a Linux face",10
              db "  wifi help [N] | wifi more        the wireless guide, a part at a time",10
              db "  rf cal|send|get|loop|regs        the ladder modem (rf help)",10
