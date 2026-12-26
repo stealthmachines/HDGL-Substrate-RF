@@ -1,8 +1,8 @@
 ; ════════════════════════════════════════════════════════════════════════════
 ; drop.asm: the local file drop (one half of the wormhole; the ark is the
-; other). Any file, any format, set on the stick whole as a rider: drag it
-; onto rfos-self.exe (or tools\drop-iso.cmd with the file in the isos folder);
-; both read it back and compare. Each rider is one line of the stick's rider list (plain text at
+; other). Any file, any format, set on the stick whole as a rider, from any
+; computer: `rfos-self drop <file>` (Windows, Linux, macOS), or drag it onto
+; rfos-self.exe, or tools\drop-iso.cmd; each reads it back and compares. Each rider is one line of the stick's rider list (plain text at
 ; LBA 4190208: "name first-LBA bytes"), the same list rfOS, rfos-self and
 ; Windows all read, so a file dropped from one side is there on every side.
 ;
@@ -190,8 +190,8 @@ dr_hex:
     add  al, 'a' - '0' - 10
 .p: jmp  sub_putc
 
-dr_m_head: db "[drop] riders on this stick: name, first LBA, bytes (any file: drag it onto",10
-           db "  rfos-self.exe, which puts it on this stick; drop <name> shows one)",10,0
+dr_m_head: db "[drop] riders on this stick: name, first LBA, bytes (any file, from any",10
+           db "  computer: rfos-self drop <file>, or drag it onto rfos-self.exe)",10,0
 dr_m_sz:   db "[drop] ",0
 dr_m_at:   db " bytes, from LBA ",0
 dr_m_nf:   db "[drop] no rider by that name (drop lists them)",10,0
