@@ -16,4 +16,5 @@ section .text
 %include "usb_xhci.asm"
 %include "usb_ehci.asm"                ; the older controllers, the same layer
 %include "usb_uhci.asm"                ; their companions: keyboards and mice
+%include "zen_rest.asm"                ; the waiting loops rest until something rings
 %endif
