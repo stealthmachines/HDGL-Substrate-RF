@@ -2479,7 +2479,8 @@ usb_boot:
     mov  ebx, eax
     cmp  eax, -1
     jne  .on
-    jmp  .x
+    call uh_boot                         ; no xHCI: the older controllers'
+    jmp  .x                              ;   keyboards and mice, read here
 .on:call usb_on
     cmp  byte [rel xh_up], 0
     je   .x
