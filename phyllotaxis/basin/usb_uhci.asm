@@ -70,10 +70,13 @@ uh_boot:
     call hw_find
     cmp  eax, -1
     je   .x
-    call eh_hsdev
-    test eax, eax
-    jz   .no
-    call uh_take
+    call eh_hsdev                        ; the firmware serves the stick at
+    test eax, eax                        ;   high speed: it keeps the EHCI,
+    jnz  .u                              ;   the keyboards come here
+    call eh_take                         ; else the EHCI first: the stick
+    test eax, eax                        ;   served by this OS (the X58),
+    jz   .no                             ;   then the UHCI with nothing lost
+.u: call uh_take
     ret
 .no:lea  rsi, [rel uh_m_boot]
     call sub_puts
