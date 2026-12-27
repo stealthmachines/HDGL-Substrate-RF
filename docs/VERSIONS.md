@@ -155,7 +155,7 @@ tip is known here.
 | gate9k | 2026-12-23 | | | `moire templeos let`: TempleOS's ISO let be, its bytes into the L_i(z) gate as they are, every glyph shown page by page; `moire templeos both`: the stepper and the gate at the same time, 𝓛ᵢ(z) on the status row; the stepper reaches TempleOS's desktop (FCOMI flags) |
 | gate9l | 2026-12-24 | | | `moire templeos both` full size, keyboard and mouse until Scroll Lock, no page holds; the hatch answers during it |
 | gate9m | 2026-12-24 | | | `moire templeos self`: TempleOS compiles itself under the stepper while the L_i(z) gate takes its words from TempleOS's own memory |
-| gate9r-m | 2026-12-27 | | | `cores` cool in wu wei form (FIRE, WATER, EARTH, WIND in their own 768-bit cells, checked every step, folded into Omega every 65536 steps); `picture omega [secs]`: the live Omega on the graphics card as a Spiral8 field, 640x480, 16 colours; build/gate9r-m.zip |
+| gate9r-m | 2026-12-27 | | | `cores` cool in wu wei form (FIRE, WATER, EARTH, WIND in their own 768-bit cells, checked every step, folded into Omega every 65536 steps); `picture omega [secs]`: the live Omega on the graphics card as a Spiral8 field, 640x480, 16 colours, writing only what changed; build/gate9r-m.zip |
 
 ## The repair of 23 December 2026
 

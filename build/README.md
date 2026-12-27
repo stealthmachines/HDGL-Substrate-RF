@@ -4,7 +4,7 @@
 and WIND, each in its own 768-bit Z[phi] cell, checked every step, folded into
 the one Omega every 65536 steps), and `picture omega [secs]` shows the live
 Omega on the graphics card as a Spiral8 field, 640x480 in 16 colours, with no
-driver.
+driver; each frame writes only what changed, and nothing when Omega is still.
 
 **Quickest way:** you don't need this folder by hand. Plug in a USB stick
 (16 GB or more, it is erased) and paste the one line for your computer.
@@ -52,7 +52,7 @@ into `Downloads/rfos-stick-gate9r-m` and makes the stick (on Windows with
 | (ovcli) | its source is `rfos-self-src/ovcli.c`; build it with `build.sh` if you want it. The ready-made ovcli.exe is left out: Windows Defender wrongly flags small unsigned tools like it |
 | `alpine-drivers.tar.xz` | network, keyboard, mouse, USB and sound drivers for rfOS to borrow |
 
-SHA-256 of `gate9r-m.zip`: `aa9884a686594371e647cce7bdf4a01068ca31c1db587080f059e1f6af292b2e`
+SHA-256 of `gate9r-m.zip`: `f50b61fef7a23469544f4baabeee67b42e624f9c218f8a0491d2676f5a5bd5e9`
 
 ## Your key
 

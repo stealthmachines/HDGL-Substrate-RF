@@ -16,7 +16,7 @@ $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $base = 'https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-m'
 $want = @{
-    'build/gate9r-m.zip'             = 'aa9884a686594371e647cce7bdf4a01068ca31c1db587080f059e1f6af292b2e'
+    'build/gate9r-m.zip'             = 'f50b61fef7a23469544f4baabeee67b42e624f9c218f8a0491d2676f5a5bd5e9'
     'release/TempleOS-V5.03.ISO.zip' = '3bd8e0ba743c10a7d299f6a24f8cd687b887f5ef6be04aecbd246e3c89b5373a'
 }
 $dir = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\rfos-stick-gate9r-m'

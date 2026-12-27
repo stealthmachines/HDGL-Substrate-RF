@@ -278,13 +278,16 @@ pi_cmd:                                  ; rsi = "picture [omega] [secs]"
     ret
 
 ; pi_omega: r12d seconds of the live field (the card already in its 640x480
-; 16-colour picture, set/reset on). Ten frames a second.
+; 16-colour picture, set/reset on). Ten frames a second. Only what changed is
+; written: the whole frame is cleared once, then each frame takes back the
+; last frame's dots (drawn again from the Omega they came from, in colour 0)
+; and lays down the new ones; when Omega has not moved, nothing is written.
 pi_omega:
     push rbx
     push r13
     push r15
     imul r15d, r12d, 10                  ; frames
-.fr:mov  ax, 0x0000                      ; the frame cleared: colour 0
+    mov  ax, 0x0000                      ; the frame cleared once: colour 0
     call pi_plane2.gc
     mov  ax, 0xFF08
     call pi_plane2.gc
@@ -293,8 +296,44 @@ pi_omega:
 .cl:HWST 8, [rbx], 0xFF
     inc  ebx
     loop .cl
-    mov  r8, [rel hw_a]                  ; Omega, as it is now
+    mov  byte [PI_SCR + 49], 0           ; no dots on it yet
+.fr:mov  r8, [rel hw_a]                  ; Omega, as it is now
     mov  r9, [rel hw_b]
+    cmp  byte [PI_SCR + 49], 0
+    je   .nw
+    cmp  r8, [PI_SCR + 32]
+    jne  .er
+    cmp  r9, [PI_SCR + 40]
+    je   .wt                             ; not moved: nothing to write
+.er:push r8
+    push r9
+    mov  r8, [PI_SCR + 32]               ; the last frame's dots taken back
+    mov  r9, [PI_SCR + 40]
+    mov  byte [PI_SCR + 48], 1
+    call pi_fld
+    pop  r9
+    pop  r8
+.nw:mov  [PI_SCR + 32], r8
+    mov  [PI_SCR + 40], r9
+    mov  byte [PI_SCR + 48], 0
+    mov  byte [PI_SCR + 49], 1
+    call pi_fld
+.wt:mov  ecx, 100
+    call xh_delay_ms
+    dec  r15d
+    jnz  .fr
+    mov  ax, 0x0001                      ; set/reset off again
+    call pi_plane2.gc
+    pop  r15
+    pop  r13
+    pop  rbx
+    ret
+
+; pi_fld: the field of Omega (r8, r9), 1000 seeds on S+ and S-; in colour 0
+; when [PI_SCR + 48] is set (taking a frame back)
+pi_fld:
+    push rbx
+    push r13
     mov  rax, r8                         ; its phase: A / 2^64 of a turn
     shr  rax, 11
     mov  [PI_SCR + 8], rax
@@ -330,6 +369,9 @@ pi_omega:
     fmul st0, st1
     fistp dword [PI_SCR + 4]             ; y
     fstp st0
+    xor  eax, eax                        ; erasing: colour 0
+    cmp  byte [PI_SCR + 48], 0
+    jne  .c
     mov  eax, [PI_SCR + 24]              ; colour: 1 + 2K + strand (1..16, 16 -> 15)
     lea  eax, [rax*2 + rbx + 1]
     cmp  eax, 15
@@ -358,13 +400,6 @@ pi_omega:
     inc  r13d
     cmp  r13d, 1000
     jbe  .sd
-    mov  ecx, 100
-    call xh_delay_ms
-    dec  r15d
-    jnz  .fr
-    mov  ax, 0x0001                      ; set/reset off again
-    call pi_plane2.gc
-    pop  r15
     pop  r13
     pop  rbx
     ret
