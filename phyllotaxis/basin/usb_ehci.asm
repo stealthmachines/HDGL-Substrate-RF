@@ -240,11 +240,12 @@ eh_port:
     call xh_delay_ms
     dec  r12d
     jnz  .rw
-.rd:mov  ecx, 5
-    call xh_delay_ms
+.rd:mov  ecx, 20                         ; the device's reset recovery (USB:
+    call xh_delay_ms                     ;   10 ms at least)
     HWLD 32, eax, [r13]
     test eax, 4                          ; enabled: high speed, ours
     jz   .give
+    mov  [rel eh_psc], r13               ; (its PORTSC, for what fails)
     call eh_dev
     jmp  .no
 .give:
@@ -261,13 +262,30 @@ eh_dev:
     push rbx
     mov  byte [rel eh_addr], 0
     mov  word [rel eh_mps0], 64          ; high speed: 64
-    mov  rax, 0x0000_0000_0001_0500 | (EH_ADDR << 16)   ; SET_ADDRESS
+    mov  ebx, 3                          ; first its device descriptor at
+.ga:mov  rax, 0x0012_0000_0100_0680      ;   address 0 (as the firmwares ask
+    mov  ecx, 18                         ;   before an address), up to 3 times
+    call eh_ctlx
+    test eax, eax
+    jz   .sa
+    mov  ecx, 20
+    call xh_delay_ms
+    dec  ebx
+    jnz  .ga
+    jmp  .no
+.sa:mov  ebx, 3
+.sl:mov  rax, 0x0000_0000_0001_0500 | (EH_ADDR << 16)   ; SET_ADDRESS
     xor  ecx, ecx
     call eh_ctlx
     test eax, eax
-    jnz  .no
-    mov  byte [rel eh_addr], EH_ADDR
-    mov  ecx, 2
+    jz   .ad
+    mov  ecx, 20
+    call xh_delay_ms
+    dec  ebx
+    jnz  .sl
+    jmp  .no
+.ad:mov  byte [rel eh_addr], EH_ADDR
+    mov  ecx, 10                         ; (USB: 2 ms at least)
     call xh_delay_ms
     mov  rax, 0x00FF_0000_0200_0680      ; GET_DESCRIPTOR configuration, 255
     mov  ecx, 255
@@ -373,9 +391,41 @@ eh_dev:
     lea  rsi, [rel eh_m_nost]
     call sub_puts
     jmp  .x
-.no:lea  rsi, [rel eh_m_fail]
+.no:lea  rsi, [rel eh_m_fail]            ; what the controller said: the
+    call sub_puts                        ;   first and last descriptor, the
+    mov  eax, [EH_TD + 8]                ;   queue head's own, the port
+    call eh_hex32
+    mov  al, ' '
+    call sub_putc
+    mov  eax, [EH_TD + 32 + 8]
+    call eh_hex32
+    mov  al, ' '
+    call sub_putc
+    mov  eax, [EH_TD + 64 + 8]
+    call eh_hex32
+    lea  rsi, [rel eh_m_qh]
     call sub_puts
+    mov  eax, [EH_QH + 24]
+    call eh_hex32
+    lea  rsi, [rel eh_m_psc]
+    call sub_puts
+    mov  rbx, [rel eh_psc]
+    HWLD 32, eax, [rbx]
+    call eh_hex32
+    mov  al, 10
+    call sub_putc
 .x: pop  rbx
+    ret
+
+eh_hex32:                                ; eax → 8 hex digits
+    push rax
+    push rcx
+    mov  ecx, 4
+.h: rol  eax, 8
+    call xh_hex8
+    loop .h
+    pop  rcx
+    pop  rax
     ret
 
 ; ── transfers: the one queue head, set for each, the schedule on only while
@@ -710,13 +760,16 @@ eh_m_bad:   db "[usb] that EHCI did not come out of reset",10,0
 eh_m_sdisk: db "[usb] the boot disk (USB storage, high speed): its sectors served by this OS from now on; the schedule runs only while a transfer does",10,0
 eh_m_other: db "[usb] high speed: USB storage, not the boot disk (left alone)",10,0
 eh_m_nost:  db "[usb] high speed: a device that is no USB storage (left alone)",10,0
-eh_m_fail:  db "[usb] high speed: a device that did not answer its address",10,0
+eh_m_fail:  db "[usb] high speed: a device that did not answer its address; descriptors ",0
+eh_m_qh:    db ", queue head ",0
+eh_m_psc:   db ", port ",0
 eh_m_al:    db "[usb] the boot disk is already served by this OS",10,0
 eh_m_nombr: db "[usb] the boot disk's first sector could not be read: EHCI left to the firmware",10,0
 
 HIRES eh_mbr, 512
 HIRES eh_mmio, 8
 HIRES eh_op, 8
+HIRES eh_psc, 8
 HIRES eh_bdf, 4
 HIRES eh_ports, 4
 HIRES eh_tag, 4
