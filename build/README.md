@@ -1,5 +1,21 @@
 # build: gate9r-m, ready to use
 
+**Fixed after release (27 Dec 2026, one commit on top, nothing rewritten):**
+`dna` no longer crashes the shell (it pushed three registers and popped
+six); the Ark to the east is no longer lost for a whole boot when its first
+read off the stick fails (tried again at the next `world`, and the reason
+said); Burn-Stick asks what goes onto the stick as one ticked list and
+fetches whatever is ticked and missing from the library (release/LIBRARY.txt:
+the build, TempleOS, the wifi pack and its aux in release/wifi, precompiled
+ISOs in release/isos), so a rfos-self.exe that Windows Defender quarantined
+(Wacatac.B!ml, a false positive) comes back; the one-line installers name
+this version. Before and after: `boot/runtime64.asm` (dna), `phyllotaxis/manifold/world.asm`
+(wd_ark_load, wd_enter, wd_m_noark), `tools/road/Burn-Stick.ps1`,
+`tools/road/Install-Stick.ps1`, `tools/road/install-stick.sh`, `README.md`,
+new `release/LIBRARY.txt`, `release/isos/README.md`, `release/wifi/`;
+`build/gate9r-m.zip` rebuilt from them (images, rfos-self for Windows and Linux).
+SHA-256 of `gate9r-m.zip` before: `aa9884a686594371e647cce7bdf4a01068ca31c1db587080f059e1f6af292b2e`, after: `c32b056d69c63f8d615da80efed0232e1bf2108f80cc1e55639e6097886fb756`.
+
 **New in gate9r-m:** `cores` runs cool, in wu wei form (FIRE, WATER, EARTH
 and WIND, each in its own 768-bit Z[phi] cell, checked every step, folded into
 the one Omega every 65536 steps), and `picture omega [secs]` shows the live
@@ -52,7 +68,7 @@ into `Downloads/rfos-stick-gate9r-m` and makes the stick (on Windows with
 | (ovcli) | its source is `rfos-self-src/ovcli.c`; build it with `build.sh` if you want it. The ready-made ovcli.exe is left out: Windows Defender wrongly flags small unsigned tools like it |
 | `alpine-drivers.tar.xz` | network, keyboard, mouse, USB and sound drivers for rfOS to borrow |
 
-SHA-256 of `gate9r-m.zip`: `aa9884a686594371e647cce7bdf4a01068ca31c1db587080f059e1f6af292b2e`
+SHA-256 of `gate9r-m.zip`: `c32b056d69c63f8d615da80efed0232e1bf2108f80cc1e55639e6097886fb756`
 
 ## Your key
 
