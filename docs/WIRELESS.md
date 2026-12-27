@@ -336,7 +336,10 @@ the way to rfOS emulating them again, so nothing below says how fast it is.
       `wifi hw`, `wifi help`, `wifi more`
     Works in QEMU, 27 December 2026 (gate9r-l)
       the Proxmox pack (part 16): Proxmox's own kernel up in 89 s, e1000
-      found, an address by DHCP, online at 96 s
+      found, an address by DHCP, online at 96 s; its 97 MB core alone:
+      up in 81 s, online the same way
+      `usb ehci`: the 154 MB pack read only through rfOS's own EHCI
+      `usb uhci`: keys from a USB keyboard on a UHCI reach the prompt
     Built, not yet run
       a USB adapter's controller lent (part 6), the key's dots and wipes
       (part 15)
@@ -411,22 +414,35 @@ built for, so the face boots that ISO's own kernel, unchanged.
 
     sh tools/adapter-pack/proxmoxusb.sh ISO BIN OUT
 
-    OUT/wifi.pack     about 150 MB: the kernel (58 MB), 166 drivers (54 MB):
-                      USB host controllers, every USB wireless and wired
-                      network adapter, the radio stack, WPA2's ciphers,
-                      e1000 for QEMU; the firmware they name (32 MB, read
-                      only for a USB adapter). Put it on the stick with
+    OUT/wifi.pack     97 MB, the core: what gets out from nearly any
+                      machine. The kernel (58 MB), 76 drivers (27 MB): the
+                      onboard wired cards most boards carry (e1000, e1000e,
+                      igb, igc, r8169, tg3, alx, atl1c), USB Ethernet and a
+                      phone sharing its connection (r8152, ax88179, asix,
+                      cdc_ether, cdc_ncm, cdc_mbim, rndis_host, ipheth,
+                      qmi_wwan), the USB host controllers, the radio stack
+                      and WPA2's ciphers, the USB wifi families most
+                      dongles are (rtw88 *u, the T3U Plus among them,
+                      rtl8xxxu, mt7601u, mt76x0u, mt76x2u, mt7921u,
+                      ath9k_htc, rt2800usb, carl9170); their firmware (2 MB:
+                      a USB adapter's under maker 0C03, an onboard card's
+                      under its PCI vendor). Put it on the stick with
                       drop-iso as the rider "wifi"
+    OUT/wifi-aux.tar.xz
+                      13 MB (56 MB unpacked), the rest, for later: every
+                      other USB wireless and wired adapter's driver (80,
+                      rtw89, brcmfmac, mwifiex, ath10k, ath6kl and the rare
+                      old families) and its firmware, as lib/modules and
+                      lib/firmware
     OUT/proxmox-drivers.tar.xz
                       18 MB, for rfOS to borrow, as alpine-drivers.tar.xz:
                       the kinds the light Alpine had none of: every wireless
                       family, TV tuners, sound cards, the motherboard
                       speaker (pcspkr). No firmware
 
-The USB families in it: rtw88 and rtw89 (Realtek, the T3U Plus among them),
-rtl8xxxu, rtl8187, mt76 (MediaTek), rt2800usb (Ralink), ath9k_htc, carl9170,
-ar5523 (Atheros), brcmfmac, zd1211rw, and USB wired: r8152, ax88179, asix,
-cdc_ether, rndis_host (a phone sharing its connection).
+Josef, 27 Dec 2026: what is most likely to get out everywhere goes in the
+core, the rest is an auxiliary download. The core is listed by name in
+proxmoxusb.sh (CORE). Most of what is left of its size is the stock kernel.
 PCI wireless cards are not in this pack yet: their firmware is large
 (Intel's alone is over 100 MB), and only some of it fits.
 

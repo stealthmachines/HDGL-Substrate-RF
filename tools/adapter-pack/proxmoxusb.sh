@@ -5,13 +5,17 @@
 # drivers name. Nothing else of Proxmox: no programs, no other drivers.
 #   sh proxmoxusb.sh proxmox-backup-server_X.iso BIN OUT
 # BIN: busybox arkline wpa_supplicant wpa_cli, all static (as pack.sh).
-# Makes two things in OUT:
-#   wifi.pack                the `wifi` face: that ISO's own kernel, unchanged
-#                            (a driver file loads only into the kernel it was
-#                            built for), USB host controllers, every USB
-#                            wireless and wired network adapter's driver, the
-#                            radio stack, the ciphers WPA2 needs, e1000/e1000e
-#                            (to test in QEMU), and the USB adapters' firmware
+# Makes three things in OUT:
+#   wifi.pack                the `wifi` face, its core: what gets out from
+#                            nearly any machine. That ISO's own kernel,
+#                            unchanged (a driver file loads only into the
+#                            kernel it was built for); the onboard wired
+#                            cards most boards carry; USB Ethernet and phone
+#                            tethering; the USB host controllers; the radio
+#                            stack and the ciphers WPA2 needs; the USB wifi
+#                            families most dongles are; their firmware
+#   wifi-aux.tar.xz          the rest of every USB wireless and wired adapter
+#                            driver and their firmware, for later (lib/...)
 #   proxmox-drivers.tar.xz   for rfOS to borrow, as alpine-drivers.tar.xz: the
 #                            kinds the light Alpine had not: wireless (every
 #                            family), TV tuners, sound cards, the motherboard
@@ -49,30 +53,53 @@ lean() {
             k = split(dep[m], d, " "); for (i = 1; i <= k; i++) st[++n] = d[i] }
         for (m in got) print m }' "$1" $M/modules.dep | sort
 }
-# 1. the wifi pack
-(cd $M && { for f in $(find kernel/drivers/net/wireless kernel/drivers/net/usb -name '*.ko*'); do
-        modinfo -F alias "$f" | grep -q '^usb:' && echo "$f"; done
-    find kernel/drivers/usb/host kernel/net/wireless kernel/net/mac80211 \
-         kernel/crypto/ccm.ko* kernel/crypto/cmac.ko* kernel/crypto/gcm.ko* \
-         kernel/drivers/net/ethernet/intel/e1000 kernel/drivers/net/ethernet/intel/e1000e \
-         -name '*.ko*' 2>/dev/null; } | sort -u) > want
+# 1. the wifi pack: the core, by name (Josef, 27 Dec 2026: what is most
+# likely to get out everywhere in the core, the rest an auxiliary download)
+CORE='e1000 e1000e igb igc r8169 tg3 alx atl1c
+    r8152 ax88179_178a asix cdc_ether cdc_ncm cdc_mbim rndis_host ipheth qmi_wwan
+    xhci-pci xhci-hcd ehci-pci ehci-hcd ohci-pci ohci-hcd uhci-hcd
+    cfg80211 mac80211 ccm cmac gcm
+    rtw88_8822bu rtw88_8821cu rtw88_8822cu rtw88_8723du rtw88_8812au rtw88_8821au
+    rtl8xxxu mt7601u mt76x0u mt76x2u mt7921u ath9k_htc rt2800usb carl9170'
+for n in $CORE; do echo "$n"; done | awk 'NR == FNR { w[$1] = 1; next }
+    { split($1, p, ":"); b = p[1]; sub(/.*\//, "", b); sub(/\.ko.*/, "", b)
+      if (b in w) print p[1] }' - $M/modules.dep | sort -u > want
 lean want > all
-echo "  wifi pack: $(wc -l < want) drivers listed, $(wc -l < all) with what they lean on ($K)"
+echo "  wifi pack (core): $(wc -l < want) drivers listed, $(wc -l < all) with what they lean on ($K)"
+# the rest, for later: every other USB adapter driver, and what it leans on
+(cd $M && { for f in $(find kernel/drivers/net/wireless kernel/drivers/net/usb -name '*.ko*'); do
+        modinfo -F alias "$f" | grep -q '^usb:' && echo "$f"; done; } | sort -u) > wantx
+lean wantx | comm -23 - all > aux
 mkdir -p mods/lib/modules/$K
 while read m; do mkdir -p mods/lib/modules/$K/$(dirname $m); cp $M/$m mods/lib/modules/$K/$m; done < all
 cp $M/modules.builtin $M/modules.builtin.modinfo $M/modules.order mods/lib/modules/$K/
-mkdir -p FW/0c03                         # maker 0C03: every USB adapter
-while read m; do modinfo -F firmware $M/$m; done < all | sort -u | while read -r x; do
-    for g in f/lib/firmware/$x f/lib/firmware/$x.zst f/lib/firmware/$x.xz; do
-        [ -f "$g" ] || continue          # (a name may be a pattern: each file)
-        r=${g#f/lib/firmware/}
-        mkdir -p "FW/0c03/$(dirname "$r")"; cp "$g" "FW/0c03/$r"
+# firmware: a USB adapter's under maker 0C03; an onboard card's under its
+# PCI vendor (the face is handed the one for the card it is lent)
+fwcp() {                                 # module, folder
+    modinfo -F firmware $M/$1 | while read -r x; do
+        for g in f/lib/firmware/$x f/lib/firmware/$x.zst f/lib/firmware/$x.xz; do
+            [ -f "$g" ] || continue      # (a name may be a pattern: each file)
+            r=${g#f/lib/firmware/}
+            mkdir -p "$2/$(dirname "$r")"; cp "$g" "$2/$r"
+        done
+    done
+}
+mkdir -p FW/0c03
+while read m; do
+    v=$(modinfo -F alias $M/$m | sed -n 's/^pci:v0000\([0-9A-F]\{4\}\).*/\1/p' | sort | uniq -c | sort -rn | awk 'NR == 1 { print $2 }' | tr A-F a-f)
+    modinfo -F alias $M/$m | grep -q '^usb:' && v=0c03
+    [ -n "$v" ] && fwcp $m FW/$v
+done < all
+for d in FW/*; do
+    for l in f/lib/firmware/LICENCE.* f/lib/firmware/LICENSE.* f/lib/firmware/WHENCE; do
+        [ -e "$l" ] && cp "$l" $d/
     done
 done
-for l in f/lib/firmware/LICENCE.* f/lib/firmware/LICENSE.* f/lib/firmware/WHENCE; do
-    [ -e "$l" ] && cp "$l" FW/0c03/
-done
-echo "  wifi pack: firmware $(find FW/0c03 -type f | wc -l) files, $(du -sh FW/0c03 | cut -f1)"
+echo "  wifi pack: firmware $(find FW -type f | wc -l) files, $(du -sh FW | cut -f1) ($(ls FW | tr '\n' ' '))"
+mkdir -p ax/lib/modules/$K ax/lib/firmware
+while read m; do mkdir -p ax/lib/modules/$K/$(dirname $m); cp $M/$m ax/lib/modules/$K/$m; fwcp $m ax/lib/firmware; done < aux
+(cd ax && tar -cJf "$out/wifi-aux.tar.xz" --owner=0 --group=0 --sort=name lib)
+echo "  wifi-aux: $(wc -l < aux) drivers, $(du -sh ax | cut -f1) before xz"
 CMD='console=ttyS0 pci=conf1,nomsi nolapic noapic noirqdebug nohpet acpi=off nosmp mitigations=off panic=0 quiet'
 KERNEL=$w/kernel.bin MODS=$w/mods BIN=$bin FW=$w/FW CMD="$CMD" ENTRY=$ENTRY sh "$here/pack.sh" "$out/wifi.pack"
 # 2. the kinds the light Alpine set aside
