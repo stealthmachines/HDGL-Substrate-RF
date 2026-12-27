@@ -20,22 +20,92 @@
 #                 ark's admin, and every stick, yours too, checks that itself.
 #   -Key <file>   that key (32 bytes), e.g. the copy kept from before
 #
-#   powershell -ExecutionPolicy Bypass -File .\Burn-Stick.ps1 [-Key <file.key>] [-Image <img>] [-Iso <TempleOS ISO>]
+#   powershell -ExecutionPolicy Bypass -File .\Burn-Stick.ps1 [-Key <file.key>] [-Image <img>] [-Iso <TempleOS ISO>] [-Skip <names>] [-Only <names>] [-Yes]
+#   What goes onto the drive is asked as a list, everything ticked; type the
+#   numbers to untick or tick again, Enter when it is right. -Skip / -Only
+#   choose by name instead (exe, readme, linux, source, ovcli, drivers,
+#   templeos, wifi, wifi-aux, an ISO's file name), -Yes takes it without asking.
+#   Whatever is ticked and not in this folder (never fetched, or quarantined
+#   by Windows Defender as Wacatac.B!ml, a false positive on small unsigned
+#   programs) is fetched again from the library (LIBRARY.txt beside this
+#   script: release/LIBRARY.txt of this version) and checked against its
+#   SHA-256 first, so the folder comes to the state chosen from any state.
+#   The ISO library: every ISO in the library, and any you put in the isos
+#   folder beside this script, is offered for the drive's ISOs folder.
 #   -Target <file>: lay out rfOS's part and the table in a file (for trying it; no drive is formatted)
 #
 # No third-party code. Needs Administrator for a stick.
 # (c) ZCHG.org: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
-param([string]$Key, [string]$Image, [string]$Iso, [string]$Target)
+param([string]$Key, [string]$Image, [string]$Iso, [string]$Target, [string[]]$Skip, [string[]]$Only, [switch]$Yes)
 $ErrorActionPreference = 'Stop'
+$Only = @($Only | ForEach-Object { $_ -split ',' } | Where-Object { $_ }); $Skip = @($Skip | ForEach-Object { $_ -split ',' } | Where-Object { $_ })   # -File hands a list as one word
 $here = $PSScriptRoot
+$REND = 16777216L                                   # rfOS's own space ends at 8 GB (sectors)
+
+# the library: name, repo path, SHA-256, file it gives, where on the drive, what
+$lib = @(); $base = $null
+if (Test-Path -LiteralPath "$here\LIBRARY.txt") {
+    foreach ($l in Get-Content -LiteralPath "$here\LIBRARY.txt") {
+        $f = $l.Trim() -split '\s+', 6
+        if ($f[0] -eq 'base') { $base = $f[1] }
+        elseif ($f.Count -ge 5 -and $f[0] -notlike '#*') { $lib += [pscustomobject]@{ Name = $f[0]; Path = $f[1]; Sha = $f[2]; File = $f[3]; To = $f[4]; What = $f[5] } }
+    }
+}
+function Get-Lib($e) {                                # fetch one library entry into this folder, checked first
+    if ($e.Path -eq '-') { return "  $($e.Name): bring your own: put $($e.File) in this folder (SHA-256 $($e.Sha))" }
+    if (-not $base) { return "  $($e.Name): no library list here (LIBRARY.txt), so it cannot be fetched" }
+    $tmp = Join-Path $here ('fetch-' + (Split-Path -Leaf $e.Path))
+    "  fetching $($e.Path)"
+    $ProgressPreference = 'SilentlyContinue'
+    [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
+    Invoke-WebRequest -UseBasicParsing -Uri "$base/$($e.Path)" -OutFile $tmp
+    $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmp).Hash.ToLower()
+    if ($got -ne $e.Sha) { Remove-Item -LiteralPath $tmp; throw "$($e.Path) is not this version's file (SHA-256 $got). Nothing was written to any stick." }
+    if ($tmp -like '*.zip') { Expand-Archive -LiteralPath $tmp -DestinationPath $here -Force; Remove-Item -LiteralPath $tmp }
+    else { Move-Item -Force -LiteralPath $tmp -Destination (Join-Path $here $e.File) }
+}
+# what can go onto the drive: the build's own files, then the library's, then the isos folder's
+$pick = @(
+    [pscustomobject]@{ Key = 'exe';      File = 'rfos-self.exe';          To = '.';    From = 'build'; What = 'rfos-self for Windows: rfOS, the wormhole, ISOs, drag and drop' }
+    [pscustomobject]@{ Key = 'readme';   File = 'READ-ME.txt';            To = '.';    From = 'build'; What = 'READ-ME' }
+    [pscustomobject]@{ Key = 'linux';    File = 'rfos-self-linux-x86_64'; To = 'more'; From = 'build'; What = 'rfos-self for Linux' }
+    [pscustomobject]@{ Key = 'source';   File = 'rfos-self-src';          To = 'more'; From = 'build'; What = "rfos-self's source" }
+    [pscustomobject]@{ Key = 'ovcli';    File = 'ovcli.exe';              To = 'more'; From = 'build'; What = 'ovcli, the hatch client' }
+    [pscustomobject]@{ Key = 'drivers';  File = 'alpine-drivers.tar.xz';  To = 'more'; From = 'build'; What = 'the Alpine drivers' }
+)
+foreach ($e in $lib | Where-Object { $_.File -ne '-' }) { $pick += [pscustomobject]@{ Key = $e.Name; File = $e.File; To = $e.To; From = $e.Name; What = $e.What } }
+if (Test-Path -LiteralPath "$here\isos") {
+    foreach ($i in Get-ChildItem -LiteralPath "$here\isos" -File) { $pick += [pscustomobject]@{ Key = $i.Name; File = "isos\$($i.Name)"; To = 'ISOs'; From = $null; What = 'from your isos folder' } }
+}
+$on = @{}
+foreach ($e in $pick) { $on[$e.Key] = (-not $Only -or $Only -contains $e.Key) -and -not ($Skip -contains $e.Key) }
+if (-not $Yes) {
+    while ($true) {
+        ''; 'What goes onto the stick:'
+        for ($i = 0; $i -lt $pick.Count; $i++) {
+            $e = $pick[$i]
+            $st = if (Test-Path -LiteralPath (Join-Path $here $e.File)) { 'here' } elseif ($e.From -and ($lib | Where-Object Name -eq $e.From).Path -eq '-') { 'bring' } elseif ($e.From) { 'to fetch' } else { 'missing' }
+            '  {0,2} [{1}] {2,-24} {3,-9} {4}' -f ($i + 1), $(if ($on[$e.Key]) { 'x' } else { ' ' }), $e.Key, $st, $e.What
+        }
+        $r = (Read-Host 'Numbers to switch (e.g. 3 5), Enter when it is right').Trim()
+        if (-not $r) { break }
+        foreach ($t in $r -split '[\s,]+') { $k = 0; if ([int]::TryParse($t, [ref]$k) -and $k -ge 1 -and $k -le $pick.Count) { $kk = $pick[$k - 1].Key; $on[$kk] = -not $on[$kk] } }
+    }
+}
+# the folder to the state chosen: whatever is ticked and not here is fetched (TempleOS always: rfOS's own space holds it)
+$need = @($pick | Where-Object { $on[$_.Key] -and $_.From -and -not (Test-Path -LiteralPath (Join-Path $here $_.File)) } | ForEach-Object From)
+if (-not @(Get-ChildItem -LiteralPath $here -Filter 'TempleOS*.ISO')) { $need += 'templeos' }
+if (-not @(Get-ChildItem -LiteralPath $here -Filter '*_full.img')) { $need += 'build' }
+foreach ($n in $need | Select-Object -Unique) { $e = $lib | Where-Object Name -eq $n; if ($e) { Get-Lib $e } else { "  $n is not in the library list" } }
 if (-not $Image) { $Image = @(Get-ChildItem -LiteralPath $here -Filter '*_full.img' | Sort-Object LastWriteTime -Descending)[0].FullName }
 if (-not $Iso) { $Iso = @(Get-ChildItem -LiteralPath $here -Filter 'TempleOS*.ISO')[0].FullName }
 if (-not $Image -or -not (Test-Path -LiteralPath $Image)) { throw "No rfOS image (*_full.img) beside this script. Nothing was written." }
 if (-not $Iso -or -not (Test-Path -LiteralPath $Iso)) { throw "No TempleOS ISO beside this script. Nothing was written." }
-$REND = 16777216L                                   # rfOS's own space ends at 8 GB (sectors)
+$chosen = @($pick | Where-Object { $on[$_.Key] } | ForEach-Object Key)
 
 if (-not $Target -and -not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')) {
-    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$PSCommandPath`"", '-Image', "`"$Image`"", '-Iso', "`"$Iso`"")
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$PSCommandPath`"", '-Image', "`"$Image`"", '-Iso', "`"$Iso`"", '-Yes')
+    if ($chosen) { $a += @('-Only', (($chosen | ForEach-Object { "`"$_`"" }) -join ',')) } else { $a += @('-Only', 'none') }
     if ($Key) { $a += @('-Key', "`"$Key`"") }
     Start-Process powershell -Verb RunAs -ArgumentList $a
     return
@@ -123,10 +193,18 @@ $v = $p | Format-Volume -FileSystem exFAT -NewFileSystemLabel RFOS -Confirm:$fal
 if (-not $p.DriveLetter -or $p.DriveLetter -eq [char]0) { $p | Add-PartitionAccessPath -AssignDriveLetter; $p = Get-Partition -DiskNumber $n -PartitionNumber $p.PartitionNumber }
 $d = "$($p.DriveLetter):\"
 New-Item -ItemType Directory -Force "$d\ISOs", "$d\Files", "$d\more" | Out-Null
-foreach ($f in 'rfos-self.exe', 'READ-ME.txt') { if (Test-Path -LiteralPath "$here\$f") { Copy-Item -LiteralPath "$here\$f" -Destination $d } }
-foreach ($f in 'ovcli.exe', 'rfos-self-linux-x86_64', 'alpine-drivers.tar.xz') { if (Test-Path -LiteralPath "$here\$f") { Copy-Item -LiteralPath "$here\$f" -Destination "$d\more" } }
-if (Test-Path -LiteralPath "$here\rfos-self-src") { Copy-Item -Recurse -LiteralPath "$here\rfos-self-src" -Destination "$d\more" }
+# what was chosen: file beside this script -> folder on the drive
+$missing = @()
+foreach ($e in $pick | Where-Object { $on[$_.Key] }) {
+    $src = Join-Path $here $e.File
+    if (Test-Path -LiteralPath $src) { Copy-Item -Recurse -LiteralPath $src -Destination (Join-Path $d $e.To); "  $($e.Key) -> $(Join-Path $d $e.To)" }
+    else { $missing += $e.Key }
+}
 ""
+if ($missing) {
+    "Chosen but not in this folder, so not on the stick: $($missing -join ', ')."
+    if ($missing -contains 'exe' -or $missing -contains 'ovcli') { "  (Windows Defender may have quarantined it as Wacatac.B!ml, a false positive on small unsigned programs: Windows Security > Protection history can restore it, then run this again.)" }
+}
 "The stick is ready: $what. It opens in Windows as $d (RFOS)."
 "Double-click rfos-self.exe on it: rfOS, F5 the wormhole, F6 an ISO from the ISOs folder, drag files onto the window."
 "Or start a computer from it the BIOS (legacy) way."

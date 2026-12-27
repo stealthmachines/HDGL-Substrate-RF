@@ -24,8 +24,21 @@ You need a computer (Windows, Linux or macOS) and a USB stick of 16 GB or more.
    sh -c "$(curl -fsSL https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-k/tools/road/install-stick.sh)"
    ```
 
-3. Allow it when asked (Windows: **Yes**; Linux or macOS: your password). Pick your stick from the list.
-4. Wait for **"The stick is ready"**. If your computer offers to format anything, say no.
+3. Windows: a list shows what goes onto the stick, everything ticked (rfos-self for
+   Windows and Linux, its source, the drivers, TempleOS, the wifi pack and its aux, every
+   ISO in the library). Type numbers to untick, Enter when it is right. Whatever is
+   ticked and not downloaded yet is fetched and checked first; run the line again any
+   time to bring the folder to a new choice. The same names work as flags:
+
+   ```powershell
+   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-k/tools/road/Install-Stick.ps1))) -Skip wifi,wifi-aux
+   ```
+
+   (`-Only exe,templeos` takes just those, `-Yes` asks nothing.) The ISO library is
+   `release/isos` with one line each in `release/LIBRARY.txt`; an ISO of your own goes
+   in the `isos` folder beside Burn-Stick.ps1.
+4. Allow it when asked (Windows: **Yes**; Linux or macOS: your password). Pick your stick from the list.
+5. Wait for **"The stick is ready"**. If your computer offers to format anything, say no.
 
 **Using it:** the stick shows up as a drive called **RFOS**. Double-click
 `rfos-self.exe` on it to start rfOS in a window. **F5** opens the ark. Copy ISOs

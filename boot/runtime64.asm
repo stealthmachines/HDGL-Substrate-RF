@@ -2364,32 +2364,22 @@ runtime_entry:
     jz   .cmd_dna_no
     mov  rsi, .sh_dna_hdr
     call .com1_str
-    mov  eax, 0
-    cpuid
-    ; vendor = EBX:EDX:ECX (push in reverse so pop order = EBX,EDX,ECX)
+    push rbx                     ; the caller's: cpuid takes them
     push rcx
     push rdx
-    push rbx
-    mov  rcx, 3
-.dna_v:
-    pop  rax
-    mov  rdx, 4
-.dna_c:
-    push rax
-    and  al, 0xFF
-    call .com1_send
-    pop  rax
-    shr  rax, 8
-    dec  rdx
-    jnz  .dna_c
-    loop .dna_v
-    pop  rbx
+    xor  eax, eax
+    cpuid                        ; vendor = EBX:EDX:ECX, 12 characters
+    sub  rsp, 16
+    mov  [rsp], ebx
+    mov  [rsp + 4], edx
+    mov  [rsp + 8], ecx
+    mov  dword [rsp + 12], 0x000A0D   ; CR LF, end
+    mov  rsi, rsp
+    call .com1_str
+    add  rsp, 16
     pop  rdx
     pop  rcx
-    mov  al, 13
-    call .com1_send
-    mov  al, 10
-    call .com1_send
+    pop  rbx
     mov  rsi, .sh_dna_64
     call .com1_str
     mov  eax, 1
