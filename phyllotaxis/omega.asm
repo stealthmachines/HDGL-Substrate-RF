@@ -1687,8 +1687,14 @@ ln_buf:           resb 72
 cell_a:           resq CELL_WORDS
 cell_b:           resq CELL_WORDS
 cell_s:           resq CELL_WORDS
-cell_t:           resq CELL_WORDS
-cell_one:         resq CELL_WORDS
+%ifdef HDGL_METAL
+%assign HI_NEXT (HI_NEXT + 63) & ~63    ; (high bss, 64-aligned: low memory is full)
+%endif
+HIRES cell_t, CELL_WORDS * 8
+%ifdef HDGL_METAL
+%assign HI_NEXT (HI_NEXT + 63) & ~63
+%endif
+HIRES cell_one, CELL_WORDS * 8
 %ifdef HDGL_INNER
 inner_end:
 %endif

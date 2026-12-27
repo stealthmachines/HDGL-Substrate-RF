@@ -2568,7 +2568,11 @@ usb_cmd:                                 ; rsi = "usb [watch [s]]"
     jne  .w
     inc  rbx
     jmp  .sk
-.w: call usb_on
+.w: cmp  dword [rbx], 'ehci'             ; `usb ehci`: the older controllers
+    jne  .xh
+    call eh_take
+    jmp  .x
+.xh:call usb_on
     cmp  dword [rbx], 'watc'
     jne  .x
     add  rbx, 5

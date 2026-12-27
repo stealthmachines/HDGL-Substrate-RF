@@ -356,11 +356,16 @@ st_io:
     je   .usb
     cmp  r8d, 2
     je   .sata
+    cmp  r8d, 3                          ; the stick on EHCI (usb_ehci.asm)
+    je   .ehci
 .not:
     mov  eax, -1
     jmp  .x
 .usb:
     call xh_disk
+    jmp  .x
+.ehci:
+    call eh_disk
     jmp  .x
 .sata:
     lea  r8, [rel st_port]
