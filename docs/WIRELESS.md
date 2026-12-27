@@ -318,7 +318,7 @@ loader or CD is involved. Settings that matter:
 
     command line: console=ttyS0 pci=conf1 nolapic noapic noirqdebug nohpet
                   panic=0 quiet
-    for Proxmox's kernel (part 16), also: pci=nomsi acpi=off nosmp nokaslr
+    for Proxmox's kernel (part 16), also: pci=nomsi acpi=off nosmp
                   mitigations=off. Its entry is in .init.text, so the
                   pack's entry field says where (ENTRY= to pack.sh)
 
@@ -334,6 +334,12 @@ the way to rfOS emulating them again, so nothing below says how fast it is.
       `wifi`, a radio simulated inside the face: hears the network, joins it
       with its WPA2 key
       `wifi hw`, `wifi help`, `wifi more`
+    Works in QEMU, 27 December 2026 (gate9r-l)
+      the Proxmox pack (part 16): Proxmox's own kernel up in 89 s, e1000
+      found, an address by DHCP, online at 96 s
+    Built, not yet run
+      a USB adapter's controller lent (part 6), the key's dots and wipes
+      (part 15)
     Not tried yet
       any real wireless card, the Atheros 168C:002B included
       any real machine at all for `wifi`

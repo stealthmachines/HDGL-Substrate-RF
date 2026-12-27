@@ -73,7 +73,7 @@ for l in f/lib/firmware/LICENCE.* f/lib/firmware/LICENSE.* f/lib/firmware/WHENCE
     [ -e "$l" ] && cp "$l" FW/0c03/
 done
 echo "  wifi pack: firmware $(find FW/0c03 -type f | wc -l) files, $(du -sh FW/0c03 | cut -f1)"
-CMD='console=ttyS0 pci=conf1,nomsi nolapic noapic noirqdebug nohpet acpi=off nosmp nokaslr mitigations=off panic=0 quiet'
+CMD='console=ttyS0 pci=conf1,nomsi nolapic noapic noirqdebug nohpet acpi=off nosmp mitigations=off panic=0 quiet'
 KERNEL=$w/kernel.bin MODS=$w/mods BIN=$bin FW=$w/FW CMD="$CMD" ENTRY=$ENTRY sh "$here/pack.sh" "$out/wifi.pack"
 # 2. the kinds the light Alpine set aside
 (cd $M && find kernel/drivers/net/wireless kernel/drivers/media/tuners kernel/drivers/media/dvb-core \
