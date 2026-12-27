@@ -29,10 +29,10 @@ UH_QH       equ UH_BASE + 0x8000         ; 64 B a controller: +0 control queue
                                          ;   head, +16 port 0's, +32 port 1's
 UH_TD       equ UH_BASE + 0x9000         ; a control transfer's descriptors
 UH_NTD      equ 46                       ;   (32 B each)
-UH_ITD      equ UH_BASE + 0xA000         ; a device's interrupt descriptor, 32 B
+UH_ITD      equ UH_BASE + 0xA000         ; a device's interrupt descriptors, 64 B
 UH_SET      equ UH_BASE + 0xB000         ; a control request's 8 bytes
 UH_DESC     equ UH_BASE + 0xC000         ; descriptors, 4 KB
-UH_REP      equ UH_BASE + 0xD000         ; reports, 64 B a device
+UH_REP      equ UH_BASE + 0xD000         ; reports, 256 B a device
 UH_MAXC     equ 8
 UH_MAXD     equ 16
 UH_DEVSZ    equ 32                       ; per device: +0 I/O base, +2 address,
@@ -447,88 +447,168 @@ uh_look:
     pop  rbx
     ret
 
-; uh_arm: rsi = a device record → its interrupt descriptor ready again, on
-; its queue head
-uh_arm:
-    push rax
-    push rcx
-    push rdi
+; Each device keeps UH_NQ interrupt descriptors queued one after another, so
+; the controller takes report after report by itself while this OS rests;
+; a key pressed and let go between two looks is not lost. Descriptor k of
+; device i at UH_ITD + i·64 + k·16, its report at UH_REP + i·256 + k·64.
+; Record +13: the next one to look at (they finish in order), +6: the toggle
+; the next one armed gets.
+UH_NQ       equ 4
+
+; uh_td: rsi = device, ecx = k → rdi = its descriptor, eax = its report
+uh_td:
     movzx edi, byte [rsi + 12]
-    shl  edi, 5
-    add  edi, UH_ITD
+    shl  edi, 6
+    lea  edi, [rdi + rcx*8]
+    lea  edi, [rdi + rcx*8 + UH_ITD]
     movzx eax, byte [rsi + 12]
-    shl  eax, 6
-    add  eax, UH_REP
+    shl  eax, 8
+    shl  ecx, 6
+    lea  eax, [rax + rcx + UH_REP]
+    shr  ecx, 6
+    ret
+
+; uh_fill: rsi = device, ecx = k: its descriptor active, at the end of the
+; queue (link: none), with the next toggle → rdi = it
+uh_fill:
+    push rax
+    push rdx
+    call uh_td
     mov  qword [rax], 0
     mov  [rdi + 12], eax
-    mov  dword [rdi], 1                  ; the only one on its queue
+    mov  dword [rdi], 1
+    movzx eax, byte [rsi + 5]
+    dec  eax
+    shl  eax, 21
+    movzx edx, byte [rsi + 6]
+    xor  byte [rsi + 6], 1
+    shl  edx, 19
+    or   eax, edx
+    movzx edx, byte [rsi + 4]
+    shl  edx, 15
+    or   eax, edx
+    movzx edx, byte [rsi + 2]
+    shl  edx, 8
+    or   eax, edx
+    or   eax, 0x69                       ; IN
+    mov  [rdi + 8], eax
     movzx eax, byte [rsi + 7]
     shl  eax, 26
     or   eax, (3 << 27) | (1 << 23)      ; three tries, active
     mov  [rdi + 4], eax
-    movzx eax, byte [rsi + 5]
-    dec  eax
-    shl  eax, 21
-    movzx ecx, byte [rsi + 6]
-    shl  ecx, 19
-    or   eax, ecx
-    movzx ecx, byte [rsi + 4]
-    shl  ecx, 15
-    or   eax, ecx
-    movzx ecx, byte [rsi + 2]
-    shl  ecx, 8
-    or   eax, ecx
-    or   eax, 0x69                       ; IN
-    mov  [rdi + 8], eax
+    pop  rdx
+    pop  rax
+    ret
+
+; uh_arm: rsi = device: the whole queue built afresh from the toggle at +6
+uh_arm:
+    push rax
+    push rcx
+    push rdi
+    push r8
+    mov  eax, [rsi + 8]                  ; its queue head: empty while built
+    mov  dword [rax + 4], 1
     mfence
+    xor  r8d, r8d                        ; the one before
+    xor  ecx, ecx
+.l: call uh_fill
+    test r8d, r8d
+    jz   .f
+    lea  eax, [rdi + 4]                  ; linked depth first
+    mov  [r8], eax
+.f: mov  r8d, edi
+    inc  ecx
+    cmp  ecx, UH_NQ
+    jb   .l
+    mov  byte [rsi + 13], 0
+    mfence
+    xor  ecx, ecx
+    call uh_td
     mov  eax, [rsi + 8]
     mov  [rax + 4], edi
+    pop  r8
     pop  rdi
     pop  rcx
     pop  rax
     ret
 
-; uh_poll: from usb_poll: each device's descriptor; a finished one's report
-; to the face or the console (the same path as an xHCI's), then armed again
+; uh_poll: from usb_poll: each device's finished descriptors, in order: a
+; report to the face or the console (the same path as an xHCI's), then that
+; descriptor armed again at the end of its queue
 uh_poll:
     cmp  dword [rel uh_nd], 0
     je   .r
     push rax
     push rcx
+    push rdx
     push rsi
     push rdi
-    xor  ecx, ecx
-.l: cmp  ecx, [rel uh_nd]
+    push r8
+    xor  r8d, r8d
+.l: cmp  r8d, [rel uh_nd]
     jae  .x
-    mov  esi, ecx
+    mov  esi, r8d
     shl  esi, 5
     lea  rax, [rel uh_dev]
     add  rsi, rax
-    mov  edi, ecx
-    shl  edi, 5
-    add  edi, UH_ITD
+    mov  edx, UH_NQ                      ; at most one round
+.t: movzx ecx, byte [rsi + 13]
+    call uh_td
     mov  eax, [rdi + 4]
     test eax, 1 << 23                    ; still waiting (NAKed)
     jnz  .n
-    test eax, UH_ERR                     ; failed: the same toggle again
-    jnz  .re
-    xor  byte [rsi + 6], 1
-    and  eax, 0x7FF
+    test eax, UH_ERR                     ; failed: the queue again, from
+    jz   .ok                             ;   that one's toggle
+    mov  eax, [rdi + 8]
+    shr  eax, 19
+    and  al, 1
+    mov  [rsi + 6], al
+    call uh_arm
+    jmp  .n
+.ok:and  eax, 0x7FF
     cmp  eax, 0x7FF                      ; nothing in it
     je   .re
-    push rcx
+    push rdx
+    push rdi
+    push rsi
     mov  edi, [rdi + 12]
     cmp  byte [rsi + 3], 2
     je   .ms
     call xh_keys
     jmp  .d
 .ms:call ms_report
-.d: pop  rcx
-.re:call uh_arm
-.n: inc  ecx
+.d: pop  rsi
+    pop  rdi
+    pop  rdx
+.re:movzx ecx, byte [rsi + 13]           ; armed again, the last in line
+    call uh_fill
+    mov  eax, ecx                        ; the one before it (now last but
+    add  eax, UH_NQ - 1                  ;   one) points at it
+    and  eax, UH_NQ - 1
+    push rdi
+    mov  ecx, eax
+    call uh_td
+    mov  rax, rdi
+    pop  rdi
+    lea  ecx, [rdi + 4]
+    mov  [rax], ecx
+    mfence
+    mov  rax, [rsi + 8]                  ; the controller at the end of the
+    test dword [rax + 4], 1              ;   queue already: start it here
+    jz   .nx
+    mov  [rax + 4], edi
+.nx:movzx eax, byte [rsi + 13]
+    inc  eax
+    and  eax, UH_NQ - 1
+    mov  [rsi + 13], al
+    dec  edx
+    jnz  .t
+.n: inc  r8d
     jmp  .l
-.x: pop  rdi
+.x: pop  r8
+    pop  rdi
     pop  rsi
+    pop  rdx
     pop  rcx
     pop  rax
 .r: ret
