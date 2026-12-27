@@ -1590,6 +1590,7 @@ hp_hw:       db "hardware: all of it one lattice",10
              db "  picture [secs]           the card draws the phyllotaxis spiral, no driver",10
              db "  hw [claim|release kbd]   census, Omega, claims",10
              db "  usb [watch]              keyboards, mice, the stick",10
+             db "  usb ehci                 the stick on an older EHCI, served here",10
              db "  cores                    every core more steps of the one Omega",10
              db "  info | dna               cpu/mem/pci and mode | the hardware genome",10
              db "  nic | uart               router NICs | serial ports",10
