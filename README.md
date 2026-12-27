@@ -15,13 +15,13 @@ You need a computer (Windows, Linux or macOS) and a USB stick of 16 GB or more.
    **Windows** (PowerShell):
 
    ```powershell
-   irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-n/tools/road/Install-Stick.ps1 | iex
+   irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-p/tools/road/Install-Stick.ps1 | iex
    ```
 
    **Linux or macOS** (Terminal):
 
    ```sh
-   sh -c "$(curl -fsSL https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-n/tools/road/install-stick.sh)"
+   sh -c "$(curl -fsSL https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-p/tools/road/install-stick.sh)"
    ```
 
 3. Allow it when asked (Windows: **Yes**; Linux or macOS: your password). Pick your stick from the list.

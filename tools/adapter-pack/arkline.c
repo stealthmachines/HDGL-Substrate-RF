@@ -7,6 +7,8 @@
  *   K  a line typed in rfOS        -> the script's input
  *   T  the script's output         -> rfOS's screen
  *   S  "@up" / "@down" from the script -> online or not
+ *   H  "@hide" from the script -> the next line typed is a secret (a key):
+ *      rfOS shows dots for it, remembers nothing of it, wipes its copy
  *   U  a datagram: from rfOS with the address (4) and port (2) it goes to in
  *      front; to rfOS as it came, only from the address last written to
  * Nothing here knows a key of rfOS's: the datagrams are sealed already.
@@ -61,6 +63,7 @@ static void said(const char *p, unsigned n)
         if (c != '\n' && k < sizeof line) continue;
         if (k == 4 && !memcmp(line, "@up", 3)) to_rfos('S', "\1", 1);
         else if (k == 6 && !memcmp(line, "@down", 5)) to_rfos('S', "\0", 1);
+        else if (k == 6 && !memcmp(line, "@hide", 5)) to_rfos('H', "", 0);
         else to_rfos('T', line, k);
         k = 0;
     }

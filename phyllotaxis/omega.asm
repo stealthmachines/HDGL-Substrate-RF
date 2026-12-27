@@ -106,6 +106,12 @@ sub_gate:    dq 0                       ; +80 nonzero: the runtime's port touche
                                         ;     here (the hardware gate), set after the census
 sub_auxsink: dq 0                       ; +88 nonzero: a byte from the keyboard controller's
                                         ;     second port (any PS/2 mouse or pad) → here
+    db 'SECRETS1'                       ; +96 this payload hides secrets:
+sub_hide:    dq 0                       ; +104 nonzero: the next line typed is a secret
+                                        ;     (a wifi key): dots on the screen, never
+                                        ;     remembered, wiped once its face has it
+sub_shbuf:   dq 0                       ; +112 runtime writes where its typed line sits:
+                                        ;     the hatch never reads it while a face is lent
 %else
 section .data
 sub_capture: dq 0
@@ -941,6 +947,8 @@ sub_dispatch:
 .free:
 %ifdef HDGL_METAL
 %ifndef NO_OVERLORD
+    cmp  qword [rel sub_hide], 0         ; a secret the wifi face asked for: to
+    jne  .ldl                            ;   it, and to nothing else
     cmp  byte [rel wm_on], 0             ; the ark's terminal: every line to it
     je   .nwm                            ;   (but F12's `view`)
     lea  rdi, [rel c_view]
@@ -957,6 +965,7 @@ sub_dispatch:
     call sub_word
     test eax, eax
     jnz  .nld
+.ldl:
     call [LD_BASE + LD_LINE]
     mov  eax, 1
     jmp  .done
@@ -1582,6 +1591,8 @@ hp_hw:       db "hardware: all of it one lattice",10
              db "  picture omega [secs]     the same, live: the one Omega as a Spiral8 field",10
              db "  hw [claim|release kbd]   census, Omega, claims",10
              db "  usb [watch]              keyboards, mice, the stick",10
+             db "  usb ehci                 the stick on an older EHCI, served here",10
+             db "  usb uhci                 keyboards and mice on an older UHCI, read here",10
              db "  cores                    every core more steps of the one Omega",10
              db "  info | dna               cpu/mem/pci and mode | the hardware genome",10
              db "  nic | uart               router NICs | serial ports",10
@@ -1677,10 +1688,22 @@ ln_buf:           resb 72
 %endif
                   alignb 64
 cell_a:           resq CELL_WORDS
-cell_b:           resq CELL_WORDS
-cell_s:           resq CELL_WORDS
-cell_t:           resq CELL_WORDS
-cell_one:         resq CELL_WORDS
+%ifdef HDGL_METAL
+%assign HI_NEXT (HI_NEXT + 63) & ~63    ; (high bss, 64-aligned: low memory is full)
+%endif
+HIRES cell_b, CELL_WORDS * 8
+%ifdef HDGL_METAL
+%assign HI_NEXT (HI_NEXT + 63) & ~63
+%endif
+HIRES cell_s, CELL_WORDS * 8
+%ifdef HDGL_METAL
+%assign HI_NEXT (HI_NEXT + 63) & ~63    ; (high bss, 64-aligned: low memory is full)
+%endif
+HIRES cell_t, CELL_WORDS * 8
+%ifdef HDGL_METAL
+%assign HI_NEXT (HI_NEXT + 63) & ~63
+%endif
+HIRES cell_one, CELL_WORDS * 8
 %ifdef HDGL_INNER
 inner_end:
 %endif

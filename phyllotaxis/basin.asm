@@ -14,4 +14,6 @@ section .text
 %include "hw_gate.asm"
 %include "cores.asm"
 %include "usb_xhci.asm"
+%include "usb_ehci.asm"                ; the older controllers, the same layer
+%include "usb_uhci.asm"                ; their companions: keyboards and mice
 %endif

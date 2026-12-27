@@ -108,6 +108,9 @@ ld_open:
     call hw_find
     cmp  eax, -1
     jne  .hv
+    call ld_usb                          ; none on PCI: one on USB, its own
+    cmp  eax, -1                         ;   controller lent, holding only it
+    jne  .hv
     lea  rsi, [rel m_none]
     call sub_puts
     jmp  .x
@@ -129,7 +132,10 @@ ld_open:
     call ld_hex4
     lea  rsi, [rel m_card2]
     call sub_puts
-    call ld_pack
+    cmp  byte [rel l_usb], 0             ; on USB: the firmware kept for USB
+    je   .pk                             ;   adapters, maker 0C03 in the pack
+    mov  dword [rel l_vend], 0x0C03
+.pk:call ld_pack
     jc   .x
     call ld_path
     call ld_bars
@@ -150,6 +156,198 @@ ld_open:
     pop  r12
     pop  rbx
     ret
+
+; ── a USB adapter: its own controller lent, with nothing of rfOS's on it ────
+; Intel's chipsets (7, 8 and 9 series) put each USB connector on either the
+; xHCI controller or an EHCI one (XUSB2PR, USB3_PSSEN in the xHCI's
+; configuration space). rfOS keeps its keyboards, mice and the boot stick on
+; the xHCI. Every other device plugged in goes over to EHCI, and the EHCI that
+; now holds it is lent to the face whole: Linux's own USB drivers see only it.
+; Ports 0-7 are the EHCI at 00:1D.0, 8-13 the one at 00:1A.0. A USB 3 port n
+; shares its connector with USB 2 port n. → eax = the EHCI's address, or -1
+ld_usb:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  ebx, -1
+    cmp  byte [rel xh_up], 0
+    je   .nx
+    mov  eax, [rel xh_bdf]
+    xor  ecx, ecx
+    call pci_rd32
+    cmp  ax, 0x8086
+    jne  .ni
+    xor  r12d, r12d                      ; r12d: rfOS's own ports (xHCI, from 0)
+    xor  ecx, ecx
+.k: cmp  ecx, [rel xh_ndev]
+    jae  .kd
+    mov  eax, ecx
+    shl  eax, 5
+    lea  rdx, [rel xh_dev]
+    movzx eax, byte [rdx + rax + 30]
+    bts  r12d, eax
+    inc  ecx
+    jmp  .k
+.kd:cmp  byte [rel xh_sdisk], 0
+    je   .pr
+    mov  eax, [rel xh_sport]
+    bts  r12d, eax
+.pr:mov  rdx, [rel xh_mmio]              ; where USB 2 and USB 3 ports start
+    xor  r14d, r14d                      ;   (r14b, r14 >> 8 = USB 2 first, count;
+    xor  r15d, r15d                      ;    r15 the same for USB 3), from 1
+    HWLD 32, eax, [rdx + 0x10]
+    shr  eax, 16
+    jz   .pd
+.pc:lea  rdi, [rdx + rax*4]
+    HWLD 32, ecx, [rdi]
+    cmp  cl, 2                           ; supported protocol
+    jne  .pn
+    HWLD 32, esi, [rdi + 8]
+    and  esi, 0xFFFF
+    shr  ecx, 24
+    cmp  cl, 2
+    jne  .p3
+    mov  r14d, esi
+    jmp  .pn
+.p3:cmp  cl, 3
+    jne  .pn
+    mov  r15d, esi
+.pn:HWLD 32, ecx, [rdi]
+    shr  ecx, 8
+    movzx ecx, cl
+    test ecx, ecx
+    jz   .pd
+    add  eax, ecx
+    jmp  .pc
+.pd:test r14b, r14b
+    jz   .ni
+    xor  r13d, r13d                      ; r13d: USB 2 ports to move, from 0
+    xor  ecx, ecx
+    mov  rdi, [rel xh_op]
+.d: cmp  ecx, [rel xh_ports]
+    jae  .dd
+    cmp  ecx, 32
+    jae  .dd
+    bt   r12d, ecx
+    jc   .dn
+    mov  eax, ecx
+    shl  eax, 4
+    HWLD 32, eax, [rdi + 0x400 + rax]
+    test eax, 1                          ; something plugged in
+    jz   .dn
+    movzx eax, r14b                      ; a USB 2 port?
+    dec  eax
+    mov  edx, ecx
+    sub  edx, eax
+    jb   .d3
+    movzx eax, r14w
+    shr  eax, 8
+    cmp  edx, eax
+    jb   .dy
+.d3:movzx eax, r15b                      ; a USB 3 port: its connector's USB 2 one
+    test eax, eax
+    jz   .dn
+    dec  eax
+    mov  edx, ecx
+    sub  edx, eax
+    jb   .dn
+    movzx eax, r15w
+    shr  eax, 8
+    cmp  edx, eax
+    jae  .dn
+.dy:bts  r13d, edx
+    mov  [rel l_uport], ecx
+.dn:inc  ecx
+    jmp  .d
+.dd:test r13d, r13d
+    jz   .nd
+    and  r13d, 0x3FFF
+    bsf  ecx, r13d                       ; the first one says which EHCI
+    mov  ebx, 0x1D << 11
+    cmp  ecx, 8
+    jb   .eh
+    mov  ebx, 0x1A << 11
+    and  r13d, 0x3F00                    ; one EHCI: its own ports only
+    jmp  .e2
+.eh:and  r13d, 0xFF
+.e2:mov  eax, ebx                        ; it is there, and is EHCI
+    mov  ecx, 8
+    call pci_rd32
+    shr  eax, 8
+    cmp  eax, 0x0C0320
+    jne  .ne
+    mov  eax, [rel xh_bdf]               ; the move: away from the xHCI
+    mov  ecx, 0xD0
+    call pci_rd32
+    mov  [rel l_x2pr], eax
+    mov  esi, eax
+    mov  eax, r13d
+    not  eax
+    and  esi, eax
+    mov  eax, [rel xh_bdf]
+    mov  ecx, 0xD0
+    call pci_wr32
+    mov  eax, [rel xh_bdf]
+    mov  ecx, 0xD8
+    call pci_rd32
+    mov  [rel l_pssen], eax
+    mov  esi, eax
+    mov  eax, r13d
+    not  eax
+    and  esi, eax
+    mov  eax, [rel xh_bdf]
+    mov  ecx, 0xD8
+    call pci_wr32
+    mov  byte [rel l_usb], 1
+    lea  rsi, [rel m_usb]
+    call sub_puts
+    mov  eax, [rel l_uport]
+    inc  eax
+    call sub_putdec
+    lea  rsi, [rel m_usb2]
+    call sub_puts
+    mov  ecx, 500                        ; it comes up again over there
+    call xh_delay_ms
+    jmp  .x
+.nx:lea  rsi, [rel m_unx]
+    jmp  .say
+.ni:lea  rsi, [rel m_uni]
+    jmp  .say
+.nd:lea  rsi, [rel m_und]
+    jmp  .say
+.ne:lea  rsi, [rel m_une]
+.say:
+    call sub_puts
+    mov  ebx, -1
+.x: mov  eax, ebx
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+ld_usbback:                              ; the ports back where they were
+    cmp  byte [rel l_usb], 0
+    je   .x
+    mov  byte [rel l_usb], 0
+    push rax
+    push rcx
+    push rsi
+    mov  eax, [rel xh_bdf]
+    mov  ecx, 0xD0
+    mov  esi, [rel l_x2pr]
+    call pci_wr32
+    mov  eax, [rel xh_bdf]
+    mov  ecx, 0xD8
+    mov  esi, [rel l_pssen]
+    call pci_wr32
+    pop  rsi
+    pop  rcx
+    pop  rax
+.x: ret
 
 ; ── `wifi hw`: what is in the machine, and who here knows it ────────────────
 ; (joined from ld_open, its registers saved: every way out is ld_open.x)
@@ -608,9 +806,15 @@ ld_unask:
 
 ; ── a line typed for it: rsi ────────────────────────────────────────────────
 ld_line:
-    cmp  dword [rsi], 'quit'
+    cmp  qword [sub_hide], 0             ; a secret: to the face as it is, and
+    je   .q                              ;   the next line is plain again
+    mov  qword [sub_hide], 0
+    jmp  .s
+.q: cmp  dword [rsi], 'quit'             ; `exit` is `quit`
+    je   .qx
+    cmp  dword [rsi], 'exit'
     jne  .s
-    cmp  byte [rsi + 4], 0
+.qx:cmp  byte [rsi + 4], 0
     jne  .s
     cmp  byte [rel l_up], 0              ; online: it stays so
     jne  ld_unask
@@ -644,6 +848,9 @@ ld_off:
     call pci_wr32
     mov  byte [ld_on], 0
     mov  byte [rel l_up], 0
+    mov  qword [sub_hide], 0
+    call ld_wipe
+    call ld_usbback
     lea  rax, [rel ld_wait]              ; (unless something else sits on top:
     cmp  [sub_keysrc], rax               ;   then it only passes keys on)
     jne  .k
@@ -1157,9 +1364,16 @@ ld_ev:
     test word [tf_irq_pend], 1           ; the last tick not taken yet: later
     jnz  .ln
     or   word [tf_irq_pend], 1
-    lea  rcx, [rcx + rcx*4]              ; 10 ms
+    movzx eax, word [tf_pit_rl]          ; the tick its own timer was set to
+    cmp  eax, 1000                       ;   (Linux: 1193 at 1000 a second, 11932
+    jb   .t10                            ;   at 100), in ms of the CPU's counter:
+    imul rcx, rax                        ;   reload / 1193.18 as * 3515 >> 22
+    imul rcx, rcx, 3515
+    shr  rcx, 22
+    jmp  .tp
+.t10:lea rcx, [rcx + rcx*4]              ; not set yet: 10 ms
     add  rcx, rcx
-    mov  rax, [rel l_tick]
+.tp:mov  rax, [rel l_tick]
     add  rax, rcx
     mov  [rel l_tick], rax
     shl  rcx, 7                          ; more than 1.28 s behind: from now on
@@ -1306,6 +1520,13 @@ ld_io:
     mov  eax, [rel l_kr]
     cmp  eax, [rel l_kw]
     je   .y
+    and  eax, FQ_N - 1                   ; the frame it has: gone from here (a
+    imul eax, eax, FQ_SZ                 ;   key typed lives on only in the face)
+    lea  rdi, [rel l_kq]
+    add  rdi, rax
+    mov  ecx, FQ_SZ / 8
+    xor  eax, eax
+    rep  stosq
     inc  dword [rel l_kr]
     jmp  .y
 
@@ -1414,6 +1635,11 @@ ld_io:
 ld_took:                                 ; one from the face: al = kind, ecx bytes in l_out
     cmp  al, 'T'
     je   .t
+    cmp  al, 'H'                         ; the next line it asks for is a secret
+    jne  .nh                             ;   (its key): dots as it is typed,
+    mov  qword [sub_hide], 1             ;   never remembered, wiped once given
+    ret
+.nh:
     cmp  al, 'S'
     je   .s
     cmp  al, 'U'
@@ -1458,6 +1684,22 @@ ld_took:                                 ; one from the face: al = kind, ecx byt
     and  al, 1
     mov  [rel l_up], al
     mov  byte [rel l_news], 1
+    ret
+
+ld_wipe:                                 ; what was lent: nothing of it left
+    push rax                             ;   (the line's frames, and the face's
+    push rcx                             ;   RAM, where its network's key was)
+    push rdi
+    lea  rdi, [rel l_kq]
+    mov  ecx, FQ_N * FQ_SZ / 8
+    xor  eax, eax
+    rep  stosq
+    mov  edi, TF_GRAM
+    mov  ecx, GX_RAM / 8
+    rep  stosq
+    pop  rdi
+    pop  rcx
+    pop  rax
     ret
 
 ld_send:                                 ; rsi, ecx bytes: a datagram out
@@ -1547,13 +1789,19 @@ m_prompt:  db "wifi> ",0
 m_khz:     db " tsc_early_khz=",0
 m_card:    db "[wifi] the adapter ",0
 m_card2:   db 10,0
+m_usb:     db "[wifi] none on PCI; on USB, port ",0
+m_usb2:    db ": it goes over to a controller of its own, lent whole (rfOS's keyboard, mouse and stick stay on xHCI)",10,0
+m_unx:     db "[wifi] none on PCI; for one on USB, rfOS's own xHCI must run first: type `usb`, then `wifi`",10,0
+m_uni:     db "[wifi] none on PCI; lending a USB one needs an Intel chipset with xHCI (7, 8 or 9 series) for now",10,0
+m_und:     db "[wifi] none on PCI, and nothing on USB but rfOS's own keyboard, mouse and stick",10,0
+m_une:     db "[wifi] none on PCI; the USB one's EHCI controller is not where Intel puts it",10,0
 m_none:    db "[wifi] no such network adapter in this machine (`wifi`: wireless, `wifi wired`: wired; `wifi hw` lists what is here)",10,0
 m_read:    db "[wifi] reading the Linux face from the stick ",0
 m_ok:      db " here",10,0
 m_nopack:  db 10,"[wifi] no wifi pack on this stick: add wifi.pack with drop-iso",10,0
 m_nowin:   db "[wifi] the firmware left this adapter without a usable window",10,0
-m_wait:    db "[wifi] lent to a Linux face, stepped by rfOS. It starts now; its first question takes a minute or a few. `quit` stops it",10,0
-m_again:   db "[wifi] already lent; type for it, or `quit`",10,0
+m_wait:    db "[wifi] lent to a Linux face, stepped by rfOS. It starts now; its first question takes a minute or a few. `quit` or `exit` stops it",10,0
+m_again:   db "[wifi] already lent; type for it, or `quit` (`exit`)",10,0
 m_off:     db "[wifi] off: the adapter is rfOS's again",10,0
 m_stop:    db 10,"[wifi] the Linux face stopped:",10,0
 m_hdev:    db "[wifi] ",0
@@ -1612,6 +1860,10 @@ l_ur:      resd 1
 l_uw:      resd 1
 l_txn:     resd 1
 l_win:     resb 1
+l_usb:     resb 1
+l_uport:   resd 1
+l_x2pr:    resd 1
+l_pssen:   resd 1
 l_up:      resb 1
 l_news:    resb 1
     alignb 16
