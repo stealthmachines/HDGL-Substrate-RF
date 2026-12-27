@@ -52,6 +52,7 @@ if (Test-Path -LiteralPath "$here\LIBRARY.txt") {
     }
 }
 function Get-Lib($e) {                                # fetch one library entry into this folder, checked first
+    if ($e.Path -eq '-') { return "  $($e.Name): bring your own: put $($e.File) in this folder (SHA-256 $($e.Sha))" }
     if (-not $base) { return "  $($e.Name): no library list here (LIBRARY.txt), so it cannot be fetched" }
     $tmp = Join-Path $here ('fetch-' + (Split-Path -Leaf $e.Path))
     "  fetching $($e.Path)"
@@ -83,7 +84,7 @@ if (-not $Yes) {
         ''; 'What goes onto the stick:'
         for ($i = 0; $i -lt $pick.Count; $i++) {
             $e = $pick[$i]
-            $st = if (Test-Path -LiteralPath (Join-Path $here $e.File)) { 'here' } elseif ($e.From) { 'to fetch' } else { 'missing' }
+            $st = if (Test-Path -LiteralPath (Join-Path $here $e.File)) { 'here' } elseif ($e.From -and ($lib | Where-Object Name -eq $e.From).Path -eq '-') { 'bring' } elseif ($e.From) { 'to fetch' } else { 'missing' }
             '  {0,2} [{1}] {2,-24} {3,-9} {4}' -f ($i + 1), $(if ($on[$e.Key]) { 'x' } else { ' ' }), $e.Key, $st, $e.What
         }
         $r = (Read-Host 'Numbers to switch (e.g. 3 5), Enter when it is right').Trim()
