@@ -6,18 +6,26 @@ layers as one flat payload. Built with `nasm` and `ld` only.
 
 ## Start here: your own rfOS stick
 
-You need a Windows PC and a USB stick of 16 GB or more. **Everything on the
-stick is erased.**
+You need a computer (Windows, Linux or macOS) and a USB stick of 16 GB or more.
+**Everything on the stick is erased.**
 
 1. Plug in the stick.
-2. Open PowerShell, paste this line and press Enter:
+2. Paste the one line for your computer and press Enter.
+
+   **Windows** (PowerShell):
 
    ```powershell
    irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-k/tools/road/Install-Stick.ps1 | iex
    ```
 
-3. Click **Yes** when Windows asks. Type your stick's number from the list.
-4. Wait for **"The stick is ready"**. If Windows offers to format anything, click **Cancel**.
+   **Linux or macOS** (Terminal):
+
+   ```sh
+   sh -c "$(curl -fsSL https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-k/tools/road/install-stick.sh)"
+   ```
+
+3. Allow it when asked (Windows: **Yes**; Linux or macOS: your password). Pick your stick from the list.
+4. Wait for **"The stick is ready"**. If your computer offers to format anything, say no.
 
 **Using it:** the stick shows up as a drive called **RFOS**. Double-click
 `rfos-self.exe` on it to start rfOS in a window. **F5** opens the ark. Copy ISOs
@@ -25,8 +33,10 @@ into the `ISOs` folder and files into `Files`. You can also start a computer
 from the stick (legacy BIOS boot).
 
 **Your key:** the stick gets a key of its own, made new for you. A copy is kept
-in `Documents\rfOS key`. Keep it private, because whoever holds it is you in the
-ark. To make the stick again with the same key, run `Burn-Stick.ps1 -Key <that file>`.
+in `Documents\rfOS key` (Windows) or `~/rfOS key` (Linux, macOS). Keep it private,
+because whoever holds it is you in the ark. To make the stick again with the same
+key: `Burn-Stick.ps1 -Key <that file>` on Windows, or put `KEY=<that file>` in front
+of the line on Linux or macOS.
 
 **Yours is yours:** your key is never an admin key. The ark's admin
 (ZCHG.org's key, built in) reaches only the shared ark. Your own instance on

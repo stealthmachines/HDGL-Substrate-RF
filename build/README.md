@@ -1,25 +1,36 @@
 # build: gate9r-k, ready to use
 
-**Quickest way:** you don't need this folder by hand. On Windows, plug in a USB
-stick (16 GB or more, it is erased), open PowerShell and paste:
+**Quickest way:** you don't need this folder by hand. Plug in a USB stick
+(16 GB or more, it is erased) and paste the one line for your computer.
+
+Windows (PowerShell):
 
 ```powershell
 irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-k/tools/road/Install-Stick.ps1 | iex
 ```
 
-That one line downloads `gate9r-k.zip` from here and the TempleOS ISO from
+Linux or macOS (Terminal):
+
+```sh
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-k/tools/road/install-stick.sh)"
+```
+
+Either one downloads `gate9r-k.zip` from here and the TempleOS ISO from
 `release/`, checks both against the SHA-256 written in the script, unpacks them
-into `Downloads\rfos-stick-gate9r-k` and runs `Burn-Stick.ps1`.
+into `Downloads/rfos-stick-gate9r-k` and makes the stick (on Windows with
+`Burn-Stick.ps1`, on Linux and macOS by the script itself, with the same layout).
 
 ## By hand
 
 1. Download `gate9r-k.zip` and `release/TempleOS-V5.03.ISO.zip`.
 2. Unzip both into one folder.
-3. In PowerShell, in that folder:
+3. On Windows, in PowerShell, in that folder:
 
    ```powershell
    powershell -ExecutionPolicy Bypass -File .\Burn-Stick.ps1
    ```
+
+   On Linux or macOS, use the one line above: it does the same and checks the files.
 
 ## What's in gate9r-k.zip
 
@@ -40,8 +51,9 @@ SHA-256 of `gate9r-k.zip`: `47704102acdd61090603ab8acd58f03c1bcd530b790809e6a81c
 ## Your key
 
 Each stick gets its own key, made on your computer from Windows' own random
-source. A copy goes to `Documents\rfOS key`, so you can make the stick again with
-the same key: `Burn-Stick.ps1 -Key <that file>`. Keep it private. It is never an
+source (Linux, macOS: /dev/urandom). A copy goes to `Documents\rfOS key`
+(Linux, macOS: `~/rfOS key`), so you can make the stick again with the same key:
+`Burn-Stick.ps1 -Key <that file>`, or `KEY=<that file>` in front of the Linux/macOS line. Keep it private. It is never an
 admin key: the ark's admin is only the key built into rfOS, and it reaches only
 the shared ark, never your own instance.
 
