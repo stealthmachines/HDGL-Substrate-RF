@@ -8,6 +8,14 @@
 ;                    for secs seconds (5 if none), then the text screen back
 ;                    as it was: its font, its colours and every character.
 ;                    The keyboard is never taken.
+;   picture omega [secs]  the same picture, live: the field is the one Omega.
+;                    Each seed n steps a copy of Omega's ring, (A,B) -> (B,A+B)
+;                    (Spiral8, aether/z8.h): its angle is n golden angles on
+;                    from Omega's own phase, its octave K = the ring's top 3
+;                    bits, and it lands twice, on S+ at +a_K and S- at -a_K
+;                    (a_K = K * 2pi/phi^2), coloured by octave and strand: 16.
+;                    Redrawn ten times a second from Omega as the cores and
+;                    every hardware touch move it.
 ;
 ; Plainly: digital. The card is set to its standard 640x480 16-colour picture by
 ; writing its own registers (sequencer, CRT, graphics, attribute, colour
@@ -97,14 +105,24 @@ pi_plane2:
     HWOUT 0x3C5, al
     ret
 
-pi_cmd:                                  ; rsi = "picture [secs]"
+pi_cmd:                                  ; rsi = "picture [omega] [secs]"
     push rbx
     push r12
     push r13
+    push r14
+    push r15
     add  rsi, 7
+    xor  r14d, r14d                      ; 1: omega, live
 .sk:cmp  byte [rsi], ' '
-    jne  .n
+    jne  .o
     inc  rsi
+    jmp  .sk
+.o: cmp  dword [rsi], 'omeg'
+    jne  .n
+    cmp  byte [rsi + 4], 'a'
+    jne  .n
+    mov  r14d, 1
+    add  rsi, 5
     jmp  .sk
 .n: xor  r12d, r12d                      ; seconds
 .d: movzx eax, byte [rsi]
@@ -175,6 +193,11 @@ pi_cmd:                                  ; rsi = "picture [secs]"
 .cl:HWST 8, [rbx], 0xFF
     inc  ebx
     loop .cl
+    test r14d, r14d
+    jz   .seeds
+    call pi_omega
+    jmp  .back
+.seeds:
     mov  r13d, 1                         ; the seeds
 .sd:mov  [PI_SCR], r13d
     fild dword [PI_SCR]
@@ -221,6 +244,7 @@ pi_cmd:                                  ; rsi = "picture [secs]"
     call pi_plane2.gc
     imul ecx, r12d, 1000                 ; shown, then the text back
     call xh_delay_ms
+.back:
     lea  rsi, [rel pi_m03]
     call pi_regs
     call pi_plane2                       ; its font
@@ -246,8 +270,102 @@ pi_cmd:                                  ; rsi = "picture [secs]"
     rep  movsd
     lea  rsi, [rel pi_m_done]
     call sub_puts
+    pop  r15
+    pop  r14
     pop  r13
     pop  r12
+    pop  rbx
+    ret
+
+; pi_omega: r12d seconds of the live field (the card already in its 640x480
+; 16-colour picture, set/reset on). Ten frames a second.
+pi_omega:
+    push rbx
+    push r13
+    push r15
+    imul r15d, r12d, 10                  ; frames
+.fr:mov  ax, 0x0000                      ; the frame cleared: colour 0
+    call pi_plane2.gc
+    mov  ax, 0xFF08
+    call pi_plane2.gc
+    mov  ebx, 0xA0000
+    mov  ecx, 38400
+.cl:HWST 8, [rbx], 0xFF
+    inc  ebx
+    loop .cl
+    mov  r8, [rel hw_a]                  ; Omega, as it is now
+    mov  r9, [rel hw_b]
+    mov  rax, r8                         ; its phase: A / 2^64 of a turn
+    shr  rax, 11
+    mov  [PI_SCR + 8], rax
+    fild qword [PI_SCR + 8]
+    fmul qword [rel pi_ph]
+    fstp qword [PI_SCR + 16]
+    mov  r13d, 1
+.sd:mov  rax, r9                         ; the ring: (A, B) -> (B, A + B)
+    add  rax, r8
+    mov  r8, r9
+    mov  r9, rax
+    mov  rax, r8
+    shr  rax, 61                         ; K, the octave
+    mov  [PI_SCR + 24], eax
+    xor  ebx, ebx                        ; the two strands, S+ then S-
+.st:mov  [PI_SCR], r13d
+    fild dword [PI_SCR]
+    fld  st0
+    fsqrt
+    fmul qword [rel pi_r]                ; r = 5.1 sqrt n
+    fxch
+    fmul qword [rel pi_ga]               ; theta = n golden angles + phase
+    fadd qword [PI_SCR + 16]
+    fild dword [PI_SCR + 24]
+    fmul qword [rel pi_g]                ; a_K = K * 2pi/phi^2
+    test ebx, ebx
+    jz   .sp
+    fchs
+.sp:faddp st1, st0
+    fsincos
+    fmul st0, st2
+    fistp dword [PI_SCR]                 ; x
+    fmul st0, st1
+    fistp dword [PI_SCR + 4]             ; y
+    fstp st0
+    mov  eax, [PI_SCR + 24]              ; colour: 1 + 2K + strand (1..16, 16 -> 15)
+    lea  eax, [rax*2 + rbx + 1]
+    cmp  eax, 15
+    jbe  .c
+    mov  eax, 15
+.c: shl  eax, 8
+    call pi_plane2.gc
+    mov  eax, [PI_SCR]
+    add  eax, 320
+    mov  edx, [PI_SCR + 4]
+    add  edx, 240
+    cmp  eax, 638
+    ja   .nx
+    cmp  edx, 478
+    ja   .nx
+    call pi_dot
+    inc  eax
+    call pi_dot
+    inc  edx
+    call pi_dot
+    dec  eax
+    call pi_dot
+.nx:inc  ebx
+    cmp  ebx, 2
+    jb   .st
+    inc  r13d
+    cmp  r13d, 1000
+    jbe  .sd
+    mov  ecx, 100
+    call xh_delay_ms
+    dec  r15d
+    jnz  .fr
+    mov  ax, 0x0001                      ; set/reset off again
+    call pi_plane2.gc
+    pop  r15
+    pop  r13
     pop  rbx
     ret
 
@@ -277,6 +395,8 @@ pi_dot:
 pi_r:      dq 5.1
 pi_ga:     dq 2.399963229728653          ; 137.5077°, the golden angle
 pi_asp:    dq 1.0                        ; 640x480: square pixels
+pi_ph:     dq 6.981317007977318e-16      ; 2pi / 2^53
+pi_g:      dq 2.399963229728653          ; G = 2pi / phi^2 (= the golden angle)
 pi_m12:    db 0xE3, 0x03,0x01,0x0F,0x00,0x06
            db 0x5F,0x4F,0x50,0x82,0x54,0x80,0x0B,0x3E,0x00,0x40,0x00,0x00,0x00,0x00,0x00,0x00
            db 0xEA,0x0C,0xDF,0x28,0x00,0xE7,0x04,0xE3,0xFF

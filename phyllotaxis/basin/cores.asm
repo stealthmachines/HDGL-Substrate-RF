@@ -164,6 +164,17 @@ cr_wake:
     pop  rbx
     ret
 
+; CR_CHAIN adc|sbb, x, y, dst: dst = x +/- y over the 12 limbs, the carry
+; kept from limb to limb (inc keeps CF)
+%macro CR_CHAIN 4
+    mov  rcx, -CR_LIMBS
+    clc
+%%l:mov  rax, [%2 + rcx*8 + CR_CELL]
+    %1   rax, [%3 + rcx*8 + CR_CELL]
+    mov  [%4 + rcx*8 + CR_CELL], rax
+    inc  rcx
+    jnz  %%l
+%endmacro
 ; cr_ap: every other core lands here (64-bit), in wu wei form (Josef's
 ; hdgl_wuwei: roles by the order the cores woke, not by APIC id):
 ;   FIRE  steps its own cell forward,  (a,b) -> (a+b, a), checked by WATER
@@ -214,29 +225,11 @@ cr_ap:
     test r11d, 1
     jnz  .back
     ; forward: t = a + b
-    mov  rax, [r12]
-    add  rax, [r13]
-    mov  [r14], rax
-%assign i 1
-%rep CR_LIMBS - 1
-    mov  rax, [r12 + i*8]
-    adc  rax, [r13 + i*8]
-    mov  [r14 + i*8], rax
-%assign i i+1
-%endrep
+    CR_CHAIN adc, r12, r13, r14
     test r11d, 2
     jnz  .fwd_ok
     ; WATER checks FIRE: t - a == b
-    mov  rax, [r14]
-    sub  rax, [r12]
-    mov  [r15 + CR_CELL * 3], rax
-%assign i 1
-%rep CR_LIMBS - 1
-    mov  rax, [r14 + i*8]
-    sbb  rax, [r12 + i*8]
-    mov  [r15 + CR_CELL * 3 + i*8], rax
-%assign i i+1
-%endrep
+    CR_CHAIN sbb, r14, r12, r15 + CR_CELL * 3
     mov  rsi, r13
     call .same
 .fwd_ok:
@@ -248,29 +241,11 @@ cr_ap:
     jmp  .after
 .back:
     ; backward: t = a - b, then (a, b) <- (b, t)
-    mov  rax, [r12]
-    sub  rax, [r13]
-    mov  [r14], rax
-%assign i 1
-%rep CR_LIMBS - 1
-    mov  rax, [r12 + i*8]
-    sbb  rax, [r13 + i*8]
-    mov  [r14 + i*8], rax
-%assign i i+1
-%endrep
+    CR_CHAIN sbb, r12, r13, r14
     test r11d, 2
     jnz  .bk_ok
     ; FIRE checks WATER: t + b == a
-    mov  rax, [r14]
-    add  rax, [r13]
-    mov  [r15 + CR_CELL * 3], rax
-%assign i 1
-%rep CR_LIMBS - 1
-    mov  rax, [r14 + i*8]
-    adc  rax, [r13 + i*8]
-    mov  [r15 + CR_CELL * 3 + i*8], rax
-%assign i i+1
-%endrep
+    CR_CHAIN adc, r14, r13, r15 + CR_CELL * 3
     mov  rsi, r12
     call .same
 .bk_ok:
@@ -320,14 +295,13 @@ cr_ap:
     jmp  .seed
 ; .same: the 12 limbs at rsi equal the check cell, or one more counted
 .same:
+    mov  rcx, -CR_LIMBS
     xor  eax, eax
-%assign i 0
-%rep CR_LIMBS
-    mov  rcx, [rsi + i*8]
-    xor  rcx, [r15 + CR_CELL * 3 + i*8]
-    or   rax, rcx
-%assign i i+1
-%endrep
+.sl:mov  rdx, [rsi + rcx*8 + CR_CELL]
+    xor  rdx, [r15 + CR_CELL * 4 + rcx*8]
+    or   rax, rdx
+    inc  rcx
+    jnz  .sl
     test rax, rax
     jz   .sx
     lock inc qword [rel cr_bad]

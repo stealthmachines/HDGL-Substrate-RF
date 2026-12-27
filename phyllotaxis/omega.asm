@@ -1579,6 +1579,7 @@ hp_disks:    db "disks:",10
 hp_hw:       db "hardware: all of it one lattice",10
              db "  senses [loop|say|read]   every device a sense; one sealed frame rides each",10
              db "  picture [secs]           the card draws the phyllotaxis spiral, no driver",10
+             db "  picture omega [secs]     the same, live: the one Omega as a Spiral8 field",10
              db "  hw [claim|release kbd]   census, Omega, claims",10
              db "  usb [watch]              keyboards, mice, the stick",10
              db "  cores                    every core more steps of the one Omega",10
