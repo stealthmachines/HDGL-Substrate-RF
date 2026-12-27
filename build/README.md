@@ -1,5 +1,21 @@
 # build: gate9r-p, ready to use
 
+**Fixed after release (27 Dec 2026, one commit on top, nothing rewritten):**
+`dna` no longer crashes the shell (it pushed three registers and popped
+six); the Ark to the east is no longer lost for a whole boot when its first
+read off the stick fails (tried again at the next `world`, and the reason
+said); Burn-Stick asks what goes onto the stick as one ticked list and
+fetches whatever is ticked and missing from the library (release/LIBRARY.txt:
+the build, TempleOS, the wifi pack and its aux in release/wifi, precompiled
+ISOs in release/isos), so a rfos-self.exe that Windows Defender quarantined
+(Wacatac.B!ml, a false positive) comes back; the one-line installers name
+this version. Before and after: `boot/runtime64.asm` (dna), `phyllotaxis/manifold/world.asm`
+(wd_ark_load, wd_enter, wd_m_noark), `tools/road/Burn-Stick.ps1`,
+`tools/road/Install-Stick.ps1`, `tools/road/install-stick.sh`, `README.md`,
+new `release/LIBRARY.txt`, `release/isos/README.md`, `release/wifi/`;
+`build/gate9r-p.zip` rebuilt from them (images, rfos-self for Windows and Linux).
+SHA-256 of `gate9r-p.zip` before: `bf1845be315626116a5cceb140fd672697a8357fd9690e5441311eff470a3fcf`, after: `bc11cf2b0379aef911ac45dedcb0363a214a1eaaa408c0c7944eaa1fc0fd358e`.
+
 **New in gate9r-p:** rfOS's own USB layer for older machines (the X58's
 ICH10 among them). `usb ehci` takes the EHCI controllers from the firmware
 and serves the boot stick itself; `usb uhci` takes the UHCI controllers and
