@@ -4,8 +4,13 @@ Double-click rfos-self.exe: rfOS starts in a window, from this stick.
   F5     the wormhole (to the ark, with the key on this stick)
   F6     boot the ISO shown on the bottom line (from the ISOs folder, in place)
   F7     the next ISO
-  Drag files onto the window: they are copied into Files (or ISOs) here.
+  Dragging files onto the window doesn't work yet: Windows blocks drags into
+  a program running as administrator, which rfos-self does. Copy files into
+  the Files (or ISOs) folder instead.
 Windows asks once for administrator rights: rfOS reads its own part of the stick.
+If rfos-self.exe is missing, Windows Defender may have set it aside (a false
+positive: Windows Security > Protection history restores it), or run the
+one-line install again: it fetches it again.
 
 ISOs    copy an .iso here: rfOS boots it where it is (F6, or moire templeos iso <name> self)
 Files   copy anything here: rfOS lists it under `drop` and reads it where it is
@@ -18,4 +23,4 @@ A file is used in place only if it is in one piece; a fresh drive keeps
 files in one piece. Formatting this drive in Windows removes the drive, not
 rfOS; to make the stick again, run Burn-Stick.ps1.
 
-(c) ZCHG.org: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
+LICENSING - ALL LICENSING, AS APPLICABLE, for original authors retain their original licensing. All other files at time of publication of this repo remain property of ZCHG.org persuant but not limited to - https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440 This repo does not have the authority to usurp its parent licensing, that of https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
