@@ -1591,6 +1591,7 @@ hp_hw:       db "hardware: all of it one lattice",10
              db "  hw [claim|release kbd]   census, Omega, claims",10
              db "  usb [watch]              keyboards, mice, the stick",10
              db "  usb ehci                 the stick on an older EHCI, served here",10
+             db "  usb uhci                 keyboards and mice on an older UHCI, read here",10
              db "  cores                    every core more steps of the one Omega",10
              db "  info | dna               cpu/mem/pci and mode | the hardware genome",10
              db "  nic | uart               router NICs | serial ports",10
@@ -1686,8 +1687,14 @@ ln_buf:           resb 72
 %endif
                   alignb 64
 cell_a:           resq CELL_WORDS
-cell_b:           resq CELL_WORDS
-cell_s:           resq CELL_WORDS
+%ifdef HDGL_METAL
+%assign HI_NEXT (HI_NEXT + 63) & ~63    ; (high bss, 64-aligned: low memory is full)
+%endif
+HIRES cell_b, CELL_WORDS * 8
+%ifdef HDGL_METAL
+%assign HI_NEXT (HI_NEXT + 63) & ~63
+%endif
+HIRES cell_s, CELL_WORDS * 8
 %ifdef HDGL_METAL
 %assign HI_NEXT (HI_NEXT + 63) & ~63    ; (high bss, 64-aligned: low memory is full)
 %endif

@@ -2515,6 +2515,7 @@ usb_poll:
 %endif
     call cb_clicks
     call cb_feed
+    call uh_poll                         ; UHCI keyboards and mice
     cmp  byte [rel xh_up], 0
     je   .x
     call xh_stick                        ; the stick still in? (else the world ends)
@@ -2572,7 +2573,11 @@ usb_cmd:                                 ; rsi = "usb [watch [s]]"
     jne  .xh
     call eh_take
     jmp  .x
-.xh:call usb_on
+.xh:cmp  dword [rbx], 'uhci'             ; `usb uhci`: their companions
+    jne  .xx
+    call uh_take
+    jmp  .x
+.xx:call usb_on
     cmp  dword [rbx], 'watc'
     jne  .x
     add  rbx, 5
