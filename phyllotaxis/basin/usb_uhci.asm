@@ -57,6 +57,29 @@ UH_ERR      equ 0x00760000               ; stalled, buffer, babble, CRC/timeout,
 
 section .text
 
+; uh_boot: at boot, on a machine with no xHCI: the UHCI keyboards and mice
+; taken, so no PS/2 keyboard is needed, but only when the firmware is seen
+; serving its boot stick at high speed on an EHCI port (enabled, owned by
+; the EHCI). Taking the UHCI controllers resets their ports; a full-speed
+; boot stick on one of them would be cut off, so then nothing is taken
+; (`usb uhci` by hand still can)
+uh_boot:
+    mov  eax, 0x0C0300                   ; none here: nothing to say
+    mov  ecx, 8
+    xor  edx, edx
+    call hw_find
+    cmp  eax, -1
+    je   .x
+    call eh_hsdev
+    test eax, eax
+    jz   .no
+    call uh_take
+    ret
+.no:lea  rsi, [rel uh_m_boot]
+    call sub_puts
+    ret
+.x: ret
+
 ; uh_take: every UHCI controller → eax = devices read from here
 uh_take:
     push rbx
@@ -641,6 +664,7 @@ uh_ctlx:
     pop  rbx
     ret
 
+uh_m_boot:  db "[usb] UHCI left to the firmware at boot (no high-speed boot stick seen on EHCI): `usb uhci` takes it",10,0
 uh_m_ctl:   db "[usb] UHCI taken from the firmware: device ",0
 uh_m_bad:   db "[usb] that UHCI has no I/O registers or did not come out of reset",10,0
 uh_m_kbd:   db "[usb] full/low speed: a boot keyboard, read by this OS from now on",10,0
