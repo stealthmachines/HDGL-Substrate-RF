@@ -2,11 +2,11 @@
 # install-stick.sh: one command makes your own rfOS stick on Linux or macOS,
 # the same stick Install-Stick.ps1 makes on Windows.
 #
-#   sh -c "$(curl -fsSL https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-m/tools/road/install-stick.sh)"
+#   sh -c "$(curl -fsSL https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-n/tools/road/install-stick.sh)"
 #
-# It fetches this version's build (build/gate9r-m.zip) and the TempleOS V5.03 ISO
+# It fetches this version's build (build/gate9r-n.zip) and the TempleOS V5.03 ISO
 # (release/TempleOS-V5.03.ISO.zip) from this same branch, checks both against the
-# SHA-256 written below, unpacks them into ~/Downloads/rfos-stick-gate9r-m, lists
+# SHA-256 written below, unpacks them into ~/Downloads/rfos-stick-gate9r-n, lists
 # the USB sticks and asks which one: everything on that stick is replaced.
 #
 #   LBA 0 .. 8 GB    rfOS's own space: the image (its key sector 81900 holds your
@@ -21,8 +21,8 @@
 # No third-party code: the system's own sh, curl, unzip, dd.
 # (c) ZCHG.org: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
 set -e
-BASE=https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-m
-BUILD_SHA=f50b61fef7a23469544f4baabeee67b42e624f9c218f8a0491d2676f5a5bd5e9
+BASE=https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-n
+BUILD_SHA=3c61a0dedbd8d600bb74eaec5e09deae2c80aa1f2656a088edfe039527d233a7
 ISO_SHA=3bd8e0ba743c10a7d299f6a24f8cd687b887f5ef6be04aecbd246e3c89b5373a
 REND=16777216                                     # rfOS's own space ends at 8 GB (sectors)
 
@@ -33,9 +33,9 @@ unz() { if command -v unzip >/dev/null; then unzip -oq "$1" -d "$2"; else python
 le32() { printf "\\$(printf %03o $(($1 & 255)))\\$(printf %03o $(($1 >> 8 & 255)))\\$(printf %03o $(($1 >> 16 & 255)))\\$(printf %03o $(($1 >> 24 & 255)))"; }
 
 if [ -n "$TARGET" ]; then ROOT=; elif [ "$(id -u)" = 0 ]; then ROOT=; else ROOT=sudo; fi
-D="$HOME/Downloads"; [ -d "$D" ] || D="$HOME"; D="$D/rfos-stick-gate9r-m"
+D="$HOME/Downloads"; [ -d "$D" ] || D="$HOME"; D="$D/rfos-stick-gate9r-n"
 mkdir -p "$D"
-for f in build/gate9r-m.zip:$BUILD_SHA release/TempleOS-V5.03.ISO.zip:$ISO_SHA; do
+for f in build/gate9r-n.zip:$BUILD_SHA release/TempleOS-V5.03.ISO.zip:$ISO_SHA; do
     p=${f%%:*}; want=${f##*:}; out="$D/${p##*/}"
     say "Fetching $p"
     curl -fsSL "$BASE/$p" -o "$out"
@@ -43,7 +43,7 @@ for f in build/gate9r-m.zip:$BUILD_SHA release/TempleOS-V5.03.ISO.zip:$ISO_SHA; 
     unz "$out" "$D"; rm -f "$out"
 done
 say "Checked and unpacked in $D"
-IMG="$D/gate9r-m_full.img"; ISO=$(ls "$D"/TempleOS*.ISO | head -n1)
+IMG="$D/gate9r-n_full.img"; ISO=$(ls "$D"/TempleOS*.ISO | head -n1)
 [ "$(wc -c < "$IMG" | tr -d ' ')" = $((81920 * 512)) ] || die "The image is not this version's. Nothing was written."
 
 # the stick: the user picks it
