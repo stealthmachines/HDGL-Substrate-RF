@@ -2017,7 +2017,8 @@ tf_himap:
     cmp  rax, GX_HIH
     ja   .n
     add  rax, [rsi + 8]
-    cmp  rax, GX_HIH + GX_HISZ
+    mov  edi, GX_HIH + GX_HISZ           ; (2 GB: past a signed dword)
+    cmp  rax, rdi
     jae  .y
 .n: add  esi, 24
     loop .e
