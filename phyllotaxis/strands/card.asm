@@ -1,0 +1,291 @@
+; ════════════════════════════════════════════════════════════════════════════
+; card.asm — a strand of Ω kept in the display card's own memory
+;
+; Every display card the firmware brought up answers the one window all of
+; them share: the VGA window at 0xA0000, four planes of the card's own memory.
+; In text mode planes 0/1 hold the screen, plane 2 the font; plane 3 is the
+; card's and nobody's, so it holds cells. No card module: the window is the
+; card's own description of itself (class 03), the same on every card, and
+; every touch goes through the one gate (HWIN/HWOUT/HWLD/HWST).
+; A module (LBA CS_LBA, read to CS_BASE on first use), as lend.asm is.
+;
+; A strand = CS_N records of [cell index (8) | 768-bit Z[φ] cell a,b (2×48) |
+; fold count (8)] = 112 B each. Cell 0 = the gate's Ω pair; cell i+1 =
+; (a + b, a) mod 2^384. Checked by the inverse (a, b) → (b, a − b), which must
+; give the cell before. Nothing that names this machine is in a record.
+;
+;   card     write a strand into the card, read it back, check it; the
+;            fabric join is refused until the admin's ticket for this
+;            session's nonce exists (the nonce is never written or sent)
+; ════════════════════════════════════════════════════════════════════════════
+
+[bits 64]
+%include "card_where.inc"
+    org CS_BASE
+%include "payload_syms.inc"
+%include "hw_macros.inc"
+
+    db 'HDGLCARD'
+    dq cs_cmd
+
+CS_N        equ 16
+CS_REC      equ 112
+CS_WIN      equ 0xA8000                  ; plane 3, upper half of its 64 KB
+
+; cs_add: [rdi] = [rsi] + [rdx], 6 qwords. cs_sub: [rdi] = [rsi] − [rdx].
+cs_add:
+    push rcx
+    push rax
+    push rbx
+    xor  ebx, ebx
+    mov  ecx, 6
+    clc
+.l: mov  rax, [rsi + rbx*8]
+    adc  rax, [rdx + rbx*8]
+    mov  [rdi + rbx*8], rax
+    inc  ebx
+    dec  ecx
+    jnz  .l
+    pop  rbx
+    pop  rax
+    pop  rcx
+    ret
+cs_sub:
+    push rcx
+    push rax
+    push rbx
+    xor  ebx, ebx
+    mov  ecx, 6
+    clc
+.l: mov  rax, [rsi + rbx*8]
+    sbb  rax, [rdx + rbx*8]
+    mov  [rdi + rbx*8], rax
+    inc  ebx
+    dec  ecx
+    jnz  .l
+    pop  rbx
+    pop  rax
+    pop  rcx
+    ret
+
+; cs_vga: dx = index port, al = index, ah = value; old value → cs_old[cl]
+cs_vga:
+    push rax
+    HWOUT dx, al
+    inc  edx
+    push rax
+    HWIN al, dx
+    movzx ecx, cl
+    lea  rbx, [rel cs_old]
+    mov  [rbx + rcx], al
+    pop  rax
+    mov  al, ah
+    HWOUT dx, al
+    dec  edx
+    pop  rax
+    ret
+; cs_put: dx = index port, al = index, ah = value (no save)
+cs_put:
+    push rax
+    HWOUT dx, al
+    inc  edx
+    mov  al, ah
+    HWOUT dx, al
+    dec  edx
+    pop  rax
+    ret
+
+cs_cmd:
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    ; this session's nonce: local only (never written, never sent)
+    call hw_rdtsc
+    xor  rax, [rel hw_b]
+    mov  [rel cs_nonce], rax
+    ; build the strand from the gate's Ω pair
+    lea  rdi, [rel cs_buf]
+    mov  ecx, CS_N * CS_REC / 8
+    xor  eax, eax
+    rep  stosq
+    lea  rdi, [rel cs_buf]
+    mov  rax, [rel hw_a]
+    mov  [rdi + 8], rax
+    mov  rax, [rel hw_b]
+    mov  [rdi + 56], rax
+    xor  r8d, r8d
+.mk: inc  r8d
+    cmp  r8d, CS_N
+    jae  .wr
+    imul eax, r8d, CS_REC
+    lea  rdi, [rel cs_buf]
+    add  rdi, rax
+    mov  [rdi], r8                       ; cell index
+    mov  [rdi + 104], r8                 ; fold count
+    lea  rsi, [rdi - CS_REC + 8]         ; previous a
+    lea  rdx, [rdi - CS_REC + 56]        ; previous b
+    push rdi
+    add  rdi, 8
+    call cs_add                          ; a' = a + b
+    pop  rdi
+    push rdi
+    add  rdi, 56
+    mov  rdx, rsi
+    mov  rcx, 6
+.cp: mov  rax, [rdx]
+    mov  [rdi], rax
+    add  rdx, 8
+    add  rdi, 8
+    loop .cp                             ; b' = a
+    pop  rdi
+    jmp  .mk
+.wr: ; plane 3 of the card, only for the length of the copy
+    pushfq
+    cli
+    mov  dx, 0x3C4
+    mov  ax, 0x0802                      ; sequencer map mask: plane 3
+    mov  cl, 0
+    call cs_vga
+    mov  ax, 0x0604                      ; memory mode: sequential, no chain-4
+    mov  cl, 1
+    call cs_vga
+    mov  dx, 0x3CE
+    mov  ax, 0x0304                      ; read map: plane 3
+    mov  cl, 2
+    call cs_vga
+    mov  ax, 0x0005                      ; mode 0, no odd/even
+    mov  cl, 3
+    call cs_vga
+    mov  ax, 0x0406                      ; window 0xA0000, 64 KB
+    mov  cl, 4
+    call cs_vga
+    xor  ebx, ebx
+.w: cmp  ebx, CS_N * CS_REC
+    jae  .r0
+    lea  rsi, [rel cs_buf]
+    mov  r9d, [rsi + rbx]
+    HWST 32, [CS_WIN + rbx], r9d
+    add  ebx, 4
+    jmp  .w
+.r0: xor  ebx, ebx
+.r: cmp  ebx, CS_N * CS_REC
+    jae  .rs
+    HWLD 32, r9d, [CS_WIN + rbx]
+    lea  rdi, [rel cs_back]
+    mov  [rdi + rbx], r9d
+    add  ebx, 4
+    jmp  .r
+.rs: mov  dx, 0x3CE                      ; everything back as it was
+    lea  rbx, [rel cs_old]
+    mov  al, 6
+    mov  ah, [rbx + 4]
+    call cs_put
+    mov  al, 5
+    mov  ah, [rbx + 3]
+    call cs_put
+    mov  al, 4
+    mov  ah, [rbx + 2]
+    call cs_put
+    mov  dx, 0x3C4
+    mov  al, 4
+    mov  ah, [rbx + 1]
+    call cs_put
+    mov  al, 2
+    mov  ah, [rbx + 0]
+    call cs_put
+    popfq
+    ; read back identical?
+    lea  rsi, [rel cs_buf]
+    lea  rdi, [rel cs_back]
+    mov  ecx, CS_N * CS_REC
+    repe cmpsb
+    sete r10b
+    ; inverse check on what came back
+    xor  r11d, r11d
+    mov  r8d, 1
+.ck: cmp  r8d, CS_N
+    jae  .pr
+    imul eax, r8d, CS_REC
+    lea  rdi, [rel cs_back]
+    add  rdi, rax
+    cmp  [rdi + 104], r8
+    jne  .nx
+    lea  rsi, [rdi + 8]                  ; a − b must be the previous b
+    lea  rdx, [rdi + 56]
+    push rdi
+    lea  rdi, [rel cs_tmp]
+    call cs_sub
+    pop  rdi
+    lea  rsi, [rel cs_tmp]
+    push rdi
+    lea  rdi, [rdi - CS_REC + 56]
+    mov  ecx, 48
+    repe cmpsb
+    pop  rdi
+    jne  .nx
+    lea  rsi, [rdi + 56]                 ; b must be the previous a
+    push rdi
+    lea  rdi, [rdi - CS_REC + 8]
+    mov  ecx, 48
+    repe cmpsb
+    pop  rdi
+    jne  .nx
+    inc  r11d
+.nx: inc  r8d
+    jmp  .ck
+.pr: lea  rsi, [rel cs_m0]
+    call sub_puts
+    lea  rsi, [rel cs_mok]
+    test r10b, r10b
+    jnz  .p1
+    lea  rsi, [rel cs_mbad]
+.p1: call sub_puts
+    lea  rsi, [rel cs_m1]
+    call sub_puts
+    mov  eax, r11d
+    call sub_putdec
+    lea  rsi, [rel cs_m2]
+    call sub_puts
+    ; joining the fabric: only with the admin's ticket for this nonce
+    cmp  byte [rel cs_ticket], 0
+    jne  .j
+    lea  rsi, [rel cs_mno]
+    call sub_puts
+    jmp  .out
+.j: lea  rsi, [rel cs_myes]
+    call sub_puts
+.out:
+    mov  qword [rel cs_nonce], 0
+    pop  r11
+    pop  r10
+    pop  r9
+    pop  r8
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
+cs_m0:   db "[strand] 16 cells of Omega (768-bit Z[phi]) kept in the display card's own memory (VGA window, plane 3): read back ",0
+cs_mok:  db "identical",0
+cs_mbad: db "DIFFERENT",0
+cs_m1:   db 10,"  inverse check: ",0
+cs_m2:   db " of 15 cells give the one before",10,0
+cs_mno:  db "  fabric: not joined (the admin's ticket for this session is needed first)",10,0
+cs_myes: db "  fabric: joined by the admin's ticket",10,0
+
+align 8
+cs_nonce:  dq 0
+cs_ticket: db 0
+cs_old:    times 8 db 0
+align 8
+cs_tmp:    times 48 db 0
+cs_buf:    times CS_N * CS_REC db 0
+cs_back:   times CS_N * CS_REC db 0

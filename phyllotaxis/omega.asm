@@ -846,6 +846,15 @@ wm_load:
     mov  ecx, WM_SECTORS
     mov  edi, WM_BASE
     jmp  md_load
+%include "card_where.inc"
+cs_load:
+    mov  rdx, 'HDGLCARD'
+    lea  r8, [rel cs_in]
+    mov  eax, CS_LBA
+    mov  ecx, CS_SECTORS
+    mov  edi, CS_BASE
+    jmp  md_load
+cs_in: db 0
 ld_load:
     mov  rdx, 'HDGLLEND'
     lea  r8, [rel ld_in]
@@ -1068,6 +1077,17 @@ sub_dispatch:
     call cr_cmd
     jmp  .done
 .fcr:
+%ifdef HDGL_METAL
+%ifndef NO_OVERLORD
+    lea  rdi, [rel c_card]
+    call sub_word
+    test eax, eax
+    jz   .fcs
+    call cs_load
+    jmp  .done
+.fcs:
+%endif
+%endif
 %ifndef NO_OVERLORD
     lea  rdi, [rel c_overlord]
     call sub_word
@@ -1491,6 +1511,7 @@ c_sql:       db "sql",0
 c_hw:        db "hw",0
 c_usb:       db "usb",0
 c_cores:     db "cores",0
+c_card:      db "card",0
 c_disk:      db "disk",0
 c_ident:     db "identity",0
 c_world:     db "world",0
