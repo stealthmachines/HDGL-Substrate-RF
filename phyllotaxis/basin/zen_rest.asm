@@ -16,7 +16,7 @@
 ; (LINT0 ExtINT, unmasked). Otherwise it is one `pause` and returns, the old
 ; behaviour. zr_state: 0 not yet looked, 1 rests, 2 cannot (zr_why says why).
 
-ZR_IDT      equ 0x36F10000               ; 256 gates × 16 B, beside the hatch log
+ZR_IDT      equ 0x0C66000                ; 256 gates × 16 B, in the hatch's free page (12 MB: RAM on any machine)
 
 zr_state:   db 0
 zr_why:     db 0                         ; 1 timer masked, 2 timer never pending, 3 APIC blocks PIC
