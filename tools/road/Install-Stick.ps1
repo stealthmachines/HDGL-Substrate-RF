@@ -1,10 +1,10 @@
 # Install-Stick.ps1: one command makes your own rfOS stick, from GitHub, on Windows.
 #
-#   irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-k/tools/road/Install-Stick.ps1 | iex
+#   irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-m/tools/road/Install-Stick.ps1 | iex
 #
-# It fetches this version's build (build/gate9r-k.zip) and the TempleOS V5.03 ISO
+# It fetches this version's build (build/gate9r-m.zip) and the TempleOS V5.03 ISO
 # (release/TempleOS-V5.03.ISO.zip) from this same branch, checks both against the
-# SHA-256 written below, unpacks them into Downloads\rfos-stick-gate9r-k and runs
+# SHA-256 written below, unpacks them into Downloads\rfos-stick-gate9r-m and runs
 # Burn-Stick.ps1 there. Burn-Stick asks for administrator rights, lists the USB
 # sticks and asks which one: everything on that stick is replaced.
 # Your stick gets a key of its own, new and private (a copy goes to Documents\rfOS key).
@@ -14,12 +14,12 @@
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$base = 'https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-k'
+$base = 'https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-m'
 $want = @{
-    'build/gate9r-k.zip'             = '47704102acdd61090603ab8acd58f03c1bcd530b790809e6a81c4e9278bf9139'
+    'build/gate9r-m.zip'             = 'aa9884a686594371e647cce7bdf4a01068ca31c1db587080f059e1f6af292b2e'
     'release/TempleOS-V5.03.ISO.zip' = '3bd8e0ba743c10a7d299f6a24f8cd687b887f5ef6be04aecbd246e3c89b5373a'
 }
-$dir = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\rfos-stick-gate9r-k'
+$dir = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\rfos-stick-gate9r-m'
 New-Item -ItemType Directory -Force $dir | Out-Null
 foreach ($f in $want.Keys) {
     $out = Join-Path $dir (Split-Path $f -Leaf)

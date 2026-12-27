@@ -1,4 +1,10 @@
-# build: gate9r-k, ready to use
+# build: gate9r-m, ready to use
+
+**New in gate9r-m:** `cores` runs cool, in wu wei form (FIRE, WATER, EARTH
+and WIND, each in its own 768-bit Z[phi] cell, checked every step, folded into
+the one Omega every 65536 steps), and `picture omega [secs]` shows the live
+Omega on the graphics card as a Spiral8 field, 640x480 in 16 colours, with no
+driver.
 
 **Quickest way:** you don't need this folder by hand. Plug in a USB stick
 (16 GB or more, it is erased) and paste the one line for your computer.
@@ -6,23 +12,23 @@
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-k/tools/road/Install-Stick.ps1 | iex
+irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-m/tools/road/Install-Stick.ps1 | iex
 ```
 
 Linux or macOS (Terminal):
 
 ```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-k/tools/road/install-stick.sh)"
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-m/tools/road/install-stick.sh)"
 ```
 
-Either one downloads `gate9r-k.zip` from here and the TempleOS ISO from
+Either one downloads `gate9r-m.zip` from here and the TempleOS ISO from
 `release/`, checks both against the SHA-256 written in the script, unpacks them
-into `Downloads/rfos-stick-gate9r-k` and makes the stick (on Windows with
+into `Downloads/rfos-stick-gate9r-m` and makes the stick (on Windows with
 `Burn-Stick.ps1`, on Linux and macOS by the script itself, with the same layout).
 
 ## By hand
 
-1. Download `gate9r-k.zip` and `release/TempleOS-V5.03.ISO.zip`.
+1. Download `gate9r-m.zip` and `release/TempleOS-V5.03.ISO.zip`.
 2. Unzip both into one folder.
 3. On Windows, in PowerShell, in that folder:
 
@@ -32,7 +38,7 @@ into `Downloads/rfos-stick-gate9r-k` and makes the stick (on Windows with
 
    On Linux or macOS, use the one line above: it does the same and checks the files.
 
-## What's in gate9r-k.zip
+## What's in gate9r-m.zip
 
 | file | what it is |
 |---|---|
@@ -41,12 +47,12 @@ into `Downloads/rfos-stick-gate9r-k` and makes the stick (on Windows with
 | `rfos-self.exe` | rfOS in a window on Windows, straight from the stick (double-click it) |
 | `rfos-self-linux-x86_64` | the same for Linux |
 | `rfos-self-src/` | its source, to build it on macOS or anywhere (`build_posix.sh`) |
-| `gate9r-k_full.img` | the rfOS image (40 MB). Its key sectors are empty: Burn-Stick puts your key in |
-| `gate9r-k_boot_area_only.img` | its first 1 MB, to update a stick that already has rfOS without erasing it |
-| `ovcli.exe` | talks to an rfOS machine over the Overlord hatch on your own cable |
+| `gate9r-m_full.img` | the rfOS image (40 MB). Its key sectors are empty: Burn-Stick puts your key in |
+| `gate9r-m_boot_area_only.img` | its first 1 MB, to update a stick that already has rfOS without erasing it |
+| (ovcli) | its source is `rfos-self-src/ovcli.c`; build it with `build.sh` if you want it. The ready-made ovcli.exe is left out: Windows Defender wrongly flags small unsigned tools like it |
 | `alpine-drivers.tar.xz` | network, keyboard, mouse, USB and sound drivers for rfOS to borrow |
 
-SHA-256 of `gate9r-k.zip`: `47704102acdd61090603ab8acd58f03c1bcd530b790809e6a81c4e9278bf9139`
+SHA-256 of `gate9r-m.zip`: `aa9884a686594371e647cce7bdf4a01068ca31c1db587080f059e1f6af292b2e`
 
 ## Your key
 

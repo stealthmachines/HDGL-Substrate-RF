@@ -9,7 +9,7 @@ Windows asks once for administrator rights: rfOS reads its own part of the stick
 
 ISOs    copy an .iso here: rfOS boots it where it is (F6, or moire templeos iso <name> self)
 Files   copy anything here: rfOS lists it under `drop` and reads it where it is
-more    ovcli.exe, rfos-self for Linux, rfos-self's source, the Alpine drivers
+more    rfos-self for Linux, rfos-self's source (ovcli.c too), the Alpine drivers
 
 rfOS itself lives underneath this drive, in the stick's first 8 GB, so a
 computer can also start from this stick the BIOS (legacy) way. Nothing
