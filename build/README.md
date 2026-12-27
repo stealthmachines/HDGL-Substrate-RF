@@ -14,7 +14,7 @@ this version. Before and after: `boot/runtime64.asm` (dna), `phyllotaxis/manifol
 `tools/road/Install-Stick.ps1`, `tools/road/install-stick.sh`, `README.md`,
 new `release/LIBRARY.txt`, `release/isos/README.md`, `release/wifi/`;
 `build/gate9r-m.zip` rebuilt from them (images, rfos-self for Windows and Linux).
-SHA-256 of `gate9r-m.zip` before: `aa9884a686594371e647cce7bdf4a01068ca31c1db587080f059e1f6af292b2e`, after: `c32b056d69c63f8d615da80efed0232e1bf2108f80cc1e55639e6097886fb756`.
+SHA-256 of `gate9r-m.zip` before: `aa9884a686594371e647cce7bdf4a01068ca31c1db587080f059e1f6af292b2e`, after: `541a5fe614e2d0500521a3a25a1a0d44c70d7bf09540b9665a2eef8db2340cd0`.
 
 **New in gate9r-m:** `cores` runs cool, in wu wei form (FIRE, WATER, EARTH
 and WIND, each in its own 768-bit Z[phi] cell, checked every step, folded into
@@ -68,7 +68,7 @@ into `Downloads/rfos-stick-gate9r-m` and makes the stick (on Windows with
 | (ovcli) | its source is `rfos-self-src/ovcli.c`; build it with `build.sh` if you want it. The ready-made ovcli.exe is left out: Windows Defender wrongly flags small unsigned tools like it |
 | `alpine-drivers.tar.xz` | network, keyboard, mouse, USB and sound drivers for rfOS to borrow |
 
-SHA-256 of `gate9r-m.zip`: `c32b056d69c63f8d615da80efed0232e1bf2108f80cc1e55639e6097886fb756`
+SHA-256 of `gate9r-m.zip`: `541a5fe614e2d0500521a3a25a1a0d44c70d7bf09540b9665a2eef8db2340cd0`
 
 ## Your key
 
