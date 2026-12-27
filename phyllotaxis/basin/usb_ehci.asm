@@ -25,7 +25,12 @@
 
 EH_BASE     equ 0x36400000               ; 1 MB of RAM for it, below 4 GB
 EH_QH       equ EH_BASE                  ; the one queue head (48 B, 32-aligned)
-EH_TD       equ EH_BASE + 0x100          ; transfer descriptors, 32 B each, 8
+EH_TD       equ EH_BASE + 0x100          ; transfer descriptors, 64 B apart, 8
+EH_TDSZ     equ 64                       ; (a 64-bit controller, HCCPARAMS bit 0, as
+                                         ;   Intel's ICH9/10, reads 52 B: the
+                                         ;   buffers' high halves at +32..+51, left 0;
+                                         ;   32 B apart it took the next one's link
+                                         ;   for them and DMA went above 4 GB)
 EH_SET      equ EH_BASE + 0x400          ; a control request's 8 bytes
 EH_CBW      equ EH_BASE + 0x500          ; command block wrapper, 31 B
 EH_CSW      equ EH_BASE + 0x600          ; command status wrapper, 13 B
@@ -458,11 +463,11 @@ eh_dev:
     call eh_hex32
     mov  al, ' '
     call sub_putc
-    mov  eax, [EH_TD + 32 + 8]
+    mov  eax, [EH_TD + EH_TDSZ + 8]
     call eh_hex32
     mov  al, ' '
     call sub_putc
-    mov  eax, [EH_TD + 64 + 8]
+    mov  eax, [EH_TD + 2*EH_TDSZ + 8]
     call eh_hex32
     lea  rsi, [rel eh_m_qh]
     call sub_puts
@@ -472,6 +477,24 @@ eh_dev:
     call sub_puts
     mov  rbx, [rel eh_psc]
     HWLD 32, eax, [rbx]
+    call eh_hex32
+    lea  rsi, [rel eh_m_sts]             ; the controller: status, command,
+    call sub_puts                        ;   list address, capabilities
+    mov  rbx, [rel eh_op]
+    HWLD 32, eax, [rbx + 4]
+    call eh_hex32
+    mov  al, ' '
+    call sub_putc
+    HWLD 32, eax, [rbx]
+    call eh_hex32
+    mov  al, ' '
+    call sub_putc
+    HWLD 32, eax, [rbx + 0x18]
+    call eh_hex32
+    mov  al, ' '
+    call sub_putc
+    mov  rbx, [rel eh_mmio]
+    HWLD 32, eax, [rbx + 8]
     call eh_hex32
     mov  al, 10
     call sub_putc
@@ -584,22 +607,22 @@ eh_ctlx:
     call eh_td
     test ecx, ecx
     jz   .st
-    mov  dword [rdi], EH_TD + 32         ; data in, toggle 1
-    add  edi, 32
+    mov  dword [rdi], EH_TD + EH_TDSZ         ; data in, toggle 1
+    add  edi, EH_TDSZ
     mov  eax, ecx
     shl  eax, 16
     or   eax, (1 << 31) | (1 << 8)
     mov  edx, EH_DESC
     call eh_td
-    mov  dword [rdi + 4], EH_TD + 64     ; a short one goes on to status
-    mov  dword [rdi], EH_TD + 64         ; status out, toggle 1
-    add  edi, 32
+    mov  dword [rdi + 4], EH_TD + 2*EH_TDSZ     ; a short one goes on to status
+    mov  dword [rdi], EH_TD + 2*EH_TDSZ         ; status out, toggle 1
+    add  edi, EH_TDSZ
     mov  eax, (1 << 31) | (0 << 8)
     xor  edx, edx
     call eh_td
     jmp  .go
-.st:mov  dword [rdi], EH_TD + 32         ; no data: status in, toggle 1
-    add  edi, 32
+.st:mov  dword [rdi], EH_TD + EH_TDSZ         ; no data: status in, toggle 1
+    add  edi, EH_TDSZ
     mov  eax, (1 << 31) | (1 << 8)
     xor  edx, edx
     call eh_td
@@ -651,10 +674,10 @@ eh_bulk:
     add  edx, eax
     sub  ecx, eax
     jbe  .e
-    lea  eax, [rdi + 32]
+    lea  eax, [rdi + EH_TDSZ]
     mov  [rdi], eax
     mov  [rdi + 4], eax
-    add  edi, 32
+    add  edi, EH_TDSZ
     jmp  .l
 .e: mov  al, bl
     mov  ecx, 512
@@ -824,6 +847,7 @@ eh_m_nost:  db "[usb] high speed: a device that is no USB storage (left alone)",
 eh_m_fail:  db "[usb] high speed: a device that did not answer its address; descriptors ",0
 eh_m_qh:    db ", queue head ",0
 eh_m_psc:   db ", port ",0
+eh_m_sts:   db "; status, command, list, caps ",0
 eh_m_al:    db "[usb] the boot disk is already served by this OS",10,0
 eh_m_nombr: db "[usb] the boot disk's first sector could not be read: EHCI left to the firmware",10,0
 
