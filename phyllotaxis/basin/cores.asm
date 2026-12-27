@@ -164,31 +164,174 @@ cr_wake:
     pop  rbx
     ret
 
-; cr_ap: every other core lands here (64-bit). It joins Ω and nothing else:
-; (a,b) after 64 steps = (F65·a + F64·b, F64·a + F63·b), one cmpxchg16b.
+; cr_ap: every other core lands here (64-bit), in wu wei form (Josef's
+; hdgl_wuwei: roles by the order the cores woke, not by APIC id):
+;   FIRE  steps its own cell forward,  (a,b) -> (a+b, a), checked by WATER
+;   WATER steps its own cell backward, (a,b) -> (b, a-b), checked by FIRE
+;   EARTH forward, checked by the norm: N = b^2 + ab - a^2 flips sign
+;   WIND  backward, checked by the norm
+; The cell is the HolyC world's 768-bit Z[phi] cell (12 qwords a, 12 b, the
+; same ADD + 11 ADC / SUB + 11 SBB as hz_o_fire), kept in the core's own
+; page, so the steps touch nothing another core touches: no lock, no shared
+; line, no bus traffic (forum 1099: real work, room temperature). Seeded
+; (1,0), after n steps its low limbs are (F(n+1), F(n)) mod 2^64: the jump
+; matrix itself. So every CR_FOLD steps the run folds into the one Omega as
+; one jump, a' = p*a + q*b, b' = q*a + (p-q)*b, one cmpxchg16b, and the cell
+; starts again from (1,0). The 64-bit Omega is the low limb of the 768-bit
+; Z[phi]; the wrap is seamless.
+CR_FOLD     equ 0x10000                  ; steps between folds
+CR_LIMBS    equ 12
+CR_CELL     equ CR_LIMBS * 8             ; 96 bytes: a, b, t, d
 cr_ap:
+    mov  r11d, [CR_TRAMP + (ct_me - cr_tramp)]   ; read before the next core
     mov  byte [CR_TRAMP + (ct_lock - cr_tramp)], 0   ; the next core may start
-    lea  rdi, [rel hw_a]                 ; Ω = hw_a:hw_b, 16-byte aligned
-.l: mov  rax, [rdi]
+    dec  r11d                            ; the first core woken is FIRE
+    and  r11d, 3
+    lea  r15, [rsp - 0x4000]             ; the bottom of this core's 16 KB
+.seed:
+    mov  rdi, r15
+    xor  eax, eax
+    mov  ecx, CR_CELL * 4 / 8
+    rep  stosq
+    mov  qword [r15], 1                  ; a = 1, b = 0
+    mov  r12, r15                        ; a
+    lea  r13, [r15 + CR_CELL]            ; b
+    lea  r14, [r15 + CR_CELL * 2]        ; t, the free cell
+    xor  ebp, ebp                        ; n, signed
+.step:
+    test r11d, 2                         ; EARTH / WIND: the norm before
+    jz   .dir
+    mov  rax, [r13]
+    mov  rcx, rax
+    imul rcx, rax                        ; b^2
+    mov  rdx, [r12]
+    imul rax, rdx                        ; ab
+    add  rcx, rax
+    imul rdx, rdx                        ; a^2
+    sub  rcx, rdx
+    mov  r10, rcx                        ; N before
+.dir:
+    test r11d, 1
+    jnz  .back
+    ; forward: t = a + b
+    mov  rax, [r12]
+    add  rax, [r13]
+    mov  [r14], rax
+%assign i 1
+%rep CR_LIMBS - 1
+    mov  rax, [r12 + i*8]
+    adc  rax, [r13 + i*8]
+    mov  [r14 + i*8], rax
+%assign i i+1
+%endrep
+    test r11d, 2
+    jnz  .fwd_ok
+    ; WATER checks FIRE: t - a == b
+    mov  rax, [r14]
+    sub  rax, [r12]
+    mov  [r15 + CR_CELL * 3], rax
+%assign i 1
+%rep CR_LIMBS - 1
+    mov  rax, [r14 + i*8]
+    sbb  rax, [r12 + i*8]
+    mov  [r15 + CR_CELL * 3 + i*8], rax
+%assign i i+1
+%endrep
+    mov  rsi, r13
+    call .same
+.fwd_ok:
+    mov  rax, r13                        ; (a, b, t) <- (t, a, b)
+    mov  r13, r12
+    mov  r12, r14
+    mov  r14, rax
+    inc  rbp
+    jmp  .after
+.back:
+    ; backward: t = a - b, then (a, b) <- (b, t)
+    mov  rax, [r12]
+    sub  rax, [r13]
+    mov  [r14], rax
+%assign i 1
+%rep CR_LIMBS - 1
+    mov  rax, [r12 + i*8]
+    sbb  rax, [r13 + i*8]
+    mov  [r14 + i*8], rax
+%assign i i+1
+%endrep
+    test r11d, 2
+    jnz  .bk_ok
+    ; FIRE checks WATER: t + b == a
+    mov  rax, [r14]
+    add  rax, [r13]
+    mov  [r15 + CR_CELL * 3], rax
+%assign i 1
+%rep CR_LIMBS - 1
+    mov  rax, [r14 + i*8]
+    adc  rax, [r13 + i*8]
+    mov  [r15 + CR_CELL * 3 + i*8], rax
+%assign i i+1
+%endrep
+    mov  rsi, r12
+    call .same
+.bk_ok:
+    mov  rax, r12                        ; (a, b, t) <- (b, t, a)
+    mov  r12, r13
+    mov  r13, r14
+    mov  r14, rax
+    dec  rbp
+.after:
+    test r11d, 2                         ; the norm after: N' = -N
+    jz   .fold
+    mov  rax, [r13]
+    mov  rcx, rax
+    imul rcx, rax
+    mov  rdx, [r12]
+    imul rax, rdx
+    add  rcx, rax
+    imul rdx, rdx
+    sub  rcx, rdx
+    add  rcx, r10
+    jz   .fold
+    lock inc qword [rel cr_bad]
+.fold:
+    mov  rax, rbp
+    test eax, CR_FOLD - 1
+    jnz  .step
+    ; fold the run into Omega: p = a, q = b (low limbs)
+    mov  r8, [r12]
+    mov  r9, [r13]
+    lea  rdi, [rel hw_a]                 ; Omega = hw_a:hw_b, 16-byte aligned
+    mov  rax, [rdi]
     mov  rdx, [rdi + 8]
-.t: mov  rbx, CR_F65                     ; new a
+.t: mov  rbx, r8                         ; a' = p*a + q*b
     imul rbx, rax
-    mov  rcx, CR_F64
+    mov  rcx, r9
     imul rcx, rdx
     add  rbx, rcx
-    mov  rcx, CR_F64                     ; new b
+    mov  rcx, r9                         ; b' = q*a + (p-q)*b
     imul rcx, rax
-    mov  rsi, CR_F63
+    mov  rsi, r8
+    sub  rsi, r9
     imul rsi, rdx
     add  rcx, rsi
-    lock cmpxchg16b [rdi]                ; rdx:rax hold Ω as found on failure
+    lock cmpxchg16b [rdi]                ; rdx:rax hold Omega as found on failure
     jnz  .t
-    lock add qword [rel cr_steps], CR_JUMP
-    mov  ecx, CR_REST
-.r: pause
-    dec  ecx
-    jnz  .r
-    jmp  .l
+    lock add qword [rel cr_steps], CR_FOLD
+    jmp  .seed
+; .same: the 12 limbs at rsi equal the check cell, or one more counted
+.same:
+    xor  eax, eax
+%assign i 0
+%rep CR_LIMBS
+    mov  rcx, [rsi + i*8]
+    xor  rcx, [r15 + CR_CELL * 3 + i*8]
+    or   rax, rcx
+%assign i i+1
+%endrep
+    test rax, rax
+    jz   .sx
+    lock inc qword [rel cr_bad]
+.sx:ret
 
 ; ── `cores` ─────────────────────────────────────────────────────────────────
 cr_cmd:
@@ -211,6 +354,10 @@ cr_cmd:
     lea  rsi, [rel cr_m0b]
     call sub_puts
     mov  rax, [rel cr_steps]
+    call sub_putdec
+    lea  rsi, [rel cr_m0d]
+    call sub_puts
+    mov  rax, [rel cr_bad]
     call sub_putdec
     lea  rsi, [rel cr_m0c]
     call sub_puts
@@ -296,11 +443,13 @@ cr_tramp_end:
 section .rodata
 cr_m0:   db "[cores] ",0
 cr_m0b:  db " of the lattice, all stepping the one Omega; steps they added: ",0
-cr_m0c:  db 10,"        (no core owns, hosts or names anything; faces and the world never see them)",10,0
+cr_m0d:  db "; checks that failed: ",0
+cr_m0c:  db 10,"        FIRE, WATER, EARTH and WIND in their own 768-bit cells, folded into Omega every 65536 steps",10,"        (no core owns, hosts or names anything; faces and the world never see them)",10,0
 
 section .bss
 alignb 8
 cr_steps:  resq 1
+cr_bad:    resq 1
 cr_n:      resd 1
 cr_listed: resd 1
 cr_woken:  resb 1
