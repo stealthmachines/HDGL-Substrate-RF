@@ -12,7 +12,7 @@
 # precompiled ISO goes into release/isos and gets a line, nothing else.
 # (c) ZCHG.org: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
 base      https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-t
-build     build/gate9r-t.zip              BUILDSHA  -                -     rfOS, Burn-Stick, rfos-self (Windows, Linux, source), ovcli, the Alpine drivers
+build     build/gate9r-t.zip              0bd0b18451285a0703b2c33146f5747ce42c5accda4a6fe2e4f246f3f5385da5  -                -     rfOS, Burn-Stick, rfos-self (Windows, Linux, source), ovcli, the Alpine drivers
 templeos  release/TempleOS-V5.03.ISO.zip  3bd8e0ba743c10a7d299f6a24f8cd687b887f5ef6be04aecbd246e3c89b5373a  TempleOS.ISO     ISOs  TempleOS V5.03, the immutable face
 wifi      release/wifi/wifi.pack          c5d14bed49a38584dc102d0272680299d1258fbd214d7a78c8597f0656946b54  wifi.pack        rider the wifi face's core: kernel, 76 drivers, firmware (97 MB)
 wifi-aux  release/wifi/wifi-aux.tar.xz    a152971f9d861213a4d8fa30528cae12ead7a868766581af15fc375cf40fa71a  wifi-aux.tar.xz  more  every other adapter's driver and firmware, for later (49 MB)
