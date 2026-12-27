@@ -177,9 +177,19 @@ function Put($at, [byte[]]$b, $name) {
 try {
     Put 0 $imgB 'rfOS (the image, with the table)'
     Put (81920L * 512) $isoB 'TempleOS V5.03 (LBA 81920)'
+    $text = "ISOS on this stick: name, first LBA, bytes`n"
+    $at = 4194304L                                  # riders in rfOS's own space, past 2 GB,
+    foreach ($e in $pick | Where-Object { $on[$_.Key] -and $_.To -eq 'rider' }) {   # as drop-iso puts them
+        $src = Join-Path $here $e.File
+        if (-not (Test-Path -LiteralPath $src)) { continue }
+        $b = [IO.File]::ReadAllBytes($src)
+        Put ($at * 512) $b "$($e.Key) (a rider at LBA $at, named $($e.Key))"
+        $text += "$($e.Key) $at $($b.Length)`n"
+        $at += [long][math]::Ceiling($b.Length / 1MB) * 2048
+    }
     $list = New-Object byte[] 4096
-    [Text.Encoding]::ASCII.GetBytes("ISOS on this stick: name, first LBA, bytes`n").CopyTo($list, 0)
-    Put (4190208L * 512) $list 'the empty rider list (LBA 4190208)'
+    [Text.Encoding]::ASCII.GetBytes($text).CopyTo($list, 0)
+    Put (4190208L * 512) $list 'the rider list (LBA 4190208)'
     Put ($REND * 512) (New-Object byte[] 1MB) 'a clean start for the drive'
 } finally { $s.Close() }
 if ($Target) { ""; "rfOS's part and the table are in $Target. (No drive was formatted: that is done on a stick.)"; if ($made) { "Its key (your own, not an admin key): $made" }; return }
@@ -195,7 +205,7 @@ $d = "$($p.DriveLetter):\"
 New-Item -ItemType Directory -Force "$d\ISOs", "$d\Files", "$d\more" | Out-Null
 # what was chosen: file beside this script -> folder on the drive
 $missing = @()
-foreach ($e in $pick | Where-Object { $on[$_.Key] }) {
+foreach ($e in $pick | Where-Object { $on[$_.Key] -and $_.To -ne 'rider' }) {
     $src = Join-Path $here $e.File
     if (Test-Path -LiteralPath $src) { Copy-Item -Recurse -LiteralPath $src -Destination (Join-Path $d $e.To); "  $($e.Key) -> $(Join-Path $d $e.To)" }
     else { $missing += $e.Key }
