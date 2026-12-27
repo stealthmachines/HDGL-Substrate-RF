@@ -26,7 +26,50 @@
 %include "hw_macros.inc"
 
     db 'HDGLCARD'
-    dq cs_cmd
+    dq cs_go
+
+; cs_go: rsi = the line: `share ...` or `card`
+cs_go:
+    cmp  dword [rsi], 'shar'
+    je   sh_cmd
+    jmp  cs_cmd
+
+; ── `share`: the idle share, the user's own setting, off until they say ─────
+;   share        show it, and where it goes right now
+;   share on     permit this machine's idle hardware to be shared
+;   share off    take it back (at once)
+; While a room uses it, it is that room's (rooms are lived in `world`); when no
+; room does, it goes to the globe's generation. At this prompt no room is in
+; use, so a permitted share is the globe's. A card strand joins the fabric only
+; when the share is permitted, idle, and the admin's ticket says yes.
+sh_cmd:
+    add  rsi, 5
+.sp:cmp  byte [rsi], ' '
+    jne  .w
+    inc  rsi
+    jmp  .sp
+.w: cmp  word [rsi], 'on'
+    jne  .of
+    mov  byte [rel sh_ok], 1
+    jmp  .show
+.of:cmp  word [rsi], 'of'
+    jne  .show
+    mov  byte [rel sh_ok], 0
+.show:
+    lea  rsi, [rel sh_m0]
+    call sub_puts
+    lea  rsi, [rel sh_moff]
+    cmp  byte [rel sh_ok], 0
+    je   .p
+    lea  rsi, [rel sh_mon]
+.p: call sub_puts
+    ret
+sh_m0:   db "[share] this machine's idle hardware (cores, memory, disk, every device's own engine): ",0
+sh_moff: db "not shared (yours alone; `share on` permits it)",10,0
+sh_mon:  db "shared by you",10
+         db "  now: no room is using it (rooms are lived in `world`), so it goes to the globe's generation",10
+         db "  (`share off` takes it back at once; a room you enter has it first)",10,0
+sh_ok:   db 0
 
 CS_N        equ 16
 CS_REC      equ 112
@@ -252,10 +295,15 @@ cs_cmd:
     call sub_putdec
     lea  rsi, [rel cs_m2]
     call sub_puts
-    ; joining the fabric: only with the admin's ticket for this nonce
+    ; joining the fabric: the user's share, idle (no room: this prompt), and
+    ; the admin's ticket for this session, all three
+    lea  rsi, [rel cs_mns]
+    cmp  byte [rel sh_ok], 0
+    je   .np
     cmp  byte [rel cs_ticket], 0
     jne  .j
     lea  rsi, [rel cs_mno]
+.np:
     call sub_puts
     jmp  .out
 .j: lea  rsi, [rel cs_myes]
@@ -278,7 +326,8 @@ cs_mok:  db "identical",0
 cs_mbad: db "DIFFERENT",0
 cs_m1:   db 10,"  inverse check: ",0
 cs_m2:   db " of 15 cells give the one before",10,0
-cs_mno:  db "  fabric: not joined (the admin's ticket for this session is needed first)",10,0
+cs_mno:  db "  fabric: not joined (shared and idle; the admin's ticket for this session is needed first)",10,0
+cs_mns:  db "  fabric: not joined (the idle share is not permitted: `share on`)",10,0
 cs_myes: db "  fabric: joined by the admin's ticket",10,0
 
 align 8

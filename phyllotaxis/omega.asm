@@ -1086,6 +1086,13 @@ sub_dispatch:
     call cs_load
     jmp  .done
 .fcs:
+    lea  rdi, [rel c_share]
+    call sub_word
+    test eax, eax
+    jz   .fsh
+    call cs_load
+    jmp  .done
+.fsh:
 %endif
 %endif
 %ifndef NO_OVERLORD
@@ -1512,6 +1519,7 @@ c_hw:        db "hw",0
 c_usb:       db "usb",0
 c_cores:     db "cores",0
 c_card:      db "card",0
+c_share:     db "share",0
 c_disk:      db "disk",0
 c_ident:     db "identity",0
 c_world:     db "world",0
