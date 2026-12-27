@@ -3115,7 +3115,7 @@ wd_m_help:   db "n s e w u d (north south east west up down), look, map (map off
 wd_m_help_ark:db "The Ark: gather [auto|<store>], feed, pray, who, stores, status, next day, next phase, open window, send raven, send dove",10,0
 wd_m_in_ark: db "East of octacube-3 stands the ark of gopher wood (Genesis 6:14), its door open in its side. Up and Down climb its stories.",10,0
 wd_m_xark:   db " E(the ark's door)",0
-wd_m_noark:  db "(The Ark to the east did not come off this boot disk at sector 1152: its read failed or the sectors are not the Ark. `world` tries again.)",10,0
+wd_m_noark:  db "(The Ark east did not load off the stick; `world` tries again.)",10,0
 wd_m_shut:   db "Genesis 7:16 -- And the LORD shut him in. The door in the side of the ark cannot be opened.",10,0
 wd_m_vfull:  db "The ark is carrying all it can right now (its fabric's burden); come back in a little while.",10,0
 wd_vnone:    db 0
