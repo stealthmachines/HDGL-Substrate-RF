@@ -1,11 +1,27 @@
 # build: gate9r-r, ready to use
 
+**Fixed after release (27 Dec 2026, one commit on top, nothing rewritten):**
+`dna` no longer crashes the shell (it pushed three registers and popped
+six); the Ark to the east is no longer lost for a whole boot when its first
+read off the stick fails (tried again at the next `world`, and the reason
+said); Burn-Stick asks what goes onto the stick as one ticked list and
+fetches whatever is ticked and missing from the library (release/LIBRARY.txt:
+the build, TempleOS, the wifi pack and its aux in release/wifi, precompiled
+ISOs in release/isos), so a rfos-self.exe that Windows Defender quarantined
+(Wacatac.B!ml, a false positive) comes back; the one-line installers name
+this version. Before and after: `boot/runtime64.asm` (dna), `phyllotaxis/manifold/world.asm`
+(wd_ark_load, wd_enter, wd_m_noark), `tools/road/Burn-Stick.ps1`,
+`tools/road/Install-Stick.ps1`, `tools/road/install-stick.sh`, `README.md`,
+new `release/LIBRARY.txt`, `release/isos/README.md`, `release/wifi/`;
+`build/gate9r-r.zip` rebuilt from them (images, rfos-self for Windows and Linux).
+SHA-256 of `gate9r-r.zip` before: `cc4d96cc8e42c7df227354b3bcc6069388477e58f3d433bc53b51340b9e405e3`, after: `1cb3ebce075acf07c788fb6f95261a438184bae6cd3951f1b813559af6389527`.
+
 **New in gate9r-r:** the waiting loops run cool. Instead of asking the
 keyboard and the network card over and over, the core rests (`hlt`) until
 the timer, a key or the network card rings: at the idle prompt, QEMU's host
 CPU went from 100% to under 1%. The prompt rests between keys; the hatch
 rests after ~80 ms with no frame, and still asks USB every rested turn.
-Proven in QEMU (serial and PS/2 keys still answered); the hatch path on metal
+Proven in QEMU (serial and PS/2 keys still answered) and on the X58 (the hatch: ping, read_block, 64 KB reads, about 18.6 rests a second); the H81
 not yet. Before and after: gate9r-p plus one commit (b4975cb):
 `phyllotaxis/basin/zen_rest.asm` new, hooks in `strands/overlord.asm`,
 `omega.asm` (payload header +120 'ZENREST1', +128 zen_rest) and
@@ -70,7 +86,7 @@ into `Downloads/rfos-stick-gate9r-r` and makes the stick (on Windows with
 | (ovcli) | its source is `rfos-self-src/ovcli.c`; build it with `build.sh` if you want it. The ready-made ovcli.exe is left out: Windows Defender wrongly flags small unsigned tools like it |
 | `alpine-drivers.tar.xz` | network, keyboard, mouse, USB and sound drivers for rfOS to borrow |
 
-SHA-256 of `gate9r-r.zip`: `cc4d96cc8e42c7df227354b3bcc6069388477e58f3d433bc53b51340b9e405e3`
+SHA-256 of `gate9r-r.zip`: `1cb3ebce075acf07c788fb6f95261a438184bae6cd3951f1b813559af6389527`
 
 ## Your key
 

@@ -37,10 +37,11 @@ wd_enter:
 .p: call wd_ark_load                     ; the Ark off the stick (once)
     lea  rsi, [rel wd_m_in]
     call sub_puts
+    lea  rsi, [rel wd_m_noark]           ; no Ark east: its reason said
     cmp  byte [rel wd_ark], 0
-    je   .l
+    je   .s
     lea  rsi, [rel wd_m_in_ark]
-    call sub_puts
+.s: call sub_puts
 .l: call wd_beacon
     jmp  wd_look
 
@@ -620,11 +621,16 @@ WA_ORD      equ 104
 WA_RAVEN    equ 112
 WA_DOVE     equ 120
 
-; wd_ark_load: the Ark off the stick, once a boot
+; wd_ark_load: the Ark off the stick, once a boot it is read; a read that
+; failed (the boot disk not answering yet, e.g. USB before its controller is
+; up) is tried again at the next look, so the Ark to the east is never lost
+; for the whole boot
 wd_ark_load:
-    cmp  byte [rel wd_ark_tried], 0
+    cmp  byte [rel wd_ark], 0
     jne  .x
-    mov  byte [rel wd_ark_tried], 1
+    cmp  byte [rel wd_ark_tried], 8
+    jae  .x
+    inc  byte [rel wd_ark_tried]
     push rdi
     mov  edi, WS_OTH                     ; nobody seen yet, no visitors, nobody
     xor  eax, eax                        ;   keeping with anyone
@@ -639,14 +645,15 @@ wd_ark_load:
     call disk_read
     pop  rdi
     test eax, eax
-    jnz  .x
+    jnz  .no
     mov  rax, 'HDGLWRLD'
     cmp  [WD_WA], rax
-    jne  .x
+    jne  .no
     call wd_hourcal
     call wd_ark_init
     mov  byte [rel wd_ark], 1
 .x: ret
+.no:ret
 
 wd_ark_init:
     push rbx
@@ -3108,6 +3115,7 @@ wd_m_help:   db "n s e w u d (north south east west up down), look, map (map off
 wd_m_help_ark:db "The Ark: gather [auto|<store>], feed, pray, who, stores, status, next day, next phase, open window, send raven, send dove",10,0
 wd_m_in_ark: db "East of octacube-3 stands the ark of gopher wood (Genesis 6:14), its door open in its side. Up and Down climb its stories.",10,0
 wd_m_xark:   db " E(the ark's door)",0
+wd_m_noark:  db "(The Ark east did not load off the stick; `world` tries again.)",10,0
 wd_m_shut:   db "Genesis 7:16 -- And the LORD shut him in. The door in the side of the ark cannot be opened.",10,0
 wd_m_vfull:  db "The ark is carrying all it can right now (its fabric's burden); come back in a little while.",10,0
 wd_vnone:    db 0
