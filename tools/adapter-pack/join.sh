@@ -43,7 +43,11 @@ say "driver ${drv##*/}"
 
 # an address of its own for this session: nothing names the computer
 mac=$(head -c 5 /dev/urandom | hexdump -ve '1/1 ":%02x"')
-ip link set dev "$IF" address "02$mac" || say "note: this adapter keeps its own address"
+ip link set dev "$IF" down 2>/dev/null
+if ! ip link set dev "$IF" address "02$mac" || [ "$(cat /sys/class/net/$IF/address)" != "02$mac" ]; then
+    say "this adapter would not take an address of its own: it would name the computer to the network, so it is not brought up"
+    while :; do sleep 60; done
+fi
 ip link set lo up
 ip link set dev "$IF" up
 

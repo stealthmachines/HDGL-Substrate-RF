@@ -203,7 +203,19 @@ wm_line:
     mov  qword [sub_prompt], 0
     mov  rax, [rel w_oldkeys]
     mov  [sub_keysrc], rax
-    xor  eax, eax                        ; the session's key goes with it
+    cmp  byte [rel w_omset], 0           ; the card as the hatch had it: its
+    je   .nm                             ;   own address and receive setting
+    mov  byte [rel w_omset], 0
+    mov  rbx, [ov_mmio]
+    HWST 8, [rbx + 0x50], 0xC0
+    mov  ecx, [rel w_omac + 4]
+    HWST 32, [rbx + 4], ecx
+    mov  ecx, [rel w_omac]
+    HWST 32, [rbx], ecx
+    HWST 8, [rbx + 0x50], 0
+    mov  ecx, [rel w_orcr]
+    HWST 32, [rbx + 0x44], ecx
+.nm:xor  eax, eax                        ; the session's key goes with it
     lea  rdi, [say_key]
     mov  ecx, 8
     rep  stosd
@@ -813,6 +825,13 @@ wm_card:
     or   ax, 0xC000
     mov  [rel w_port], ax
     mov  rbx, [ov_mmio]
+    HWLD 32, eax, [rbx]                  ; the card's own address and receive
+    mov  [rel w_omac], eax               ;   setting, kept for quit: the hatch
+    HWLD 32, eax, [rbx + 4]              ;   answers from them afterwards
+    mov  [rel w_omac + 4], eax
+    HWLD 32, eax, [rbx + 0x44]
+    mov  [rel w_orcr], eax
+    mov  byte [rel w_omset], 1
     HWST 8, [rbx + 0x50], 0xC0           ; its address, unlocked, set, locked
     movzx ecx, word [rel w_mac + 4]
     HWST 32, [rbx + 4], ecx
@@ -3010,6 +3029,9 @@ w_rport:   resw 1
 w_port:    resw 1
 w_ipid:    resw 1
 w_mac:     resb 6
+w_omac:    resb 8                       ; the card's own address, for quit
+w_orcr:    resd 1                       ; and its receive setting
+w_omset:   resb 1
 w_hopm:    resb 6
 w_hopok:   resb 1
 w_dst:     resb 1
