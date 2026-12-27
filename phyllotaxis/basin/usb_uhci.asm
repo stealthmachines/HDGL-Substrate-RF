@@ -453,7 +453,10 @@ uh_look:
 ; device i at UH_ITD + i·64 + k·16, its report at UH_REP + i·256 + k·64.
 ; Record +13: the next one to look at (they finish in order), +6: the toggle
 ; the next one armed gets.
-UH_NQ       equ 4
+UH_NQ       equ 1                        ; (4 lost every key in QEMU, whose UHCI
+                                         ;   hands queued IN descriptors to the
+                                         ;   keyboard ahead of time; 1 until a
+                                         ;   real ICH10 says more is safe)
 
 ; uh_td: rsi = device, ecx = k → rdi = its descriptor, eax = its report
 uh_td:
@@ -568,6 +571,7 @@ uh_poll:
 .ok:and  eax, 0x7FF
     cmp  eax, 0x7FF                      ; nothing in it
     je   .re
+    push r8
     push rdx
     push rdi
     push rsi
@@ -580,6 +584,7 @@ uh_poll:
 .d: pop  rsi
     pop  rdi
     pop  rdx
+    pop  r8
 .re:movzx ecx, byte [rsi + 13]           ; armed again, the last in line
     call uh_fill
     mov  eax, ecx                        ; the one before it (now last but
