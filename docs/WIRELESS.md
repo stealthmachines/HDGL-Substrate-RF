@@ -429,11 +429,13 @@ built for, so the face boots that ISO's own kernel, unchanged.
                       under its PCI vendor). Put it on the stick with
                       drop-iso as the rider "wifi"
     OUT/wifi-aux.tar.xz
-                      13 MB (56 MB unpacked), the rest, for later: every
-                      other USB wireless and wired adapter's driver (80,
-                      rtw89, brcmfmac, mwifiex, ath10k, ath6kl and the rare
-                      old families) and its firmware, as lib/modules and
-                      lib/firmware
+                      49 MB (173 MB unpacked), the rest, for later: every
+                      other USB and PCI wireless and wired adapter's driver
+                      (149: Intel's iwlwifi, rtw89, brcmfmac, mwifiex,
+                      ath10k, ath11k and the rare old families) and its
+                      firmware, as lib/modules and lib/firmware. A stopgap:
+                      the way on is hardware that describes itself, one
+                      class at a time, not more drivers
     OUT/proxmox-drivers.tar.xz
                       18 MB, for rfOS to borrow, as alpine-drivers.tar.xz:
                       the kinds the light Alpine had none of: every wireless
@@ -443,8 +445,9 @@ built for, so the face boots that ISO's own kernel, unchanged.
 Josef, 27 Dec 2026: what is most likely to get out everywhere goes in the
 core, the rest is an auxiliary download. The core is listed by name in
 proxmoxusb.sh (CORE). Most of what is left of its size is the stock kernel.
-PCI wireless cards are not in this pack yet: their firmware is large
-(Intel's alone is over 100 MB), and only some of it fits.
+Of the firmware a driver names, only the newest of each kind is taken: a
+driver asks for its newest first, so the older are never read (Intel's
+100 MB of firmware is mostly older versions of the same files).
 
 The kernel's tick is 1000 a second; the face's clock follows whatever tick
 its kernel sets.

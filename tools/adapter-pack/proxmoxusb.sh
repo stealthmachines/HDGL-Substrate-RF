@@ -68,20 +68,30 @@ lean want > all
 echo "  wifi pack (core): $(wc -l < want) drivers listed, $(wc -l < all) with what they lean on ($K)"
 # the rest, for later: every other USB adapter driver, and what it leans on
 (cd $M && { for f in $(find kernel/drivers/net/wireless kernel/drivers/net/usb -name '*.ko*'); do
-        modinfo -F alias "$f" | grep -q '^usb:' && echo "$f"; done; } | sort -u) > wantx
+        modinfo -F alias "$f" | grep -qE '^(usb|pci):' && echo "$f"; done; } | sort -u) > wantx
 lean wantx | comm -23 - all > aux
 mkdir -p mods/lib/modules/$K
 while read m; do mkdir -p mods/lib/modules/$K/$(dirname $m); cp $M/$m mods/lib/modules/$K/$m; done < all
 cp $M/modules.builtin $M/modules.builtin.modinfo $M/modules.order mods/lib/modules/$K/
 # firmware: a USB adapter's under maker 0C03; an onboard card's under its
 # PCI vendor (the face is handed the one for the card it is lent)
+# Of the files a driver names, only the newest of each kind: a driver asks
+# for its newest first (iwlwifi-cc-a0-77 before -72 ... -46), so the older
+# ones are never read when the newest is there (Intel's alone: 100 MB of them)
 fwcp() {                                 # module, folder
     modinfo -F firmware $M/$1 | while read -r x; do
         for g in f/lib/firmware/$x f/lib/firmware/$x.zst f/lib/firmware/$x.xz; do
-            [ -f "$g" ] || continue      # (a name may be a pattern: each file)
-            r=${g#f/lib/firmware/}
-            mkdir -p "$2/$(dirname "$r")"; cp "$g" "$2/$r"
+            [ -f "$g" ] && echo "${g#f/lib/firmware/}"   # (a name may be a pattern)
         done
+    done | python3 -I -c '
+import re, sys
+best = {}
+for r in sys.stdin.read().splitlines():
+    m = re.match(r"^(.*[^0-9])([0-9]+)(\.[A-Za-z0-9]+(?:\.zst|\.xz)?)$", r)
+    k, v = (m.group(1) + "#" + m.group(3), int(m.group(2))) if m else (r, 0)
+    if k not in best or v > best[k][0]: best[k] = (v, r)
+for v, r in best.values(): print(r)' | while read -r r; do
+        mkdir -p "$2/$(dirname "$r")"; cp "f/lib/firmware/$r" "$2/$r"
     done
 }
 mkdir -p FW/0c03
