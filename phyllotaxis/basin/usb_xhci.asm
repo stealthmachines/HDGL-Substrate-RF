@@ -2479,8 +2479,7 @@ usb_boot:
     mov  ebx, eax
     cmp  eax, -1
     jne  .on
-    call uh_boot                         ; no xHCI: the older controllers'
-    jmp  .x                              ;   keyboards and mice, read here
+    jmp  .x                              ; no xHCI: the older controllers only
 .on:call usb_on
     cmp  byte [rel xh_up], 0
     je   .x
@@ -2505,9 +2504,10 @@ usb_boot:
     mov  qword [rel sub_keysrc], 0
     lea  rsi, [rel xh_m_back]
     call sub_puts
-.x: pop  rsi
-    pop  rbx
-    ret
+.x: call uh_boot                         ; the older controllers' keyboards and
+    pop  rsi                             ;   mice too, with an xHCI or without
+    pop  rbx                             ;   (the X58: a NEC xHCI card on bus 1,
+    ret                                  ;   the keyboard on the chipset's UHCI)
 
 ; usb_poll: from long loops: take every waiting event
 usb_poll:
