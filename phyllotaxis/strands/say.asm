@@ -337,7 +337,7 @@ say_cmd:
 %ifdef HDGL_METAL
 ; say_send: rsi = words → sealed, then it flows (README owed item 1: any
 ; channel carries any other's glyphs). The census genome picks the channel
-; it starts on: bit 0 of genome_fp, 0 the soundcard, 1 the cable. Like water,
+; it starts on: bit 0 of the time stamp, 0 the soundcard, 1 the cable. Like water,
 ; a channel that is not there is passed by and the frame takes the other.
 ; The same sealed frame rides either; the far end opens it the same way.
 say_send:
@@ -368,13 +368,15 @@ say_send:
     test ecx, 2
     jnz  say_cable
 .gen:
-    mov  eax, [rel hw_gfp]
-    and  eax, 1                          ; the genome's first channel
+    push rdx
+    call hw_rdtsc                        ; this moment's first channel, not the
+    pop  rdx                             ;   genome's (that would name the machine)
+    and  eax, 1
     test ecx, ecx
     jz   say_tx                          ; neither: the soundcard says why
     bt   eax, 0
     jnc  .s0
-    test ecx, 2                          ; genome says cable
+    test ecx, 2                          ; this moment says cable
     jnz  say_cable
     lea  rsi, [rel say_m_flow_s]
     call sub_puts

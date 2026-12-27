@@ -567,7 +567,8 @@ tn_view:
     mov  byte [rel io_catch], 1          ; sub_putc → tn_capc
     cmp  dword [rsi], 'geno'
     jne  .l
-    call fs_genome_cmd
+    mov  byte [rsi + 6], 0               ; asked from outside: never `genome hw`
+    call fs_genome_cmd                   ;   (the census stays on its machine)
     jmp  .d
 .l: cmp  dword [rsi], 'latt'
     jne  .f
