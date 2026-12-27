@@ -318,6 +318,9 @@ loader or CD is involved. Settings that matter:
 
     command line: console=ttyS0 pci=conf1 nolapic noapic noirqdebug nohpet
                   panic=0 quiet
+    for Proxmox's kernel (part 16), also: pci=nomsi acpi=off nosmp nokaslr
+                  mitigations=off. Its entry is in .init.text, so the
+                  pack's entry field says where (ENTRY= to pack.sh)
 
 ## 12 What is proven
 
@@ -391,11 +394,35 @@ What this does not stop: someone at this keyboard watching your fingers, a
 key logger between the keyboard and the machine, or the network's own
 router, which knows its key.
 
-## 16 Drivers from Alpine, for USB
+## 16 Drivers strip-mined from Proxmox, for USB
 
 USB adapters need Linux's USB host drivers and each maker's driver and
-firmware. They are strip-mined from a larger Alpine ISO the way
-tools/adapter-pack/alpinelite.sh strip-mines the light one: the driver files
-of the listed kinds and what they lean on, with their firmware, and nothing
-else of Alpine. A driver file loads only into the kernel it was built for.
-As of 27 December 2026 this part waits on choosing that ISO and kernel.
+firmware. tools/adapter-pack/proxmoxusb.sh takes them from the Proxmox Backup
+Server ISO (4.2-1, its kernel 7.0.0-3-pve) the way alpinelite.sh takes the
+light Alpine's: the driver files of the listed kinds and what they lean on,
+and nothing else of Proxmox. A driver file loads only into the kernel it was
+built for, so the face boots that ISO's own kernel, unchanged.
+
+    sh tools/adapter-pack/proxmoxusb.sh ISO BIN OUT
+
+    OUT/wifi.pack     about 150 MB: the kernel (58 MB), 166 drivers (54 MB):
+                      USB host controllers, every USB wireless and wired
+                      network adapter, the radio stack, WPA2's ciphers,
+                      e1000 for QEMU; the firmware they name (32 MB, read
+                      only for a USB adapter). Put it on the stick with
+                      drop-iso as the rider "wifi"
+    OUT/proxmox-drivers.tar.xz
+                      18 MB, for rfOS to borrow, as alpine-drivers.tar.xz:
+                      the kinds the light Alpine had none of: every wireless
+                      family, TV tuners, sound cards, the motherboard
+                      speaker (pcspkr). No firmware
+
+The USB families in it: rtw88 and rtw89 (Realtek, the T3U Plus among them),
+rtl8xxxu, rtl8187, mt76 (MediaTek), rt2800usb (Ralink), ath9k_htc, carl9170,
+ar5523 (Atheros), brcmfmac, zd1211rw, and USB wired: r8152, ax88179, asix,
+cdc_ether, rndis_host (a phone sharing its connection).
+PCI wireless cards are not in this pack yet: their firmware is large
+(Intel's alone is over 100 MB), and only some of it fits.
+
+The kernel's tick is 1000 a second; the face's clock follows whatever tick
+its kernel sets.

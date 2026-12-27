@@ -1364,9 +1364,16 @@ ld_ev:
     test word [tf_irq_pend], 1           ; the last tick not taken yet: later
     jnz  .ln
     or   word [tf_irq_pend], 1
-    lea  rcx, [rcx + rcx*4]              ; 10 ms
+    movzx eax, word [tf_pit_rl]          ; the tick its own timer was set to
+    cmp  eax, 1000                       ;   (Linux: 1193 at 1000 a second, 11932
+    jb   .t10                            ;   at 100), in ms of the CPU's counter:
+    imul rcx, rax                        ;   reload / 1193.18 as * 3515 >> 22
+    imul rcx, rcx, 3515
+    shr  rcx, 22
+    jmp  .tp
+.t10:lea rcx, [rcx + rcx*4]              ; not set yet: 10 ms
     add  rcx, rcx
-    mov  rax, [rel l_tick]
+.tp:mov  rax, [rel l_tick]
     add  rax, rcx
     mov  [rel l_tick], rax
     shl  rcx, 7                          ; more than 1.28 s behind: from now on
