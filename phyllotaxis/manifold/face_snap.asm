@@ -33,6 +33,8 @@
 ; block store) still restores.
 SN_IXLBA    equ TF_IX_LBA                ; the rider list (8 sectors)
 SN_R0       equ TF_ISO2_LBA              ; where riders start (2 GB)
+SN_REND     equ 16777216                 ; rfOS's own space ends at 8 GB: past it is the
+                                         ;   stick's normal drive, never written here
 sn_ix       equ 0x0E468000               ; the list as read (4 KB)
 sn_ix2      equ 0x0E469000               ; the list as written (4 KB)
 sn_rv       equ 0x0E46A000               ; the rider's own words (out of low memory)
@@ -124,8 +126,15 @@ sn_flush:
     mov  eax, [rel sn_lba]
     add  [rel sn_lba], ecx
     mov  esi, SN_BUF
+    lea  edx, [rax + rcx]
+    cmp  edx, SN_REND                    ; never past rfOS's own space
+    ja   .full
     call disk_write
     or   [rel sn_bad], eax
+    jmp  .z
+.full:
+    mov  dword [rel sn_bad], 1
+.z:
     mov  dword [rel sn_fill], 0
 .x: pop  rcx
     pop  rsi
@@ -269,7 +278,9 @@ sn_rfind:
     mov  [rel sn_rlba], ebx
     mov  [rel sn_rline], rdi
     mov  [rel sn_rend], eax
-.nx:cmp  eax, [rel sn_rnext]
+.nx:cmp  ebx, SN_REND                    ; a file on the normal drive: not ours
+    jae  .ln0
+    cmp  eax, [rel sn_rnext]
     jbe  .ln0
     mov  [rel sn_rnext], eax
 .ln0:
@@ -626,7 +637,12 @@ sn_save:
     pop  rax
     test edx, edx
     jnz  .bad
-.at:mov  [rel sn_lba0], eax
+.at:cmp  eax, SN_REND - 2048             ; rfOS's own space full: no save
+    jb   .in
+    lea  rsi, [rel sn_m_space]
+    call sub_puts
+    jmp  .x
+.in:mov  [rel sn_lba0], eax
     lea  rsi, [rel sn_m_go]
     call sub_puts
     mov  eax, [rel sn_lba0]
@@ -956,6 +972,7 @@ sn_m_ok2:    db " pages of its RAM, ",0
 sn_m_full:   db "[temple] the rider list is full or the stick refused it: the old save stands",10,0
 sn_m_ok3:    db " MB; after a reboot, here or in rfos-self: sql open <secret>, moire templeos restore",10,0
 sn_rname:    db "templeos.save",0
+sn_m_space:  db "[temple] rfOS's own space on this stick (up to 8 GB) is full: nothing saved",10,0
 sn_rhead:    db "ISOS on this stick: name, first LBA, bytes",10,0
 sn_m_bad:    db "[temple] the stick did not take it (disk error); nothing changed in the session",10,0
 sn_m_rgo:    db "[temple] restoring the saved session ...",10,0

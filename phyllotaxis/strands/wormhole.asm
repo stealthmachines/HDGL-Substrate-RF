@@ -4,11 +4,18 @@
 ;   wormhole     the network cable brought up (an address, the way out), then
 ;                every line typed goes to the ark relay and its answers come
 ;                back; `quit` returns to the shell
-;   send <name>  (in the wormhole) a rider on this stick into the ark's file
-;                drop, 64 bytes a frame, each answered before the next
-;                (the admin's wormhole only); dls there lists the ark's drop
-;   fetch <name> (in the wormhole) a file in the ark's drop onto this stick as
-;                a rider past all the others, and its line in the rider list
+;   send <name>  (in the wormhole) a rider on this stick into my own drop at
+;                the ark, 64 bytes a frame, each answered before the next. It
+;                is seen by no one else's wormhole, as the admin's `claude`
+;                lines are; dls there lists it. It is kept by the key on the
+;                stick (LBA WM_KEYLBA): with none, the session's key, gone at
+;                quit
+;   fetch <name> (in the wormhole) a file of my own drop onto this stick as a
+;                rider past all the others, and its line in the rider list;
+;                fetch ark/<name>: of the ark's drop, the same for every
+;                visitor (als lists it; only the admin puts there: aput)
+;   give <visitor> <name>  (in the wormhole, said to the relay as it is) a file
+;                of my own drop into that visitor's own drop; they are told
 ;
 ; What travels is what ark-telnet's wormhole.c sends: "WH1", this machine's
 ; X25519 public key, then a sealed say frame, as one hdgl:// datagram to the
@@ -43,6 +50,7 @@ WM_RELAY_PORT equ 4790
     db 'HDGLWORM'                        ; +0
     dq wm_open                           ; +8
     dq wm_line                           ; +16
+    dq wm_world                          ; +24: the ark's admin and epoch, for the world
 
 ; ── open ────────────────────────────────────────────────────────────────────
 wm_open:
@@ -56,6 +64,7 @@ wm_open:
     mov  ecx, wm_bss_end - wm_bss
     xor  eax, eax
     rep  stosb
+    mov  byte [rel wa_ready], 0          ;   (this instance's key read again)
     cmp  byte [ld_on], 0                 ; an adapter lent to a Linux face, and
     je   .wire                           ;   online: over that (strands/lend.asm)
     call [LD_BASE + LD_UP]
@@ -123,10 +132,18 @@ wm_line:
     cmp  dword [rsi], 'quit'
     je   .q
     cmp  dword [rsi], 'exit'
-    jne  .send
-.q: cmp  byte [rsi + 4], 0
+    jne  .c                              ; (send, fetch and admin were reached
+.q: cmp  byte [rsi + 4], 0               ;   only after quit/exit before)
     je   .bye
-    cmp  dword [rsi], 'send'             ; send <rider>: into the ark's drop
+    jmp  .send
+.c: cmp  dword [rsi], 'admi'             ; admin <command>: signed for every
+    jne  .na                             ;   instance that holds the ark
+    cmp  word [rsi + 4], 'n '
+    jne  .na
+    add  rsi, 6
+    call wa_admin
+    jmp  .x
+.na:cmp  dword [rsi], 'send'             ; send <rider>: into the ark's drop
     jne  .f
     cmp  byte [rsi + 4], ' '
     jne  .send
@@ -197,6 +214,8 @@ wm_line:
 
 ; ── send <name>: a rider into the ark's file drop ───────────────────────────
 WD_IX       equ 4190208                  ; the stick's rider list
+WD_REND     equ 16777216                 ; rfOS's own space ends at 8 GB: past it is
+                                         ;   the stick's normal drive, never written
 wm_send:
     push rbx
     push r12
@@ -375,7 +394,9 @@ wm_send:
     pop  rbx
     ret
 
-; ── fetch <name>: a file of the ark's drop onto the stick as a rider ────────
+; ── fetch <name>: a file of my own drop (no one else's wormhole sees it), or
+; fetch ark/<name>: of the ark's drop, the same for every visitor; onto the
+; stick as a rider by <name>
 wm_fetch:
     push rbx
     push r12
@@ -386,7 +407,12 @@ wm_fetch:
     jne  .nm
     inc  rsi
     jmp  .sk
-.nm:mov  r12, rsi
+.nm:mov  byte [rel w_fark], 0
+    cmp  dword [rsi], 'ark/'             ; ark/<name>: the ark's own drop
+    jne  .nm2
+    mov  byte [rel w_fark], 1
+    add  rsi, 4
+.nm2:mov r12, rsi
     xor  r15d, r15d
 .n0:cmp  byte [rsi + r15], ' '
     jbe  .n1
@@ -431,6 +457,8 @@ wm_fetch:
     call wm_num                          ; its end, 1 MB aligned: the next place
     mov  rdx, rax
     call wm_num
+    cmp  rdx, WD_REND                    ; a file on the normal drive: not ours
+    jae  .nl0
     add  rax, 511
     shr  rax, 9
     add  rax, rdx
@@ -457,8 +485,12 @@ wm_fetch:
     rep  stosq
 .ch:cmp  rbx, [rel w_gtot]
     jae  .done
-    lea  rdi, [rel w_piece]              ; "dget <name> <at> 64"
+    lea  rdi, [rel w_piece]              ; "dget <name> <at> 64" (aget: the ark's)
     mov  dword [rdi], 'dget'
+    cmp  byte [rel w_fark], 0
+    je   .dg
+    mov  byte [rdi], 'a'
+.dg:
     mov  byte [rdi + 4], ' '
     add  rdi, 5
     mov  rsi, r12
@@ -529,6 +561,9 @@ wm_fetch:
     shr  rax, 12
     shl  rax, 3
     add  rax, r13
+    lea  rcx, [rax + 8]                  ; never past rfOS's own space
+    cmp  rcx, WD_REND
+    ja   .rfull
     mov  ecx, 8
     lea  rsi, [rel w_blk]
     call disk_write
@@ -601,6 +636,10 @@ wm_fetch:
     jmp  .x
 .long:
     lea  rsi, [rel m_slong]
+    call sub_puts
+    jmp  .x
+.rfull:
+    lea  rsi, [rel m_rfull]
     call sub_puts
     jmp  .x
 .fail:
@@ -1428,7 +1467,16 @@ wm_answer:
 .g9:cmp  dword [rsi + 4], 'p] n'          ; "[drop] no such file in the ark"
     jne  .g0
     mov  byte [rel w_gerr], 1
-.g0:cmp  dword [rsi], '[cla'             ; the claude handle's lines: also into
+.g0:cmp  dword [rel wa_accn], 0          ; "[fabric] <R> <C>": an instance holding
+    jne  .g0f                            ;   the ark, sealed to the admin (kept for
+    cmp  dword [rsi], '[fab'             ;   admin lines, not shown); it may come
+    jne  .g0c                            ;   in two parts
+    cmp  dword [rsi + 4], 'ric]'
+    jne  .g0c
+.g0f:call wa_part
+    jmp  .x
+.g0c:
+    cmp  dword [rsi], '[cla'             ; the claude handle's lines: also into
     jne  .g8                             ;   its own face (F12), my tasks there
     cmp  dword [rsi + 4], 'ude]'
     jne  .g8
@@ -1717,6 +1765,863 @@ wm_unix:
     imul edx, edx, 10
     add  eax, edx
 .p: ret
+
+; ── the ark's admin (Josef 2026-12-26: "I am the admin means I have complete
+; and total control over the distributed ark", with the failsafes of 24 Dec:
+; the admin is never denied, and losing one instance never takes the admin's
+; control with it). Every rfOS that holds the ark has a key of its own
+; (LBA WA_LBA: 'RFOSINST', its secret, the last admin count, the epoch's end).
+; On "fabric?" it answers "[fabric] <R> <C>": its public key sealed to the
+; admin's, under a key made fresh for that answer (R = X25519(r, 9), C = its
+; key + phimix(session(X25519(r, admin), "FAB1"), "fabric"), bytewise): only
+; the admin can read it, and to anyone else no two answers are alike, so an
+; instance can't be followed or counted by them (Josef 2026-12-26: a key said
+; in the clear "feels like a privacy violation"). The admin's line
+;     adm <count, 8 hex> <tag>[,<tag>...] <command>
+; carries for each instance a tag, phimix(K, "<count> <command>"), 8 bytes,
+; K = session(X25519(admin's secret, the instance's key), "ADM1"): only the
+; admin and that instance can make it. The instance checks it against the
+; admin's public key, built in here (adm_pub), on its own: no relay is
+; trusted, and one that is down or wrong can't take it. A count not above the
+; last is refused (heard before). The line names no instance: each tries
+; the tags against its own.
+;   epoch                 when this ark epoch ends (unix seconds, this
+;                         machine's clock)
+;   epoch end <seconds>   it ends then;  epoch keep: no end;  epoch now: ends
+; Any other command is the admin's own line in the world, always let in.
+; The epoch ends at WA_EPOCH unless the admin moves it (Josef 24 Dec:
+; "mountain standard time midnight Dec. 31 2026").
+WA_LBA      equ 81901                    ; next to the owner's key (WM_KEYLBA)
+WA_EPOCH    equ 1798786800               ; 2027-01-01 07:00 UTC
+
+; wa_init: this instance's key, once
+wa_init:
+    cmp  byte [rel wa_ready], 0
+    jne  .x
+    push rbx
+    mov  byte [rel wa_ready], 1
+    mov  eax, WA_LBA
+    mov  ecx, 1
+    lea  rdi, [rel wa_sec]
+    call disk_read
+    test eax, eax
+    jnz  .mk
+    mov  rax, 'RFOSINST'
+    cmp  [rel wa_sec], rax
+    je   .k
+.mk:lea  rdi, [rel wa_sec]               ; none yet: made here, once
+    xor  eax, eax
+    mov  ecx, 128
+    rep  stosd
+    mov  rax, 'RFOSINST'
+    mov  [rel wa_sec], rax
+    lea  rdi, [rel w_rnd]
+    mov  ecx, 64
+.r: call hw_rdtsc
+    stosd
+    push rcx
+    mov  ecx, 200
+.j: HWIN al, 0x61
+    loop .j
+    pop  rcx
+    loop .r
+    lea  rdi, [rel w_rnd]
+    mov  esi, 128
+    lea  rdx, [rel w_rnd + 128]
+    mov  ecx, 128
+    lea  rax, [rel wa_sec + 8]
+    mov  [zh_out], rax
+    mov  qword [zh_olen], 32
+    call zh_phimix
+    mov  rax, WA_EPOCH
+    mov  [rel wa_sec + 48], rax
+    call wa_save
+.k: lea  rdi, [rel wa_E]                 ; its public key, and K with the admin
+    lea  rsi, [rel wa_sec + 8]
+    lea  rdx, [rel nine]
+    call wm_x25519
+    lea  rdi, [rel wa_S]
+    lea  rsi, [rel wa_sec + 8]
+    lea  rdx, [rel adm_pub]
+    call wm_x25519
+    lea  rdi, [rel wa_S]
+    mov  esi, 32
+    mov  edx, 0x314D4441                 ; "ADM1"
+    call zh_session
+    lea  rsi, [zh_key]
+    lea  rdi, [rel wa_K]
+    mov  ecx, 32
+    rep  movsb
+    lea  rdi, [rel wa_S]
+    xor  eax, eax
+    mov  ecx, 8
+    rep  stosd
+    pop  rbx
+.x: ret
+
+;  The "claude" handle, kept in the ark itself: two boxes on this instance's
+;  own disk, next to its key. Box A (WA_CLA) holds the admin's lines for
+;  Claude, box B (WA_CLB) Claude's lines for the admin. Only the admin's
+;  visitor number and Claude's reach them; the relay passes "claude" lines
+;  on only from those two wormhole keys, whole (ark_telnet.c --claude-pub).
+;    admin:  claude <words>  kept for Claude      claude   Claude's lines
+;            (and Claude's lines come first with any other line of the admin's)
+;    Claude: claude <words>  kept for the admin   claude?  the admin's lines
+;  Each box is read and emptied by the one it is for.
+WA_CLA      equ 81904                    ; 4 sectors each, by WA_LBA (81901)
+WA_CLB      equ 81908
+WA_CLN      equ 4
+WA_VADM     equ 0xC869B8EB               ; the admin's visitor number (adm_pub), as on the map
+WA_VCLA     equ 0xE391DEC1               ; Claude's (claude.pub c1de91e3...)
+
+; wa_claude: r12 = the line, r13d = its visitor (wd_visit) → eax 1: answered
+wa_claude:
+    push rbx
+    xor  ebx, ebx                        ; no answer yet
+    cmp  r13d, WA_VADM
+    je   .who
+    cmp  r13d, WA_VCLA
+    jne  .x
+.who:
+    cmp  dword [r12], 'clau'
+    jne  .other
+    cmp  word [r12 + 4], 'de'
+    jne  .other
+    movzx eax, byte [r12 + 6]
+    cmp  r13d, WA_VCLA
+    je   .cl
+    test al, al                          ; the admin: "claude" alone
+    jnz  .a1
+    mov  eax, WA_CLB
+    lea  rsi, [rel wa_c_pc]
+    xor  edx, edx
+    call wa_cshow
+    mov  ebx, 1
+    jmp  .x
+.a1:cmp  al, ' '
+    jne  .other
+    mov  eax, WA_CLA
+    lea  rsi, [r12 + 7]
+    call wa_cput
+    lea  rsi, [rel wa_c_ka]
+    jnc  .say
+    lea  rsi, [rel wa_c_full]
+.say:
+    call sub_puts
+    mov  ebx, 1
+    jmp  .x
+.cl:cmp  al, '?'                         ; Claude: "claude?"
+    jne  .c1
+    mov  eax, WA_CLA
+    lea  rsi, [rel wa_c_pa]
+    xor  edx, edx
+    call wa_cshow
+    mov  ebx, 1
+    jmp  .x
+.c1:cmp  al, ' '
+    jne  .x
+    mov  eax, WA_CLB
+    lea  rsi, [r12 + 7]
+    call wa_cput
+    lea  rsi, [rel wa_c_kc]
+    jnc  .say
+    lea  rsi, [rel wa_c_full]
+    jmp  .say
+.other:                                  ; any other line of the admin's:
+    cmp  r13d, WA_VADM                   ;   Claude's lines first, if any
+    jne  .x
+    mov  eax, WA_CLB
+    lea  rsi, [rel wa_c_pc]
+    mov  edx, 1
+    call wa_cshow
+.x: mov  eax, ebx
+    pop  rbx
+    ret
+
+; wa_cload: eax = a box's first sector → wa_cbox read (a fresh one if not a
+; box yet), rdi = where its text ends (its 0)
+wa_cload:
+    push rcx
+    push rax
+    mov  ecx, WA_CLN
+    lea  rdi, [rel wa_cbox]
+    call disk_read
+    test eax, eax
+    pop  rax
+    jnz  .new
+    mov  rcx, 'RFOSCLA1'
+    cmp  [rel wa_cbox], rcx
+    je   .end
+.new:
+    push rax
+    lea  rdi, [rel wa_cbox]
+    xor  eax, eax
+    mov  ecx, WA_CLN * 128
+    rep  stosd
+    mov  rax, 'RFOSCLA1'
+    mov  [rel wa_cbox], rax
+    pop  rax
+.end:
+    mov  byte [rel wa_cbox + WA_CLN * 512 - 1], 0
+    lea  rdi, [rel wa_cbox + 8]
+.e: cmp  byte [rdi], 0
+    je   .d
+    inc  rdi
+    jmp  .e
+.d: pop  rcx
+    ret
+
+; wa_cput: eax = a box, rsi = words (up to 200, to the line's end) → kept;
+; CF set: the box is full
+wa_cput:
+    push rbx
+    push rcx
+    push rdx
+    mov  ebx, eax
+    call wa_cload
+    lea  rdx, [rel wa_cbox + WA_CLN * 512 - 2]
+    mov  ecx, 200
+.c: lodsb
+    test al, al
+    jz   .eol
+    cmp  al, 10
+    je   .eol
+    cmp  al, 13
+    je   .eol
+    cmp  rdi, rdx
+    jae  .full
+    stosb
+    loop .c
+.eol:
+    cmp  rdi, rdx
+    jae  .full
+    mov  word [rdi], 10                  ; the line's end, and the text's
+    mov  eax, ebx
+    mov  ecx, WA_CLN
+    lea  rsi, [rel wa_cbox]
+    call disk_write
+    clc
+    jmp  .x
+.full:
+    stc
+.x: pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
+; wa_cshow: eax = a box, rsi = what goes before each line, edx 1: quiet when
+; empty → its lines printed, and the box emptied
+wa_cshow:
+    push rbx
+    push r12
+    push r14
+    mov  ebx, eax
+    mov  r12, rsi
+    mov  r14d, edx
+    call wa_cload
+    lea  rsi, [rel wa_cbox + 8]
+    cmp  byte [rsi], 0
+    jne  .l
+    test r14d, r14d
+    jnz  .x
+    lea  rsi, [rel wa_c_none]
+    call sub_puts
+    jmp  .x
+.l: cmp  byte [rsi], 0
+    je   .clr
+    lea  rdi, [rel wa_cline]             ; one line: before it, then it
+    push rsi
+    mov  rsi, r12
+.p: lodsb
+    test al, al
+    jz   .pd
+    stosb
+    jmp  .p
+.pd:pop  rsi
+    mov  ecx, 240
+.t: lodsb
+    stosb
+    cmp  al, 10
+    je   .td
+    test al, al
+    jz   .tz
+    loop .t
+    mov  byte [rdi], 10
+    inc  rdi
+    jmp  .td
+.tz:dec  rsi
+    mov  byte [rdi - 1], 10
+.td:mov  byte [rdi], 0
+    push rsi
+    lea  rsi, [rel wa_cline]
+    call sub_puts
+    pop  rsi
+    jmp  .l
+.clr:
+    lea  rdi, [rel wa_cbox + 8]          ; read: emptied
+    xor  eax, eax
+    mov  ecx, WA_CLN * 512 - 8
+    rep  stosb
+    mov  eax, ebx
+    mov  ecx, WA_CLN
+    lea  rsi, [rel wa_cbox]
+    call disk_write
+.x: pop  r14
+    pop  r12
+    pop  rbx
+    ret
+
+wa_save:
+    mov  eax, WA_LBA
+    mov  ecx, 1
+    lea  rsi, [rel wa_sec]
+    jmp  disk_write
+
+; wa_hex: eax → 8 small hex digits at rdi
+wa_hex:
+    push rcx
+    push rdx
+    mov  ecx, 8
+.h: rol  eax, 4
+    mov  edx, eax
+    and  edx, 15
+    add  dl, '0'
+    cmp  dl, '9'
+    jbe  .d
+    add  dl, 'a' - '0' - 10
+.d: mov  [rdi], dl
+    inc  rdi
+    loop .h
+    pop  rdx
+    pop  rcx
+    ret
+; wa_bhex: rsi = bytes, ecx = how many → small hex at rdi
+wa_bhex:
+    lodsb
+    mov  ah, al
+    shr  al, 4
+    call .d
+    mov  al, ah
+    and  al, 15
+    call .d
+    loop wa_bhex
+    ret
+.d: add  al, '0'
+    cmp  al, '9'
+    jbe  .s
+    add  al, 'a' - '0' - 10
+.s: stosb
+    ret
+; wa_unhex: rsi = hex digits, ecx = how many (even) → bytes at rdi; CF if not hex
+wa_unhex:
+.l: call .v
+    jc   .x
+    shl  al, 4
+    mov  ah, al
+    call .v
+    jc   .x
+    or   al, ah
+    stosb
+    sub  ecx, 2
+    ja   .l
+    clc
+.x: ret
+.v: lodsb
+    or   al, 0x20
+    sub  al, '0'
+    cmp  al, 9
+    jbe  .ok
+    sub  al, 'a' - '0'
+    cmp  al, 5
+    ja   .no
+    add  al, 10
+.ok:clc
+    ret
+.no:stc
+    ret
+
+; wa_ishex: al → CF if not a small hex digit
+wa_ishex:
+    cmp  al, '0'
+    jb   .n
+    cmp  al, '9'
+    jbe  .y
+    cmp  al, 'a'
+    jb   .n
+    cmp  al, 'f'
+    ja   .n
+.y: clc
+    ret
+.n: stc
+    ret
+; wa_rand: wa_r ← 32 bytes off the machine's own jitter
+wa_rand:
+    lea  rdi, [rel w_rnd]
+    mov  ecx, 64
+.r: call hw_rdtsc
+    stosd
+    push rcx
+    mov  ecx, 50
+.j: HWIN al, 0x61
+    loop .j
+    pop  rcx
+    loop .r
+    lea  rdi, [rel w_rnd]
+    mov  esi, 256
+    lea  rdx, [rel wa_K]                 ; and this instance's own secret K
+    mov  ecx, 32
+    lea  rax, [rel wa_r]
+    mov  [zh_out], rax
+    mov  qword [zh_olen], 32
+    jmp  zh_phimix
+; wa_fstream: wa_str ← phimix(session(wa_S, "FAB1"), "fabric"), 32 bytes; wa_S cleared
+wa_fstream:
+    lea  rdi, [rel wa_S]
+    mov  esi, 32
+    mov  edx, 0x31424146                 ; "FAB1"
+    call zh_session
+    lea  rdi, [zh_key]
+    mov  esi, 32
+    lea  rdx, [rel wa_l_fab]
+    mov  ecx, 6
+    lea  rax, [rel wa_str]
+    mov  [zh_out], rax
+    mov  qword [zh_olen], 32
+    call zh_phimix
+    lea  rdi, [rel wa_S]
+    xor  eax, eax
+    mov  ecx, 8
+    rep  stosd
+    lea  rdi, [zh_key]
+    mov  ecx, 8
+    rep  stosd
+    ret
+; wa_add32 / wa_sub32: [rdi] ← [rsi] ± [rdx], bytewise, 32 bytes
+wa_add32:
+    xor  ecx, ecx
+.l: mov  al, [rsi + rcx]
+    add  al, [rdx + rcx]
+    mov  [rdi + rcx], al
+    inc  ecx
+    cmp  ecx, 32
+    jb   .l
+    ret
+wa_sub32:
+    xor  ecx, ecx
+.l: mov  al, [rsi + rcx]
+    sub  al, [rdx + rcx]
+    mov  [rdi + rcx], al
+    inc  ecx
+    cmp  ecx, 32
+    jb   .l
+    ret
+
+; wm_world: rsi = a world line (the world calls it first) → eax = 0: a plain
+; line; 1: answered here; 2: the admin's, rsi = its command
+wm_world:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  r12, rsi
+    call wa_init
+    call wa_claude                       ; the admin's and Claude's boxes
+    test eax, eax
+    jnz  .one                            ;   (answered there)
+    cmp  dword [r12], 'fabr'             ; "fabric?": this instance and its key
+    jne  .a
+    cmp  word [r12 + 4], 'ic'
+    jne  .a
+    cmp  byte [r12 + 6], '?'
+    jne  .a
+    call wa_rand                         ; r, fresh for this answer
+    lea  rdi, [rel wa_R]
+    lea  rsi, [rel wa_r]
+    lea  rdx, [rel nine]
+    call wm_x25519
+    lea  rdi, [rel wa_S]
+    lea  rsi, [rel wa_r]
+    lea  rdx, [rel adm_pub]
+    call wm_x25519
+    call wa_fstream                      ; wa_tag.. ← the stream for wa_S
+    lea  rsi, [rel wa_E]
+    lea  rdi, [rel wa_C]
+    lea  rdx, [rel wa_str]
+    call wa_add32
+    lea  rdi, [rel wa_out]
+    mov  rax, '[fabric]'
+    stosq
+    mov  al, ' '
+    stosb
+    lea  rsi, [rel wa_R]
+    mov  ecx, 32
+    call wa_bhex
+    mov  al, ' '
+    stosb
+    lea  rsi, [rel wa_C]
+    mov  ecx, 32
+    call wa_bhex
+    mov  word [rdi], 10
+    lea  rdi, [rel wa_r]                 ; r and the shared key go
+    xor  eax, eax
+    mov  ecx, 16
+    rep  stosd
+    lea  rsi, [rel wa_out]
+    call sub_puts
+    jmp  .one
+.a: cmp  dword [r12], 'adm '
+    jne  .p
+    lea  rsi, [r12 + 4]                  ; the count
+    lea  rdi, [rel wa_ctr]
+    mov  ecx, 8
+    call wa_unhex
+    jc   .bad
+    cmp  byte [r12 + 12], ' '
+    jne  .bad
+    mov  eax, [rel wa_ctr]
+    bswap eax
+    mov  r13d, eax
+    lea  rsi, [r12 + 13]                 ; past the tags: the command
+    mov  r14, rsi
+.t: mov  ecx, 16
+.th:lodsb
+    call wa_ishex
+    jc   .bad
+    loop .th
+    lodsb
+    cmp  al, ','
+    je   .t
+    cmp  al, ' '
+    jne  .bad
+    mov  r15, rsi                        ; the command
+    lea  rdi, [rel wa_msg]               ; "<count> <command>"
+    lea  rsi, [r12 + 4]
+    mov  ecx, 8
+    rep  movsb
+    mov  al, ' '
+    stosb
+    mov  rsi, r15
+    xor  ecx, ecx
+.m: lodsb
+    test al, al
+    jz   .md
+    stosb
+    inc  ecx
+    cmp  ecx, 120                        ; (as wa_admin tags it)
+    jb   .m
+.md:lea  ecx, [rcx + 9]
+    lea  rdi, [rel wa_K]
+    mov  esi, 32
+    lea  rdx, [rel wa_msg]
+    lea  rax, [rel wa_tag]
+    mov  [zh_out], rax
+    mov  qword [zh_olen], 8
+    call zh_phimix
+.tg:mov  rsi, r14                        ; ours among the tags?
+    lea  rdi, [rel wa_tag2]
+    mov  ecx, 16
+    call wa_unhex
+    mov  rax, [rel wa_tag]
+    cmp  rax, [rel wa_tag2]
+    je   .ours
+    add  r14, 17
+    cmp  r14, r15
+    jb   .tg
+    jmp  .refuse
+.ours:
+    cmp  r13d, [rel wa_sec + 40]         ; heard before
+    jbe  .again
+    mov  [rel wa_sec + 40], r13d
+    call wa_save
+    mov  rsi, r15                        ; epoch ...
+    cmp  dword [rsi], 'epoc'
+    jne  .adm
+    cmp  byte [rsi + 4], 'h'
+    jne  .adm
+    add  rsi, 5
+    cmp  byte [rsi], 0
+    je   .eshow
+    cmp  dword [rsi], ' end'
+    jne  .ek
+    add  rsi, 5
+    call wm_num
+    mov  [rel wa_sec + 48], rax
+    jmp  .esave
+.ek:cmp  dword [rsi], ' kee'
+    jne  .en
+    mov  qword [rel wa_sec + 48], 0
+    jmp  .esave
+.en:cmp  dword [rsi], ' now'
+    jne  .eshow
+    call wm_unix
+    mov  [rel wa_sec + 48], rax
+.esave:
+    call wa_save
+.eshow:
+    mov  rax, [rel wa_sec + 48]
+    test rax, rax
+    jnz  .es
+    lea  rsi, [rel wa_m_keep]
+    call sub_puts
+    jmp  .one
+.es:lea  rsi, [rel wa_m_end]
+    call sub_puts
+    mov  eax, [rel wa_sec + 48]
+    call sub_putdec
+    lea  rsi, [rel wa_m_now]
+    call sub_puts
+    call wm_unix
+    call sub_putdec
+    lea  rsi, [rel wa_m_close]
+    call sub_puts
+    jmp  .one
+.adm:mov rsi, r15                        ; the admin's own line
+    mov  eax, 2
+    jmp  .x
+.p: mov  rax, [rel wa_sec + 48]          ; a plain line: has the epoch ended?
+    test rax, rax
+    jz   .zero
+    call wm_unix
+    cmp  rax, [rel wa_sec + 48]
+    jb   .zero
+    lea  rsi, [rel wa_m_over]
+    call sub_puts
+    jmp  .one
+.bad:
+    lea  rsi, [rel wa_m_bad]
+    call sub_puts
+    jmp  .one
+.refuse:
+    lea  rsi, [rel wa_m_ref]
+    call sub_puts
+    jmp  .one
+.again:
+    lea  rsi, [rel wa_m_again]
+    call sub_puts
+.one:mov eax, 1
+    jmp  .x
+.zero:
+    xor  eax, eax
+.x: pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
+
+; wa_part: rsi = a part of a "[fabric] <R> <C>" answer → joined, then kept
+WA_FABL     equ 9 + 64 + 1 + 64
+wa_part:
+    cmp  dword [rsi], '[fab'             ; a new answer starts over
+    jne  .a
+    mov  dword [rel wa_accn], 0
+.a: mov  ecx, [rel wa_accn]
+.c: lodsb
+    test al, al
+    jz   .e
+    cmp  ecx, WA_FABL
+    jae  .c
+    lea  rdi, [rel wa_acc]
+    mov  [rdi + rcx], al
+    inc  ecx
+    jmp  .c
+.e: mov  [rel wa_accn], ecx
+    cmp  ecx, WA_FABL
+    jb   .x
+    mov  dword [rel wa_accn], 0
+    lea  rsi, [rel wa_acc]
+    jmp  wa_note
+.x: ret
+
+; wa_note: rsi = "[fabric] <R> <C>" → the instance's key, opened with the
+; admin's key off this stick, kept (up to 8 instances)
+wa_note:
+    push rbx
+    add  rsi, 9
+    lea  rdi, [rel wa_R]
+    mov  ecx, 64
+    push rsi
+    call wa_unhex
+    pop  rsi
+    jc   .x
+    add  rsi, 65
+    lea  rdi, [rel wa_C]
+    mov  ecx, 64
+    call wa_unhex
+    jc   .x
+    mov  eax, WM_KEYLBA
+    mov  ecx, 1
+    lea  rdi, [rel w_sec]
+    call disk_read
+    test eax, eax
+    jnz  .x
+    mov  rax, 'RFOSKEY1'
+    cmp  [rel w_sec], rax
+    jne  .x
+    lea  rdi, [rel wa_S]
+    lea  rsi, [rel w_sec + 8]
+    lea  rdx, [rel wa_R]
+    call wm_x25519
+    lea  rdi, [rel w_sec]
+    xor  eax, eax
+    mov  ecx, 128
+    rep  stosd
+    call wa_fstream
+    lea  rsi, [rel wa_C]                 ; its key = C - stream
+    lea  rdi, [rel wa_S]
+    lea  rdx, [rel wa_str]
+    call wa_sub32
+    xor  ebx, ebx                        ; already kept?
+.f: cmp  ebx, [rel wa_nf]
+    jae  .new
+    imul eax, ebx, 32
+    lea  rdi, [rel wa_fab + rax]
+    mov  rax, [rel wa_S]
+    cmp  [rdi], rax
+    je   .x
+    inc  ebx
+    jmp  .f
+.new:
+    cmp  ebx, 8
+    jae  .x
+    imul eax, ebx, 32
+    lea  rdi, [rel wa_fab + rax]
+    lea  rsi, [rel wa_S]
+    mov  ecx, 32
+    rep  movsb
+    inc  dword [rel wa_nf]
+.x: pop  rbx
+    ret
+
+; wa_admin: rsi = "<command>" typed after `admin`: asks who holds the ark (if
+; no one is known yet), then sends it signed for each, with the stick's key
+wa_admin:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov  r12, rsi
+    mov  eax, WM_KEYLBA                  ; the admin's key, off this stick
+    mov  ecx, 1
+    lea  rdi, [rel w_sec]
+    call disk_read
+    test eax, eax
+    jnz  .nokey
+    mov  rax, 'RFOSKEY1'
+    cmp  [rel w_sec], rax
+    jne  .nokey
+    cmp  dword [rel wa_nf], 0
+    jne  .go
+    lea  rsi, [rel wa_l_ask]             ; "fabric?": every instance answers
+    call wm_say
+    call wm_now
+    add  rax, 2500
+    mov  r13, rax
+.w: call wm_poll
+    call wm_now
+    cmp  rax, r13
+    jb   .w
+    cmp  dword [rel wa_nf], 0
+    je   .none
+.go:mov  eax, WM_KEYLBA                  ; the key again (wa_note wipes w_sec)
+    mov  ecx, 1
+    lea  rdi, [rel w_sec]
+    call disk_read
+    test eax, eax
+    jnz  .nokey
+    call wm_unix                         ; the count: the clock, rising
+    cmp  eax, [rel wa_last]
+    ja   .c
+    mov  eax, [rel wa_last]
+    inc  eax
+.c: mov  [rel wa_last], eax
+    lea  rdi, [rel w_piece]              ; "adm <count> "
+    mov  dword [rdi], 'adm '
+    add  rdi, 4
+    call wa_hex
+    mov  byte [rdi], ' '
+    inc  rdi
+    mov  r14, rdi                        ; the tags from here
+    lea  rdi, [rel wa_msg]               ; what is tagged: "<count> <command>"
+    lea  rsi, [rel w_piece + 4]
+    mov  ecx, 9
+    rep  movsb
+    mov  rsi, r12
+    xor  ecx, ecx
+.m: lodsb
+    test al, al
+    jz   .md
+    stosb
+    inc  ecx
+    cmp  ecx, 120
+    jb   .m
+.md:add  ecx, 9
+    mov  [rel wa_mlen], ecx
+    xor  ebx, ebx
+.i: imul eax, ebx, 32                    ; each instance: its tag
+    lea  rdx, [rel wa_fab + rax]
+    lea  rdi, [rel wa_S]
+    lea  rsi, [rel w_sec + 8]
+    call wm_x25519
+    lea  rdi, [rel wa_S]
+    mov  esi, 32
+    mov  edx, 0x314D4441                 ; "ADM1"
+    call zh_session
+    lea  rdi, [zh_key]
+    mov  esi, 32
+    lea  rdx, [rel wa_msg]
+    mov  ecx, [rel wa_mlen]
+    lea  rax, [rel wa_tag]
+    mov  [zh_out], rax
+    mov  qword [zh_olen], 8
+    call zh_phimix
+    lea  rsi, [rel wa_tag]
+    mov  rdi, r14
+    mov  ecx, 8
+    call wa_bhex
+    mov  byte [rdi], ','
+    inc  rdi
+    mov  r14, rdi
+    inc  ebx
+    cmp  ebx, [rel wa_nf]
+    jb   .i
+    mov  byte [r14 - 1], ' '             ; the last comma: the command follows
+    mov  rdi, r14
+    mov  rsi, r12
+    lea  rcx, [rel w_piece + 200]
+.cp:cmp  rdi, rcx
+    jae  .cz
+    lodsb
+    stosb
+    test al, al
+    jnz  .cp
+.cz:mov  byte [rdi], 0
+    lea  rdi, [rel w_sec]                ; the secrets go
+    xor  eax, eax
+    mov  ecx, 128
+    rep  stosd
+    lea  rdi, [rel wa_S]
+    mov  ecx, 8
+    rep  stosd
+    lea  rdi, [zh_key]
+    mov  ecx, 8
+    rep  stosd
+    lea  rsi, [rel w_piece]
+    call wm_say
+    jmp  .x
+.nokey:
+    lea  rsi, [rel wa_m_nokey]
+    call sub_puts
+    jmp  .x
+.none:
+    lea  rsi, [rel wa_m_none]
+    call sub_puts
+.x: pop  r14
+    pop  r13
+    pop  r12
+    pop  rbx
+    ret
 
 ; ── X25519 (RFC 7748): numbers mod 2^255 - 19 in four 64-bit limbs ──────────
 ; wm_x25519: rdi = out, rsi = scalar, rdx = point (32 bytes each)
@@ -2015,7 +2920,7 @@ w_none:    times 6 db 0
 m_q:       db "Q hdgl://world "
 m_ql       equ $ - m_q
 m_ka:      db "ARK0"
-m_look:    db "look",0
+m_look:    db "fabric",0                ; an rfOS: part of the fabric, no seat (and a look)
 m_drop:    db "exec-",0
 m_prompt:  db "ark> ",0
 m_nocard:  db "[wormhole] no network card here that this version can speak to (a Realtek 8168 on a cable)",10,0
@@ -2035,7 +2940,8 @@ m_through: db 13,"[wormhole] the relay answers: rfOS is online",10,0
 m_long:    db "[wormhole] that line is too long for one frame (203 characters at most)",10,0
 m_bye:     db "[wormhole] closed. wormhole opens it again",10,0
 m_sent:    db 10,"[drop] in the ark: ",0
-m_sent2:   db " bytes (dls lists the ark's drop)",10,0
+m_sent2:   db " bytes, in your own drop: no one else sees it (dls lists it;",10
+           db "  give <visitor> <name> hands it to one visitor)",10,0
 m_suse:    db "[drop] send <name>: one of this stick's riders (drop lists them, outside the wormhole)",10,0
 m_slong:   db "[drop] that name is too long to send (40 characters at most)",10,0
 m_snf:     db "[drop] no rider by that name on this stick",10,0
@@ -2044,9 +2950,34 @@ m_got:     db 10,"[drop] on this stick: ",0
 m_got2:    db " bytes, a rider from LBA ",0
 m_fhave:   db "[drop] a rider by that name is already on this stick",10,0
 m_ffull:   db "[drop] the rider list is full",10,0
-m_fuse:    db "[drop] fetch <name>: a file in the ark's drop (dls lists them)",10,0
+m_fuse:    db "[drop] fetch <name>: a file in your own drop (dls lists them);",10
+           db "  fetch ark/<name>: in the ark's drop, the same for everyone (als lists them)",10,0
+m_rfull:   db 10,"[wormhole] rfOS's own space on this stick (up to 8 GB) is full: not kept",10,0
 m_ixhead:  db "ISOS on this stick: name, first LBA, bytes",10,0
-m_snoans:  db 10,"[drop] the ark stopped answering (only the admin's wormhole may drop there): stopped",10,0
+m_snoans:  db 10,"[drop] the ark stopped answering: stopped",10,0
+adm_pub:   db 0xeb,0xb8,0x69,0xc8,0x29,0x3e,0xf3,0x5a,0x3b,0x9d,0x37,0x1e,0xe4,0x15,0x7a,0xc5   ; the admin's public key
+           db 0xea,0xc2,0xe2,0x1b,0x96,0x40,0x98,0xc7,0xb7,0xb4,0x0e,0x23,0x48,0x0d,0x8e,0x36   ;   (as the relay's --admin-pub)
+wa_ready:  db 0                         ; this instance's key read (fresh with each read of the module)
+wa_nf:     dd 0                         ; instances known to the admin's wormhole
+wa_last:   dd 0                         ;   and its last count
+wa_l_ask:  db "fabric?",0
+wa_l_fab:  db "fabric"
+wa_m_end:  db "[ark] this ark epoch ends at ",0
+wa_m_now:  db " (unix seconds; now ",0
+wa_m_close:db ")",10,0
+wa_m_keep: db "[ark] this ark epoch has no end set",10,0
+wa_m_over: db "[ark] this ark epoch has ended",10,0
+wa_m_bad:  db "[ark] an admin line not as it should be: adm <count> <id>=<tag>,... <command>",10,0
+wa_m_ref:  db "[ark] admin line refused here: its tag doesn't match the admin's key",10,0
+wa_m_again:db "[ark] admin line refused here: heard before",10,0
+wa_m_nokey:db "[admin] no key on this stick (LBA 81900): admin lines are signed with it",10,0
+wa_m_none: db "[admin] no instance holding the ark answered (fabric?)",10,0
+wa_c_pc:   db "[claude] ",0
+wa_c_pa:   db "[admin] ",0
+wa_c_ka:   db "[claude] kept in the ark for Claude",10,0
+wa_c_kc:   db "[claude] kept in the ark for the admin",10,0
+wa_c_full: db "[claude] the box is full until it is read: not kept",10,0
+wa_c_none: db "[claude] nothing waiting",10,0
 wm_file_end:
 
     absolute WM_BASE + WM_SECTORS * 512
@@ -2096,6 +3027,7 @@ w_try:     resd 1
 w_goff:    resq 1                        ; fetch: the ark's last "got": where,
 w_gtot:    resq 1                        ;   the file's size,
 w_gn:      resd 1                        ;   how many bytes came
+w_fark:    resb 1                        ; fetch ark/<name>
 w_gerr:    resb 1                        ;   or "no such file"
     alignb 8
 w_list:    resb 4096                     ; send: the rider list
@@ -2113,4 +3045,26 @@ x_e:       resq 4
 x_f:       resq 4
 x_sw:      resq 1
 x_end:
+    alignb 8
+wa_sec:    resb 512                      ; this instance: 'RFOSINST', secret, count +40, end +48
+wa_E:      resb 32
+wa_S:      resb 32
+wa_K:      resb 32
+wa_fab:    resb 8 * 32                   ; the admin's wormhole: instances' keys
+wa_ctr:    resd 1
+wa_accn:   resd 1
+wa_acc:    resb 144
+wa_id:     resd 1
+wa_mlen:   resd 1
+    alignb 8
+wa_tag:    resq 1
+wa_tag2:   resq 1
+wa_msg:    resb 224
+wa_out:    resb 160
+wa_r:      resb 32
+wa_R:      resb 32
+wa_C:      resb 32
+wa_str:    resb 32
+wa_cbox:   resb WA_CLN * 512
+wa_cline:  resb 512
 wm_bss_end:

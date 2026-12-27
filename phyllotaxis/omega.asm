@@ -865,6 +865,26 @@ md_load:
 .no:lea  rsi, [rel wm_m_no]
     jmp  sub_puts
 wm_m_no: db "that part is not on this stick",10,0
+; wm_wcall: rsi = a world line → eax (wormhole.asm's wm_world: 0 plain, 1
+; answered, 2 the admin's, rsi = its command); the module read once, not opened
+wm_wcall:
+    cmp  byte [rel wm_in], 0
+    jne  .go
+    push rsi
+    mov  eax, WM_LBA
+    mov  ecx, WM_SECTORS
+    mov  edi, WM_BASE
+    call disk_read
+    pop  rsi
+    test eax, eax
+    jnz  .no
+    mov  rax, 'HDGLWORM'
+    cmp  [WM_BASE], rax
+    jne  .no
+    mov  byte [rel wm_in], 1
+.go:jmp  [WM_BASE + 24]
+.no:xor  eax, eax
+    ret
 c_worm:  db "wormhole",0
 c_wifi:  db "wifi",0
 section .bss

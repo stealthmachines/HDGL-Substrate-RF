@@ -1,0 +1,21 @@
+RFOS: this thumb drive is an rfOS stick.
+
+Double-click rfos-self.exe: rfOS starts in a window, from this stick.
+  F5     the wormhole (to the ark, with the key on this stick)
+  F6     boot the ISO shown on the bottom line (from the ISOs folder, in place)
+  F7     the next ISO
+  Drag files onto the window: they are copied into Files (or ISOs) here.
+Windows asks once for administrator rights: rfOS reads its own part of the stick.
+
+ISOs    copy an .iso here: rfOS boots it where it is (F6, or moire templeos iso <name> self)
+Files   copy anything here: rfOS lists it under `drop` and reads it where it is
+more    ovcli.exe, rfos-self for Linux, rfos-self's source, the Alpine drivers
+
+rfOS itself lives underneath this drive, in the stick's first 8 GB, so a
+computer can also start from this stick the BIOS (legacy) way. Nothing
+copied onto this drive can touch rfOS's part, and rfOS never writes into it.
+A file is used in place only if it is in one piece; a fresh drive keeps
+files in one piece. Formatting this drive in Windows removes the drive, not
+rfOS; to make the stick again, run Burn-Stick.ps1.
+
+(c) ZCHG.org: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440

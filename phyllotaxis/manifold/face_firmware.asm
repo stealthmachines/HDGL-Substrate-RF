@@ -949,6 +949,13 @@ tf_cmd:
     call sub_putdec
     lea  rsi, [rel tf_m2]
     call sub_puts
+    mov  eax, [rel tf_isolba]            ; where it was read: the list's place,
+    test eax, eax                        ;   or TempleOS's own at LBA 81920
+    jnz  .lb2
+    mov  eax, TF_ISO_LBA
+.lb2:call sub_putdec
+    lea  rsi, [rel tf_m2b]
+    call sub_puts
     call td_load                         ; its C: out of HDGL-SQL (once per boot)
     cmp  byte [rel tf_gxreq], 0          ; gateless, with TempleOS's field open:
     je   .nfi                            ;   its disk is what the field reads out
@@ -2593,7 +2600,8 @@ tf_m0:      db "[templeos] TempleOS's own ISO as a face: substrate RAM, face fir
 tf_m1:      db "[templeos] ISO node: ",0
 tf_m_ixno:  db "[templeos] no ISO list on this stick (LBA 4190208): drop one with drop-iso", 10, 0
 tf_m_ixnf:  db "[templeos] that name isn't in the stick's ISO list (moire templeos isos)", 10, 0
-tf_m2:      db " sectors of 2048 bytes read from the boot drive (LBA 81920)",10,0
+tf_m2:      db " sectors of 2048 bytes read from the boot drive (LBA ",0
+tf_m2b:     db ")",10,0
 tf_m_noiso: db "[templeos] no ISO at LBA 81920 of the boot drive yet (install_image_to_disk(0x80, iso, start_lba=81920))",10,0
 hd_dbgm:    db "[fw13 AX,LBA] ",0
 hd_dbgk:    db "[fw16 key,ah / i / n] ",0

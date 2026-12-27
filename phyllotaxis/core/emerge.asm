@@ -289,7 +289,15 @@ ph_identity:
     pop  rcx
     test eax, eax
     jnz  .sbad
-    push rcx
+    test ebx, ebx                        ; sector 0: its partition table read as
+    jnz  .ab                             ;   the image's own, so a stick with a
+    push rcx                             ;   normal drive is the same rfOS
+    lea  rsi, [rel ph_tbl]
+    mov  edi, PH_BUF + 446
+    mov  ecx, 64
+    rep  movsb
+    pop  rcx
+.ab:push rcx
     lea  rdi, [rel zh_st]
     mov  esi, PH_BUF
     mov  edx, ecx
@@ -323,6 +331,9 @@ ph_cmd:
 
 section .rodata
 ph_hexu:    db "0123456789ABCDEF"
+ph_tbl:     db 0x80, 0x00, 0x02, 0x00, 0xDA, 0xFE, 0xFF, 0xFF   ; boot/mbr.asm's table
+            dd 1, 81919
+            times 48 db 0
 ph_hexl:    db "0123456789abcdef"
 ph_m_z:     db "  identity  ZRPHYLLO:",0
 ph_m_u:     db 10,"            hdgl://omega/",0

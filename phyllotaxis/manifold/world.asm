@@ -528,10 +528,11 @@ wd_talk:                                 ; rsi = "talk|say|chat <words>" → say
 .vd:mov  [rdi], dl
     inc  rdi
     loop .vx
-    mov  byte [rdi], ']'
-    inc  rdi
+    mov  dword [rdi], '] sa'             ; "[visitor <id>] says: <words>", as the
+    mov  dword [rdi + 4], 'ys: '         ;   relay writes it
+    add  rdi, 8
     pop  rsi
-    mov  ecx, 180
+    mov  ecx, 172
     jmp  .c
 .nv:mov  ecx, 200
 .c: lodsb
@@ -628,6 +629,9 @@ wd_ark_load:
     mov  edi, WS_OTH                     ; nobody seen yet, no visitors, nobody
     xor  eax, eax                        ;   keeping with anyone
     mov  ecx, 1152 / 4
+    rep  stosd
+    mov  edi, WV_TAB                     ; the seats
+    mov  ecx, WV_N * WV_SZ / 4
     rep  stosd
     mov  eax, WORLD_LBA
     mov  ecx, WORLD_SEC
@@ -2684,9 +2688,16 @@ wd_seen:
 ; on or off), catches what it prints, and answers in "A i/m" parts on the
 ; channel say picks. A visitor shows on everyone's map; this machine's own
 ; player shows on the visitor's. Visitors get the links once an hour.
-WV_N        equ 16
-WV_SZ       equ 32                       ; id dd, z x y mapoff, carry 6, ad tsc dq, seen dq
-WV_TAB      equ WD_ST + 768
+; Seats (Josef 2026-12-26: "Seats is based upon the fabric's current burden.
+; Obviously rfOS instances don't need a seat, they are the fabric."): no fixed
+; count. A visitor is let in while the share of the ark's time spent answering
+; visitors, over the last beat, is under WV_BUSY/256; an rfOS instance (its
+; wormhole's first line is "fabric") is always let in and counts for nothing.
+; WV_N is only what the table's memory holds.
+WV_N        equ 1024
+WV_SZ       equ 32                       ; id dd, z x y mapoff, carry 6, fabric db, -, ad tsc dq, seen dq
+WV_TAB      equ 0x0E478000               ; 32 KB, up to the pictures (FP_PG)
+WV_BUSY     equ 192                      ; three quarters of its time
 
 ; wd_hourcal: the timestamp counter's ticks in an hour, from the machine's
 ; timer (64 ms of it)
@@ -2723,12 +2734,39 @@ wd_visit:
     push rbx
     push r12
     push r13
+    call hw_rdtsc                        ; the burden: this answer's time
+    shl  rdx, 32
+    or   rax, rdx
+    mov  [rel wd_vt0], rax
     call wd_ark_load
     call wd_hourcal
     call wd_hexarg_here                  ; eax = visitor
     or   eax, 0x80000000                 ; (a visitor's id on the map)
     mov  r13d, eax
     mov  r12, rsi                        ; the line
+    mov  byte [rel wd_vfab], 0
+    cmp  dword [rsi], 'fabr'             ; "fabric": an rfOS instance's wormhole
+    jne  .nf
+    cmp  word [rsi + 4], 'ic'
+    jne  .nf
+    cmp  byte [rsi + 6], ' '
+    ja   .nf
+    mov  byte [rel wd_vfab], 1
+    lea  r12, [rel wd_vnone]             ;   (and a look)
+.nf:
+%ifdef HDGL_METAL
+%ifndef NO_OVERLORD
+    mov  rsi, r12                        ; the ark's admin and epoch first
+    call wm_wcall                        ;   (strands/wormhole.asm wm_world)
+    cmp  eax, 1
+    je   .xb                             ; answered there: no seat
+    cmp  eax, 2
+    jne  .nadm
+    mov  r12, rsi                        ; the admin's own line: always let in
+    mov  byte [rel wd_vfab], 1
+.nadm:
+%endif
+%endif
     xor  ebx, ebx                        ; its row, or a new one
 .f: mov  rdx, rbx
     shl  rdx, 5
@@ -2737,7 +2775,14 @@ wd_visit:
     inc  ebx
     cmp  ebx, WV_N
     jb   .f
-    call hw_rdtsc                        ; a seat quiet a quarter hour is free
+    cmp  byte [rel wd_vfab], 0           ; the fabric is always let in;
+    jne  .in                             ;   a visitor while the burden allows
+    cmp  dword [rel wd_busy], WV_BUSY
+    jb   .in
+    lea  rsi, [rel wd_m_vfull]
+    call sub_puts
+    jmp  .xb
+.in:call hw_rdtsc                        ; a seat quiet a quarter hour is free
     shl  rdx, 32                         ;   (its quit may never have come: the
     or   rax, rdx                        ;   relay restarted, a wormhole dropped)
     mov  r9, [rel wd_hour]
@@ -2756,7 +2801,7 @@ wd_visit:
     jb   .e
     lea  rsi, [rel wd_m_vfull]
     call sub_puts
-    jmp  .x
+    jmp  .xb
 .new:
     lea  rdi, [WV_TAB + rdx]
     xor  eax, eax
@@ -2765,6 +2810,8 @@ wd_visit:
     mov  [WV_TAB + rdx], r13d
     mov  byte [WV_TAB + rdx + 5], 3      ; where everyone comes in
     mov  byte [WV_TAB + rdx + 6], 3
+    mov  al, [rel wd_vfab]
+    mov  [WV_TAB + rdx + 14], al         ; part of the fabric: no seat
     mov  byte [rel wd_vnew], 1
 .have:
     mov  r8, rbx
@@ -2888,7 +2935,34 @@ wd_visit:
     mov  [rel sub_prompt], rax
 .x: mov  r8, [rel wd_vrow]               ; where the visitor stands, for the map
     call wd_vmark
-    pop  r13
+.xb:call hw_rdtsc                        ; the burden: this answer's time added;
+    shl  rdx, 32                         ;   each beat, the share it took
+    or   rax, rdx
+    mov  rcx, rax
+    sub  rcx, [rel wd_vt0]
+    add  [rel wd_bsum], rcx
+    mov  rcx, rax
+    sub  rcx, [rel wd_bt0]
+    cmp  rcx, [rel wd_beatlen]
+    jb   .xr
+    cmp  qword [rel wd_bt0], 0           ; (the first beat starts now)
+    je   .b0
+    test rcx, rcx                        ; no time passed: the share stays
+    jz   .xr
+    mov  [rel wd_bt0], rax
+    mov  rax, [rel wd_bsum]
+    shl  rax, 8
+    xor  edx, edx
+    div  rcx
+    cmp  rax, 256
+    jbe  .bs
+    mov  eax, 256
+.bs:mov  [rel wd_busy], eax
+    mov  qword [rel wd_bsum], 0
+    jmp  .xr
+.b0:mov  [rel wd_bt0], rax
+    mov  qword [rel wd_bsum], 0
+.xr:pop  r13
     pop  r12
     pop  rbx
     ret
@@ -3035,7 +3109,8 @@ wd_m_help_ark:db "The Ark: gather [auto|<store>], feed, pray, who, stores, statu
 wd_m_in_ark: db "East of octacube-3 stands the ark of gopher wood (Genesis 6:14), its door open in its side. Up and Down climb its stories.",10,0
 wd_m_xark:   db " E(the ark's door)",0
 wd_m_shut:   db "Genesis 7:16 -- And the LORD shut him in. The door in the side of the ark cannot be opened.",10,0
-wd_m_vfull:  db "The world holds 16 visitors at once; come back in a little while.",10,0
+wd_m_vfull:  db "The ark is carrying all it can right now (its fabric's burden); come back in a little while.",10,0
+wd_vnone:    db 0
 wd_m_vwel:   db "Welcome to rfOS's world, carried to you over hdgl:// by the fabric.",10,0
 wd_m_vsays:  db "[visitor ",0
 wd_m_yousay: db "You say (on every link rfOS has): ",0
@@ -3232,6 +3307,12 @@ wd_beatlen:  resq 1
 wd_vrow:     resq 1
 wd_self:     resb 12
 wd_vis:      resb 1
+wd_vfab:     resb 1                       ; this line is from the fabric (an rfOS)
+alignb 8
+wd_vt0:      resq 1                       ; the burden: this answer's start
+wd_bt0:      resq 1                       ;   this beat's start
+wd_bsum:     resq 1                       ;   time answering in it
+wd_busy:     resd 1                       ;   the last beat's share, of 256
 wd_vnew:     resb 1
 
 section .text
