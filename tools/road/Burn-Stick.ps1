@@ -20,12 +20,21 @@
 #                 ark's admin, and every stick, yours too, checks that itself.
 #   -Key <file>   that key (32 bytes), e.g. the copy kept from before
 #
-#   powershell -ExecutionPolicy Bypass -File .\Burn-Stick.ps1 [-Key <file.key>] [-Image <img>] [-Iso <TempleOS ISO>]
+#   powershell -ExecutionPolicy Bypass -File .\Burn-Stick.ps1 [-Key <file.key>] [-Image <img>] [-Iso <TempleOS ISO>] [-Level 1|2|3]
+#   -Level: how much goes onto the drive (asked when not given; 2 if Enter):
+#     1 minimal    rfOS and your key (TempleOS in rfOS's own space, as always)
+#     2 standard   also rfos-self.exe, READ-ME, a copy of TempleOS in ISOs (so
+#                  rfos-self's F6 finds it), and in more: rfos-self for Linux,
+#                  its source, ovcli, the Alpine drivers
+#     3 full       also the wifi pack and its aux drivers (wifi.pack,
+#                  wifi-aux.tar.xz), when they are beside this script
+#   Whatever a level wants and is not here is named at the end (Windows
+#   Defender can quarantine rfos-self.exe or ovcli.exe: a false positive)
 #   -Target <file>: lay out rfOS's part and the table in a file (for trying it; no drive is formatted)
 #
 # No third-party code. Needs Administrator for a stick.
 # (c) ZCHG.org: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
-param([string]$Key, [string]$Image, [string]$Iso, [string]$Target)
+param([string]$Key, [string]$Image, [string]$Iso, [string]$Target, [string]$Level)
 $ErrorActionPreference = 'Stop'
 $here = $PSScriptRoot
 if (-not $Image) { $Image = @(Get-ChildItem -LiteralPath $here -Filter '*_full.img' | Sort-Object LastWriteTime -Descending)[0].FullName }
@@ -33,9 +42,17 @@ if (-not $Iso) { $Iso = @(Get-ChildItem -LiteralPath $here -Filter 'TempleOS*.IS
 if (-not $Image -or -not (Test-Path -LiteralPath $Image)) { throw "No rfOS image (*_full.img) beside this script. Nothing was written." }
 if (-not $Iso -or -not (Test-Path -LiteralPath $Iso)) { throw "No TempleOS ISO beside this script. Nothing was written." }
 $REND = 16777216L                                   # rfOS's own space ends at 8 GB (sectors)
+if (-not $Target -and $Level -notin '1', '2', '3') {
+    'How much goes onto the stick?'
+    '  1  minimal:  rfOS and your key'
+    '  2  standard: also rfos-self.exe, TempleOS in ISOs, rfos-self for Linux, its source, the drivers'
+    '  3  full:     also the wifi pack and its aux drivers (when they are beside this script)'
+    $Level = (Read-Host 'Type 1, 2 or 3 (Enter: 2)').Trim()
+    if ($Level -notin '1', '2', '3') { $Level = '2' }
+}
 
 if (-not $Target -and -not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole('Administrators')) {
-    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$PSCommandPath`"", '-Image', "`"$Image`"", '-Iso', "`"$Iso`"")
+    $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-NoExit', '-File', "`"$PSCommandPath`"", '-Image', "`"$Image`"", '-Iso', "`"$Iso`"", '-Level', $Level)
     if ($Key) { $a += @('-Key', "`"$Key`"") }
     Start-Process powershell -Verb RunAs -ArgumentList $a
     return
@@ -123,10 +140,25 @@ $v = $p | Format-Volume -FileSystem exFAT -NewFileSystemLabel RFOS -Confirm:$fal
 if (-not $p.DriveLetter -or $p.DriveLetter -eq [char]0) { $p | Add-PartitionAccessPath -AssignDriveLetter; $p = Get-Partition -DiskNumber $n -PartitionNumber $p.PartitionNumber }
 $d = "$($p.DriveLetter):\"
 New-Item -ItemType Directory -Force "$d\ISOs", "$d\Files", "$d\more" | Out-Null
-foreach ($f in 'rfos-self.exe', 'READ-ME.txt') { if (Test-Path -LiteralPath "$here\$f") { Copy-Item -LiteralPath "$here\$f" -Destination $d } }
-foreach ($f in 'ovcli.exe', 'rfos-self-linux-x86_64', 'alpine-drivers.tar.xz') { if (Test-Path -LiteralPath "$here\$f") { Copy-Item -LiteralPath "$here\$f" -Destination "$d\more" } }
-if (Test-Path -LiteralPath "$here\rfos-self-src") { Copy-Item -Recurse -LiteralPath "$here\rfos-self-src" -Destination "$d\more" }
+# what the level wants: file beside this script -> folder on the drive
+$plan = @()
+if ($Level -ge '2') {
+    $plan += @(@('rfos-self.exe', '.'), @('READ-ME.txt', '.'), @((Split-Path -Leaf $Iso), 'ISOs'),
+               @('rfos-self-linux-x86_64', 'more'), @('rfos-self-src', 'more'), @('ovcli.exe', 'more'), @('alpine-drivers.tar.xz', 'more'))
+}
+if ($Level -ge '3') { $plan += @(@('wifi.pack', 'ISOs'), @('wifi-aux.tar.xz', 'more')) }
+$missing = @()
+foreach ($e in $plan) {
+    $src = if ($e[0] -eq (Split-Path -Leaf $Iso)) { $Iso } else { Join-Path $here $e[0] }
+    if (Test-Path -LiteralPath $src) { Copy-Item -Recurse -LiteralPath $src -Destination (Join-Path $d $e[1]); "  $($e[0]) -> $(Join-Path $d $e[1])" }
+    else { $missing += $e[0] }
+}
 ""
+if ($missing) {
+    "Not beside this script, so not on the stick: $($missing -join ', ')."
+    if ($missing -contains 'rfos-self.exe' -or $missing -contains 'ovcli.exe') { "  (Windows Defender may have quarantined it as Wacatac.B!ml: a false positive on small unsigned programs. Windows Security > Protection history can restore it.)" }
+    if ($missing -contains 'wifi.pack') { "  (The wifi pack is a rider outside the zip: put wifi.pack and wifi-aux.tar.xz beside this script for level 3.)" }
+}
 "The stick is ready: $what. It opens in Windows as $d (RFOS)."
 "Double-click rfos-self.exe on it: rfOS, F5 the wormhole, F6 an ISO from the ISOs folder, drag files onto the window."
 "Or start a computer from it the BIOS (legacy) way."
