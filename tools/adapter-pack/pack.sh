@@ -1,7 +1,9 @@
 #!/bin/sh
 # pack.sh: the adapter pack (strands/lend.asm reads it from LBA 524288)
 #   KERNEL=kernel.bin MODS=dir BIN=dir [FW=dir] [EXTRA=dir] CMD='...' sh pack.sh out
-# KERNEL: vmlinux as a flat binary (objcopy -O binary), linked at 0x11000000.
+# KERNEL: vmlinux as a flat binary (objcopy -O binary), put at 0x11000000.
+# ENTRY: where it starts (default 0x11000000; a newer kernel's startup_64
+# sits in .init.text, further in).
 # MODS: its modules (modules_install). BIN: busybox arkline wpa_supplicant
 # wpa_cli, all static. FW: one directory per PCI vendor (168c, 8086, ...), each
 # with that maker's firmware as it lies under /lib/firmware.
@@ -27,11 +29,11 @@ for v in ${FW:+"$FW"/*}; do
     (cd "$m" && find . | LC_ALL=C sort | cpio -o -H newc -R 0:0 --quiet) > "$1.v${v##*/}"
     rm -rf "$m"
 done
-[ -n "$ROOTFS_ONLY" ] || python3 -I - "$KERNEL" "$1.cpio" "$1" "$CMD" "$here/../../docs/WIRELESS.md" <<'P'
+[ -n "$ROOTFS_ONLY" ] || python3 -I - "$KERNEL" "$1.cpio" "$1" "$CMD" "$here/../../docs/WIRELESS.md" "${ENTRY:-0x11000000}" <<'P'
 import glob, re, struct, sys
 k = open(sys.argv[1], 'rb').read(); f = open(sys.argv[2], 'rb').read()
 pad = lambda b: b + b'\0' * (-len(b) % 512)
-h = b'RFADAPT1' + struct.pack('<4I', len(k), len(f), 0x11000000, 0x11000000)
+h = b'RFADAPT1' + struct.pack('<4I', len(k), len(f), 0x11000000, int(sys.argv[6], 16))
 H = h
 h = b''
 body = pad(k) + pad(f)

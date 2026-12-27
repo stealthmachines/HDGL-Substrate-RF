@@ -5,12 +5,23 @@ ask() { echo "[wifi] $*"; read -r ans; }
 cli() { wpa_cli -p /tmp/wpa -i "$IF" "$@" 2>/dev/null; }
 
 say "the Linux face is up ($(cut -d. -f1 /proc/uptime) s); finding a driver for the adapter"
+# the lent device: a network adapter, or a USB controller holding one (then
+# the controller's driver, and each device that comes up behind it)
 [ -n "$HWSIM" ] || for d in /sys/bus/pci/devices/*; do
-    case $(cat "$d/class") in 0x02*) modprobe "$(cat "$d/modalias")" ;; esac
+    case $(cat "$d/class") in 0x02*|0x0c03*) modprobe -q "$(cat "$d/modalias")" ;; esac
 done
+usbs() {
+    for m in /sys/bus/usb/devices/*/modalias; do
+        [ -e "$m" ] || continue
+        grep -qxF "$m" /tmp/usbseen 2>/dev/null && continue
+        echo "$m" >> /tmp/usbseen
+        modprobe -q "$(cat "$m")"
+    done
+}
 IF= WL=
 n=0
 while [ -z "$IF" ] && [ $n -lt 30 ]; do
+    [ -n "$HWSIM" ] || usbs
     for d in /sys/class/net/*; do
         i=${d##*/}
         [ "$i" = lo ] && continue
@@ -86,7 +97,8 @@ while :; do
     [ -z "$ssid" ] && continue
     hidden=1
     case $flags in
-    *PSK*) ask "its key? (it shows as you type; it is kept only in memory)"; key=$ans ;;
+    *PSK*) echo @hide
+           ask "its key? (a dot for each letter; rfOS keeps no copy of it)"; key=$ans ;;
     *EAP*) say "that one wants a company login; not given yet"; continue ;;
     *SAE*) say "that one is WPA3 only; not given yet"; continue ;;
     *WEP*) say "that one is WEP; not given"; continue ;;

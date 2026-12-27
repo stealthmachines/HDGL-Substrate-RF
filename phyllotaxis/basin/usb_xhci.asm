@@ -47,7 +47,8 @@ XH_SMAX     equ 64                       ; sectors per transfer
 XH_SPP      equ XH_BASE + 0x100000       ; scratchpad pages
 XH_MAXDEV   equ 8
 XH_DEVSZ    equ 32                       ; per device: +0 slot, +1 kind (1 kbd 2 mouse),
-                                         ; +2 dci, +3 cycle, +4 enq, +8 mps, +16 prev report
+                                         ; +2 dci, +3 cycle, +4 enq, +8 mps, +16 prev report,
+                                         ; +30 root port (from 0), +31 index
 
 section .text
 
@@ -697,6 +698,7 @@ xh_port:
     rep  stosq
     pop  rcx
     mov  [rsi + 31], cl                  ; index
+    mov  [rsi + 30], r12b                ; its root port (`wifi` leaves these alone)
     mov  byte [rsi + 3], 1               ; interrupt ring cycle
     ; enable slot
     xor  eax, eax
@@ -2513,6 +2515,7 @@ usb_poll:
 %endif
     call cb_clicks
     call cb_feed
+    call uh_poll                         ; UHCI keyboards and mice
     cmp  byte [rel xh_up], 0
     je   .x
     call xh_stick                        ; the stick still in? (else the world ends)
@@ -2566,7 +2569,15 @@ usb_cmd:                                 ; rsi = "usb [watch [s]]"
     jne  .w
     inc  rbx
     jmp  .sk
-.w: call usb_on
+.w: cmp  dword [rbx], 'ehci'             ; `usb ehci`: the older controllers
+    jne  .xh
+    call eh_take
+    jmp  .x
+.xh:cmp  dword [rbx], 'uhci'             ; `usb uhci`: their companions
+    jne  .xx
+    call uh_take
+    jmp  .x
+.xx:call usb_on
     cmp  dword [rbx], 'watc'
     jne  .x
     add  rbx, 5
