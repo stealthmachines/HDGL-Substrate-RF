@@ -11,10 +11,16 @@
 # A file copied into ISOs or Files is a rider in place: rfOS finds it at its own
 # sectors, so there is one copy. Double-click rfos-self.exe on the drive for
 # rfOS, the wormhole (F5), an ISO from the drive (F6) and drag-and-drop.
-# Everything on the stick is replaced. Your admin key, if given, goes into
-# rfOS's own space (sector 81900) and never shows as a file.
+# Everything on the stick is replaced. The stick's key goes into rfOS's own
+# space (sector 81900) and never shows as a file on the drive:
+#   no -Key       a key of your own is made here, new and private, and a copy is
+#                 kept in Documents\rfOS key (give it as -Key to make the stick
+#                 again with the same key). It is never an admin key: this rfOS
+#                 takes only the admin key built into it (ZCHG.org's) as the
+#                 ark's admin, and every stick, yours too, checks that itself.
+#   -Key <file>   that key (32 bytes), e.g. the copy kept from before
 #
-#   powershell -ExecutionPolicy Bypass -File .\Burn-Stick.ps1 [-Key <admin.key>] [-Image <img>] [-Iso <TempleOS ISO>]
+#   powershell -ExecutionPolicy Bypass -File .\Burn-Stick.ps1 [-Key <file.key>] [-Image <img>] [-Iso <TempleOS ISO>]
 #   -Target <file>: lay out rfOS's part and the table in a file (for trying it; no drive is formatted)
 #
 # No third-party code. Needs Administrator for a stick.
@@ -41,10 +47,19 @@ if ([Text.Encoding]::ASCII.GetString($isoB, 32769, 5) -ne 'CD001') { throw "$Iso
 if ($isoB.Length % 512) { $pad = New-Object byte[] ($isoB.Length + 512 - $isoB.Length % 512); $isoB.CopyTo($pad, 0); $isoB = $pad }
 if ($Key) {
     $kb = [IO.File]::ReadAllBytes((Resolve-Path -LiteralPath $Key.Trim('"', ' ')).ProviderPath)
-    if ($kb.Length -ne 32) { throw "$Key has $($kb.Length) bytes; an admin key has 32. Nothing was written." }
-    $ks = New-Object byte[] 512; [Text.Encoding]::ASCII.GetBytes('RFOSKEY1').CopyTo($ks, 0); $kb.CopyTo($ks, 8)
-    [Array]::Copy($ks, 0, $imgB, 81900 * 512, 512)
+    if ($kb.Length -ne 32) { throw "$Key has $($kb.Length) bytes; a key has 32. Nothing was written." }
+    $made = $null
+} else {
+    # a key of your own: 32 bytes from Windows' own random source, kept before anything is written
+    $kb = New-Object byte[] 32
+    $rng = [Security.Cryptography.RandomNumberGenerator]::Create(); $rng.GetBytes($kb); $rng.Dispose()
+    $kd = Join-Path ([Environment]::GetFolderPath('MyDocuments')) 'rfOS key'
+    New-Item -ItemType Directory -Force $kd | Out-Null
+    $made = Join-Path $kd ("rfos-" + (Get-Date -Format 'yyyyMMdd-HHmmss') + ".key")
+    [IO.File]::WriteAllBytes($made, $kb)
 }
+$ks = New-Object byte[] 512; [Text.Encoding]::ASCII.GetBytes('RFOSKEY1').CopyTo($ks, 0); $kb.CopyTo($ks, 8)
+[Array]::Copy($ks, 0, $imgB, 81900 * 512, 512)
 
 if ($Target) {
     $s = [IO.File]::Open($Target, 'OpenOrCreate', 'ReadWrite')
@@ -56,7 +71,7 @@ if ($Target) {
     $u | ForEach-Object { "$($_.Number)  $($_.FriendlyName)  $([math]::Round($_.Size / 1e9)) GB" } | Out-Host
     $n = Read-Host 'Everything on it will be gone. Type its number'
     $k = $u | Where-Object { "$($_.Number)" -eq $n }
-    if (-not $k) { 'Nothing written.'; return }
+    if (-not $k) { if ($made) { Remove-Item -LiteralPath $made }; 'Nothing written.'; return }
     if ($k.Size -lt ($REND + 2097152L) * 512) { throw 'That stick is smaller than 9 GB: too small for rfOS and a drive. Nothing written.' }
     if ($k.PartitionStyle -ne 'RAW') { Clear-Disk -Number $k.Number -RemoveData -RemoveOEM -Confirm:$false }
     $w = Add-Type -PassThru -Name W -MemberDefinition '[DllImport("kernel32",SetLastError=true,CharSet=CharSet.Unicode)]public static extern Microsoft.Win32.SafeHandles.SafeFileHandle CreateFile(string a,uint b,uint c,IntPtr d,uint e,uint f,IntPtr g);'
@@ -97,7 +112,7 @@ try {
     Put (4190208L * 512) $list 'the empty rider list (LBA 4190208)'
     Put ($REND * 512) (New-Object byte[] 1MB) 'a clean start for the drive'
 } finally { $s.Close() }
-if ($Target) { ""; "rfOS's part and the table are in $Target. (No drive was formatted: that is done on a stick.)"; return }
+if ($Target) { ""; "rfOS's part and the table are in $Target. (No drive was formatted: that is done on a stick.)"; if ($made) { "Its key (your own, not an admin key): $made" }; return }
 
 # the normal drive: Windows formats it itself, then the program and the folders go on it
 Update-Disk -Number $n
@@ -115,4 +130,5 @@ if (Test-Path -LiteralPath "$here\rfos-self-src") { Copy-Item -Recurse -LiteralP
 "The stick is ready: $what. It opens in Windows as $d (RFOS)."
 "Double-click rfos-self.exe on it: rfOS, F5 the wormhole, F6 an ISO from the ISOs folder, drag files onto the window."
 "Or start a computer from it the BIOS (legacy) way."
-if ($Key) { "Your admin key is on the stick, in rfOS's part: whoever holds it holds your key." }
+if ($made) { "Your own key is on the stick, in rfOS's part, and a copy is in $made. Keep it private: whoever holds it is you in the ark. It is not an admin key." }
+else { "The key $Key is on the stick, in rfOS's part: whoever holds the stick holds that key." }
