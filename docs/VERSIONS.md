@@ -158,6 +158,7 @@ tip is known here.
 | gate9r-m | 2026-12-27 | | | `cores` cool in wu wei form (FIRE, WATER, EARTH, WIND in their own 768-bit cells, checked every step, folded into Omega every 65536 steps); `picture omega [secs]`: the live Omega on the graphics card as a Spiral8 field, 640x480, 16 colours; build/gate9r-m.zip |
 | gate9r-n | 2026-12-27 | | | `picture omega` writes only what changed (the last frame's dots taken back, the new laid down; nothing while Omega is still); build/gate9r-n.zip |
 | gate9r-p | 2026-12-27 | | | gate9r-l joined to gate9r-n: `usb ehci` and `usb uhci` (rfOS's own USB layer for older chipsets: the boot stick over EHCI, keyboards and mice over UHCI, schedules only while there is work); `wifi`: the key typed as dots and never kept, `exit`, a USB adapter lent on Intel xHCI, the Proxmox-strip-mined pack as core and auxiliary; build/gate9r-p.zip |
+| gate9r-r | 2026-12-27 | | | the waiting loops in the cool form (basin/zen_rest.asm): the prompt and the hatch rest with `hlt` until the timer, a key or the network card rings; idle host CPU in QEMU 100% to under 1%; build/gate9r-r.zip |
 
 ## The repair of 23 December 2026
 
