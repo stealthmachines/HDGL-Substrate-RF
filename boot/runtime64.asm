@@ -411,9 +411,15 @@ runtime_entry:
 .cr_kbd:
     call .kbd_poll
     test al, al
-    jz   .cr_poll
+    jz   .cr_rest
     pop  rdx
     ret
+.cr_rest:                       ; nothing came: rest the core until the timer
+    mov  rdx, 'ZENREST1'        ;   or a key rings (the payload's zen_rest,
+    cmp  [SUB_BASE+120], rdx    ;   gate9r-r), then ask again
+    jne  .cr_poll
+    call [SUB_BASE+128]
+    jmp  .cr_poll
 
 ; ── PC keyboard, polled (8042 port 0x60/0x64, scan set 1 as the BIOS left
 ;    it; USB keyboards appear here through the BIOS's legacy emulation).

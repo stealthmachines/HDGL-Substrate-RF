@@ -112,6 +112,8 @@ sub_hide:    dq 0                       ; +104 nonzero: the next line typed is a
                                         ;     remembered, wiped once its face has it
 sub_shbuf:   dq 0                       ; +112 runtime writes where its typed line sits:
                                         ;     the hatch never reads it while a face is lent
+    db 'ZENREST1'                       ; +120 this payload can rest the waiting core:
+    dq zen_rest                         ; +128 the runtime's prompt calls it when no key came
 %else
 section .data
 sub_capture: dq 0

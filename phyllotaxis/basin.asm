@@ -17,4 +17,5 @@ section .text
 %include "usb_ehci.asm"                ; the older controllers, the same layer
 %include "usb_uhci.asm"                ; their companions: keyboards and mice
 %include "usb_cdc.asm"                 ; a network device by its class (CDC Ethernet)
+%include "zen_rest.asm"                ; the waiting loops rest until something rings
 %endif
