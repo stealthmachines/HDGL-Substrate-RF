@@ -45,8 +45,9 @@ GX_TLB      equ 0x0E7F0000               ; 16 KB: pages it walked to lately (2 Ã
                                          ;   key, host page), reads and writes apart
 ;!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 ; SECURITY WEAKNESS (bench only): GX_CRUMB keeps where the face was, in RAM a
-; reset does not clear, and the main hatch can read it. Remove it, or narrow
-; it to the user-only eye, before any release. (Josef, 24 Dec, list item 11)
+; reset does not clear. (Josef, 24 Dec, list item 11: remove or apportion
+; before release.) Now only in a bench build (-DBENCH_CRUMBS); every other
+; build writes none, and the main hatch refuses that range in any build.
 ;!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 GX_MS       equ 20                       ; a slice's most machine time, ms (castle law)
 GX_CRUMB    equ 0x36F80000               ; 256 Ã— (RIP, steps), kept through a reset
@@ -219,7 +220,8 @@ gx_step:
     je   .o2
     mov  byte [rel gx_evnow], 0
     call gx_events
-.o2:test r15d, 63                        ; SECURITY WEAKNESS, see GX_CRUMB: where it
+%ifdef BENCH_CRUMBS
+    test r15d, 63                        ; SECURITY WEAKNESS, see GX_CRUMB: where it
     jnz  .o2c                            ;   was every 64 steps (read after a hang)
     push rax
     push rcx
@@ -233,6 +235,8 @@ gx_step:
     inc  dword [GX_CRUMB]
     pop  rcx
     pop  rax
+%endif
+.o2:
 .o2c:mov [rel gx_r12s], r12
     mov  [rel gx_r15s], r15d
     call gx_one

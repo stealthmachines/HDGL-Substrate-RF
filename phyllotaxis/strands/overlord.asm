@@ -1277,6 +1277,10 @@ ov_noeye:                                ; ebx = address, ecx = bytes → CF if 
     mov  edx, OV_EYEN + 8                ;   face's RAM, `wifi`'s own, the line
     call .in                             ;   being typed
     jc   .y
+    mov  eax, 0x36F80000                 ; GX_CRUMB: where a face was, kept
+    mov  edx, 0x1010                     ;   through a reset: never this hatch's
+    call .in
+    jc   .y
     cmp  byte [rel ld_on], 0
     je   .n
     mov  eax, TF_GRAM
