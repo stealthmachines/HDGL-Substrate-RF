@@ -568,9 +568,9 @@ zd_bnz:     resd 1
 zd_blo:     resd 1
 zd_blen:    resd 1
 zd_pktlen:  resd 1
-zd_predb:   resb ZD_BLOCK
-zd_res:     resb ZD_BLOCK
-zd_bres:    resb ZD_BLOCK
-zd_out:     resb ZD_BLOCK
-zd_pkt:     resb ZD_BLOCK + 8
+HIRES zd_predb, ZD_BLOCK                 ; (high bss: low memory is full)
+HIRES zd_res, ZD_BLOCK
+HIRES zd_bres, ZD_BLOCK
+HIRES zd_out, ZD_BLOCK
+HIRES zd_pkt, ZD_BLOCK + 8
 section .text

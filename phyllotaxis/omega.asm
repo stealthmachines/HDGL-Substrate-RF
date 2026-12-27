@@ -1593,6 +1593,7 @@ hp_hw:       db "hardware: all of it one lattice",10
              db "  usb [watch]              keyboards, mice, the stick",10
              db "  usb ehci                 the stick on an older EHCI, served here",10
              db "  usb uhci                 keyboards and mice on an older UHCI, read here",10
+             db "  usb net [ip [ours]]       a phone or USB Ethernet by its class (CDC): MAC, ARP, frames in",10
              db "  cores                    every core more steps of the one Omega",10
              db "  info | dna               cpu/mem/pci and mode | the hardware genome",10
              db "  nic | uart               router NICs | serial ports",10
@@ -1686,8 +1687,12 @@ inner_outn:       resd 1
 ln_code:          resd 1
 ln_buf:           resb 72
 %endif
+%ifdef HDGL_METAL
+%assign HI_NEXT (HI_NEXT + 63) & ~63    ; (high bss, 64-aligned: low memory is full)
+%else
                   alignb 64
-cell_a:           resq CELL_WORDS
+%endif
+HIRES cell_a, CELL_WORDS * 8
 %ifdef HDGL_METAL
 %assign HI_NEXT (HI_NEXT + 63) & ~63    ; (high bss, 64-aligned: low memory is full)
 %endif

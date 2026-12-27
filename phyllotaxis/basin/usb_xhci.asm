@@ -451,6 +451,8 @@ xh_poll:
     and  edx, 31                         ; dci
     cmp  edx, 1
     je   .keep                           ; control endpoint: enumeration's
+    call cd_event                        ; the network device's bulk pipes
+    jc   .done1
     xor  ebx, ebx
 .fd:cmp  ebx, [rel xh_ndev]
     jae  .done0
@@ -483,7 +485,17 @@ xh_poll:
     mov  eax, 1
     jmp  .x
 .none:
-    xor  eax, eax
+    inc  byte [rel xh_erdp_n]            ; now and then, while idle: the event
+    test byte [rel xh_erdp_n], 15        ;   pointer put back where this OS
+    jnz  .z                              ;   reads (a firmware's own USB code,
+    mov  eax, [rel xh_evt_i]             ;   run during a BIOS call, writes its
+    shl  eax, 4                          ;   own there; the controller would
+    add  eax, XH_EVT                     ;   think the ring full and drop
+    or   eax, 8                          ;   every event after)
+    mov  rbx, [rel xh_rt]
+    HWST 32, [rbx + 0x38], eax
+    HWST 32, [rbx + 0x3C], 0
+.z: xor  eax, eax
 .x: pop  rdi
     pop  rsi
     pop  rdx
@@ -779,6 +791,8 @@ xh_port:
     cmp  eax, 13
     jne  .fail
 .dd:
+    mov  al, [XH_DESC + 17]              ; its configurations (CDC: any one)
+    mov  [rel cd_ncfg], al
     ; configuration descriptor (first 255 bytes)
     mov  rax, 0x00FF000002000680
     call xh_ctl
@@ -905,6 +919,9 @@ xh_port:
     mov  rax, rsi
     jmp  .say
 .other:
+    call cd_try                          ; a network device by its class?
+    test eax, eax
+    jnz  .no
     lea  rsi, [rel xh_m_other]
     jmp  .sayp
 .fail:
@@ -2577,7 +2594,14 @@ usb_cmd:                                 ; rsi = "usb [watch [s]]"
     jne  .xx
     call uh_take
     jmp  .x
-.xx:call usb_on
+.xx:cmp  word [rbx], 'ne'               ; `usb net`: the CDC Ethernet device
+    jne  .xo
+    cmp  byte [rbx + 2], 't'
+    jne  .xo
+    add  rbx, 3
+    call cd_cmd
+    jmp  .x
+.xo:call usb_on
     cmp  dword [rbx], 'watc'
     jne  .x
     add  rbx, 5
@@ -2659,6 +2683,7 @@ xh_ctx:     resd 1
 xh_nsp:     resd 1
 xh_cmd_i:   resd 1
 xh_evt_i:   resd 1
+xh_erdp_n:  resb 1
 xh_ndev:    resd 1
 xh_mps:     resd 1
 ps2_n:      resb 1
