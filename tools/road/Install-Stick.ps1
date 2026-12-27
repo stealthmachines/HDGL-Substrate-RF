@@ -2,33 +2,47 @@
 #
 #   irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-p/tools/road/Install-Stick.ps1 | iex
 #
-# It fetches this version's build (build/gate9r-p.zip) and the TempleOS V5.03 ISO
-# (release/TempleOS-V5.03.ISO.zip) from this same branch, checks both against the
-# SHA-256 written below, unpacks them into Downloads\rfos-stick-gate9r-p and runs
-# Burn-Stick.ps1 there. Burn-Stick asks for administrator rights, lists the USB
+# Everything is fetched by default; to choose, give the names after it:
+#
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-p/tools/road/Install-Stick.ps1))) -Skip wifi,wifi-aux
+#   ... -Only exe,templeos      ... -Yes (no questions)
+#
+# It fetches this version's library list (release/LIBRARY.txt) and its build
+# (build/gate9r-p.zip) from this same branch, checks the build against the
+# SHA-256 in the list, unpacks it into Downloads\rfos-stick-gate9r-p and runs
+# Burn-Stick.ps1 there. Burn-Stick lists what can go onto the stick, all
+# ticked (the programs, TempleOS, the wifi pack, every ISO in the library);
+# what you leave ticked and is not in the folder yet it fetches and checks,
+# so running this again brings the folder from any state to the one chosen.
+# Burn-Stick asks for administrator rights, lists the USB
 # sticks and asks which one: everything on that stick is replaced.
 # Your stick gets a key of its own, new and private (a copy goes to Documents\rfOS key).
 # It is never an admin key: the ark's admin is the one built into this rfOS.
 # No third-party code: Windows' own PowerShell only.
 # (c) ZCHG.org: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
+param([string[]]$Skip, [string[]]$Only, [switch]$Yes)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 $base = 'https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-p'
-$want = @{
-    'build/gate9r-p.zip'             = 'bf1845be315626116a5cceb140fd672697a8357fd9690e5441311eff470a3fcf'
-    'release/TempleOS-V5.03.ISO.zip' = '3bd8e0ba743c10a7d299f6a24f8cd687b887f5ef6be04aecbd246e3c89b5373a'
-}
 $dir = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\rfos-stick-gate9r-p'
 New-Item -ItemType Directory -Force $dir | Out-Null
-foreach ($f in $want.Keys) {
-    $out = Join-Path $dir (Split-Path $f -Leaf)
-    "Fetching $f"
-    Invoke-WebRequest -UseBasicParsing -Uri "$base/$f" -OutFile $out
+"Fetching release/LIBRARY.txt"
+Invoke-WebRequest -UseBasicParsing -Uri "$base/release/LIBRARY.txt" -OutFile (Join-Path $dir 'LIBRARY.txt')
+$b = Get-Content -LiteralPath (Join-Path $dir 'LIBRARY.txt') | Where-Object { $_ -match '^build\s' } | Select-Object -First 1
+$f = $b.Trim() -split '\s+'
+if (-not (Test-Path -LiteralPath (Join-Path $dir 'Burn-Stick.ps1')) -or -not @(Get-ChildItem -LiteralPath $dir -Filter '*_full.img')) {
+    $out = Join-Path $dir (Split-Path $f[1] -Leaf)
+    "Fetching $($f[1])"
+    Invoke-WebRequest -UseBasicParsing -Uri "$base/$($f[1])" -OutFile $out
     $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $out).Hash.ToLower()
-    if ($got -ne $want[$f]) { throw "$f is not this version's file (SHA-256 $got). Nothing was written to any stick." }
+    if ($got -ne $f[2]) { throw "$($f[1]) is not this version's file (SHA-256 $got). Nothing was written to any stick." }
     Expand-Archive -LiteralPath $out -DestinationPath $dir -Force
     Remove-Item -LiteralPath $out
 }
 "Checked and unpacked in $dir"
-& powershell -NoProfile -ExecutionPolicy Bypass -File (Join-Path $dir 'Burn-Stick.ps1')
+$a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $dir 'Burn-Stick.ps1'))
+if ($Skip) { $a += @('-Skip', ($Skip -join ',')) }
+if ($Only) { $a += @('-Only', ($Only -join ',')) }
+if ($Yes) { $a += '-Yes' }
+& powershell @a
