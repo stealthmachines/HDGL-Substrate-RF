@@ -453,10 +453,10 @@ uh_look:
 ; device i at UH_ITD + i·64 + k·16, its report at UH_REP + i·256 + k·64.
 ; Record +13: the next one to look at (they finish in order), +6: the toggle
 ; the next one armed gets.
-UH_NQ       equ 1                        ; (4 lost every key in QEMU, whose UHCI
-                                         ;   hands queued IN descriptors to the
-                                         ;   keyboard ahead of time; 1 until a
-                                         ;   real ICH10 says more is safe)
+UH_NQ       equ 4                        ; (a qword read of +8 once made QEMU lose
+                                         ;   every key with a queue; fixed, and
+                                         ;   1, 2 and 4 all type in QEMU; the
+                                         ;   X58 to confirm)
 
 ; uh_td: rsi = device, ecx = k → rdi = its descriptor, eax = its report
 uh_td:
@@ -598,7 +598,7 @@ uh_poll:
     lea  ecx, [rdi + 4]
     mov  [rax], ecx
     mfence
-    mov  rax, [rsi + 8]                  ; the controller at the end of the
+    mov  eax, [rsi + 8]                  ; the controller at the end of the
     test dword [rax + 4], 1              ;   queue already: start it here
     jz   .nx
     mov  [rax + 4], edi
