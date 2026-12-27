@@ -7,9 +7,9 @@
 ;   send <name>  (in the wormhole) a rider on this stick into my own drop at
 ;                the ark, 64 bytes a frame, each answered before the next. It
 ;                is seen by no one else's wormhole, as the admin's `claude`
-;                lines are; dls there lists it. It is kept by the key on the
-;                stick (LBA WM_KEYLBA): with none, the session's key, gone at
-;                quit
+;                lines are; dls there lists it. It lasts the session: each session has a
+;                fresh key (Josef 12-27), only the admin's is kept from the
+;                stick (LBA WM_KEYLBA); gone at quit
 ;   fetch <name> (in the wormhole) a file of my own drop onto this stick as a
 ;                rider past all the others, and its line in the rider list;
 ;                fetch ark/<name>: of the ark's drop, the same for every
@@ -1659,12 +1659,26 @@ wm_keys:
     mov  ax, [rel w_sec + 76]
     mov  [rel w_rport], ax
 .own:
+    lea  rdi, [rel w_E]                  ; Josef 12-27: a fresh key each session,
+    lea  rsi, [rel w_e]                  ;   so no stick is followed from one to
+    lea  rdx, [rel nine]                 ;   the next; only the admin's key is
+    call wm_x25519                       ;   kept, the world's one known name
+    lea  rsi, [rel w_E]
+    lea  rdi, [rel adm_pub]
+    mov  ecx, 32
+    repe cmpsb
+    jne  .fresh
     lea  rsi, [rel m_key]
     call sub_puts
     jmp  .k
 .none:                                   ; none: one for this session
     lea  rsi, [rel m_nokey]
     call sub_puts
+    jmp  .mk
+.fresh:
+    lea  rsi, [rel m_fresh]
+    call sub_puts
+.mk:
     lea  rdi, [rel w_rnd]
     mov  ecx, 64
 .r: call hw_rdtsc
@@ -2953,6 +2967,7 @@ m_notyet:  db "[wormhole] the lent adapter is not online yet: `wifi` first",10,0
 m_nogw:    db "[wormhole] the network gave an address but its way out doesn't answer",10,0
 m_key:     db "[wormhole] a key on the stick: yours",10,0
 m_nokey:   db "[wormhole] no admin key on this stick: from outside home the relay will not answer",10,0
+m_fresh:   db "[wormhole] a key for this session only: nothing on the stick names you to the ark",10,0
 m_open:    db "[wormhole] asking the ark. You are visitor ",0
 m_open2:   db ". Type a line: look, n, s, e, w, claude <words> ... quit to leave.",10,0
 m_through: db 13,"[wormhole] the relay answers: rfOS is online",10,0
