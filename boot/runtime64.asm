@@ -322,6 +322,9 @@ runtime_entry:
 ; ── COM send (64-bit, dynamic port) ──────────────────────────────────────
 .com_base   dq 0x3F8
 .com1_send:
+    call .com1_raw
+    jmp  .vga_putc               ; the same character on the screen
+.com1_raw:                      ; the serial line only
     push rdx
     push rax
     cmp  al, 0x0B                ; a fold for the screen only (a whole word to
@@ -342,7 +345,7 @@ runtime_entry:
 .cs_done:
     pop  rax
     pop  rdx
-    jmp  .vga_putc               ; the same character on the screen
+    ret
 
 .com1_str:                      ; words kept whole at the screen's edge
     push rax
@@ -671,8 +674,11 @@ runtime_entry:
     je   .vg_lf
     cmp  al, 8
     je   .vg_bs
+    cmp  al, 7                   ; a secret's letter: the font's own dot
+    je   .vg_pc
     cmp  al, 32
     jb   .vg_x
+.vg_pc:
     movzx ecx, byte [.vga_row]
     imul ecx, ecx, 80
     movzx edx, byte [.vga_col]
@@ -1287,8 +1293,11 @@ runtime_entry:
     je   .sh_bs
     cmp  rcx, 1023               ; a line holds 1023 characters (a long one to
     jge  .sh_read                ;   claude goes in several frames)
-    call .com1_send
     mov  byte [rdi], al
+    call .sh_dot                 ; a secret: a dot for each letter
+    jc   .sh_typed
+    call .com1_send
+.sh_typed:
     inc  rdi
     inc  rcx
     jmp  .sh_read
@@ -1357,7 +1366,10 @@ runtime_entry:
     test rcx, rcx
     jz   .sh_f12d
     mov  al, [rsi]
+    call .sh_dot
+    jc   .sh_f12n
     call .com1_send
+.sh_f12n:
     inc  rsi
     dec  rcx
     jmp  .sh_f12l
@@ -1370,12 +1382,16 @@ runtime_entry:
 .sh_vlive_s db 'view live',0
 .sh_vp     dq 0
 .sh_up:
+    call .sh_hid                 ; a secret is never mixed with what is
+    jc   .sh_read                ;   remembered, either way
     mov  rax, [.hist_pos]
     cmp  rax, [.hist_n]
     jae  .sh_read
     inc  qword [.hist_pos]
     jmp  .sh_hload
 .sh_down:
+    call .sh_hid
+    jc   .sh_read
     cmp  qword [.hist_pos], 0
     je   .sh_read
     dec  qword [.hist_pos]
@@ -1413,6 +1429,17 @@ runtime_entry:
     jmp  .sh_read
 .sh_got:
     mov  byte [rdi], 0
+    call .sh_hid               ; a secret: never remembered, never read by
+    jnc  .sh_keep              ;   rfOS's own commands; its face takes it,
+    mov  al, 13                ;   then it is wiped
+    call .com1_send
+    mov  al, 10
+    call .com1_send
+    mov  rsi, .sh_buf
+    call [SUB_BASE+16]
+    call .sh_wipe
+    jmp  .sh_loop
+.sh_keep:
     call .hist_add
     mov  al, 13
     call .com1_send
@@ -1558,6 +1585,11 @@ runtime_entry:
     jne  .sub_boot_none
     mov  qword [SUB_BASE+24], .com1_send
     mov  qword [SUB_BASE+64], .sh_cmd_sql   ; the payload may reach the SQL store
+    mov  rax, 'SECRETS1'                    ; a payload that hides secrets: where
+    cmp  [SUB_BASE+96], rax                 ;   the line being typed sits (its
+    jne  .sub_boot_go                       ;   hatch never reads it while one is)
+    mov  qword [SUB_BASE+112], .sh_buf
+.sub_boot_go:
     call [SUB_BASE+8]
     ret
 .sub_boot_none:
@@ -4786,6 +4818,47 @@ HIST_N    equ 16
     pop  rdx
     pop  rcx
     pop  rbx
+    pop  rax
+    ret
+
+.sh_hid:                        ; CF = 1: the payload asked for a secret
+    push rax                    ;   (a wifi key): the next line typed is one
+    call .sub_present
+    jne  .shh_n
+    mov  rax, 'SECRETS1'
+    cmp  [SUB_BASE+96], rax
+    jne  .shh_n
+    cmp  qword [SUB_BASE+104], 0
+    je   .shh_n
+    pop  rax
+    stc
+    ret
+.shh_n:
+    pop  rax
+    clc
+    ret
+.sh_dot:                        ; al typed: CF = 1 if a dot went out for it
+    call .sh_hid                ;   (the screen: the font's dot; the serial
+    jnc  .shd_x                 ;   line: '*'), al kept
+    push rax
+    mov  al, '*'
+    call .com1_raw
+    mov  al, 7
+    call .vga_putc
+    pop  rax
+    stc
+.shd_x:
+    ret
+.sh_wipe:                       ; the typed line gone from memory
+    push rax
+    push rcx
+    push rdi
+    mov  rdi, .sh_buf
+    mov  ecx, 1024
+    xor  eax, eax
+    rep  stosb
+    pop  rdi
+    pop  rcx
     pop  rax
     ret
 

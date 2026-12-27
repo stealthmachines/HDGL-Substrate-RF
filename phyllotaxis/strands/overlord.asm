@@ -1243,22 +1243,50 @@ ov_readblk:
 OV_EYEN     equ 65536
 HIRES ov_eye, OV_EYEN + 8                ; +0 bytes so far, +4 open, +8 the ring
 ov_noeye:                                ; ebx = address, ecx = bytes → CF if it
-    push rax                             ;   touches the eye
-    push rdx
-    lea  rax, [rel ov_eye]
-    mov  edx, ebx
-    add  edx, ecx
-    cmp  edx, eax
-    jbe  .n
-    add  eax, OV_EYEN + 8
-    cmp  ebx, eax
-    jae  .n
-    pop  rdx
+    push rax                             ;   touches the eye, or, while a network
+    push rdx                             ;   adapter is lent to a face (`wifi`),
+    lea  rax, [rel ov_eye]               ;   what holds its network's key: the
+    mov  edx, OV_EYEN + 8                ;   face's RAM, `wifi`'s own, the line
+    call .in                             ;   being typed
+    jc   .y
+    cmp  byte [rel ld_on], 0
+    je   .n
+    mov  eax, TF_GRAM
+    mov  edx, GX_RAM
+    call .in
+    jc   .y
+    mov  eax, LD_BASE
+    mov  edx, 0x0E7F0000 - LD_BASE
+    call .in
+    jc   .y
+    mov  rax, [rel sub_shbuf]
+    test rax, rax
+    jz   .n
+    mov  edx, 1024
+    call .in
+    jc   .y
+.n: pop  rdx
+    pop  rax
+    clc
+    ret
+.y: pop  rdx
     pop  rax
     stc
     ret
-.n: pop  rdx
-    pop  rax
+.in:                                     ; [ebx, ebx + ecx) meets [eax, eax + edx)?
+    push rdx
+    add  edx, eax
+    push rbx
+    add  ebx, ecx
+    cmp  ebx, eax                        ; ends at or before it: no
+    pop  rbx
+    jbe  .o
+    cmp  ebx, edx                        ; starts at or after its end: no
+    jae  .o
+    pop  rdx
+    stc
+    ret
+.o: pop  rdx
     clc
     ret
 ov_eye_frame:

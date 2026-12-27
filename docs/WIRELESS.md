@@ -18,13 +18,13 @@ fact is given where it is used. Part 12 says what is proven and what is not.
 2. `wifi` starts. The first question takes a while: a Linux has to start.
 3. Pick a network by its number. Enter listens again. For a hidden network,
    type its name.
-4. Type its key. It shows as you type and is kept only in memory.
+4. Type its key. A dot shows for each letter. See part 15 for where it goes.
 5. When it says "online", the rfOS prompt is back. `wormhole` opens the ark's
-   terminal, `quit` leaves it.
+   terminal, `quit` or `exit` leaves it.
 
     wifi wired       the same for a cable, if rfOS has no words for that card
     wifi off         gives the adapter back and ends the Linux
-    quit             at the wifi> prompt: stops it
+    quit, exit       at the wifi> prompt: stops it
 
 Each session uses a random hardware address, and no computer name is sent.
 A phone hotspot is the easiest first network: it has no login page.
@@ -152,8 +152,19 @@ that up. The stick has Linux's drivers for these families:
     Broadcom   brcmsmac brcmfmac           b43 chips lack their firmware here
     Wired      Intel e1000 e1000e, Realtek r8169 8139
 
-Not covered: USB adapters, WPA3-only networks, company logins (EAP), WEP,
-login pages, IPv6, adapters whose window sits above 4 GB.
+A USB adapter (a dongle) works on Intel chipsets of the 7, 8 and 9 series
+(H81 among them) when rfOS runs its own xHCI (`usb`). With no wireless card
+on PCI, `wifi` moves every USB device that is not rfOS's own keyboard, mouse
+or stick over to an EHCI controller, and lends that controller whole. Ports
+0-7 go to the EHCI at 00:1D.0, 8-13 to the one at 00:1A.0. rfOS's own
+devices stay on the xHCI; `wifi off` puts the ports back. Plug the dongle
+into a port of its own, not into a hub that also holds the stick. The USB
+drivers come from Alpine (part 16). First one: TP-Link Archer T3U Plus
+(RTL8822BU, USB 2357:0138, rtw88_8822bu). It runs at USB 2 speed there.
+
+Not covered: USB adapters on other chipsets (the X58's ICH10, AMD), WPA3-only
+networks, company logins (EAP), WEP, login pages, IPv6, adapters whose
+window sits above 4 GB.
 
 ## 7 How it works
 
@@ -236,8 +247,8 @@ stick over. rfOS's own code does not change.
 6. In rfOS, `wifi hw` should now name the driver.
 
 If the machine has no other way online at all: a phone sharing its connection
-over USB does not help yet, since USB adapters are not covered. A cable in a
-wired port does: `wifi wired`.
+over USB goes the way of a USB adapter (part 6) when its driver is in the
+pack (rndis_host, cdc_ether). A cable in a wired port works too: `wifi wired`.
 
 ## 10 Formats: the stick and the pack
 
@@ -262,7 +273,8 @@ The pack's first sector:
     32      4     driver table: first sector, counted the same way
     36      4     driver table, rows
     64      320   kernel command line, ends in a zero byte
-    384     12x10 per maker: PCI vendor, first sector, bytes
+    384     12x10 per maker: PCI vendor, first sector, bytes. Maker 0C03
+                  holds the firmware of every USB adapter
 
 The kernel starts at the pack's second sector, then the file system, then each
 maker's firmware (only the lent adapter's maker is read), this guide and the
@@ -286,6 +298,7 @@ The line between rfOS and the face, 32-bit port accesses:
     kind   from    content
     T      face    text for the screen
     S      face    one byte: 1 online, 0 not
+    H      face    no bytes: the next line typed is a secret (part 15)
     K      rfOS    a line the user typed
     U      both    a datagram; from rfOS, IPv4 address (4) and port (2, network
                    order) come first
@@ -354,3 +367,35 @@ The pack also holds others' work under their own licences: Linux 6.12.63 and
 BusyBox (GPL-2.0), wpa_supplicant (BSD), and the makers' firmware (each with
 its licence beside it). Whoever passes the image on also owes the GPL parts'
 source: the versions above, tools/adapter-pack/ and its face.config.
+
+## 15 The network's key: who can see it
+
+The face asks for it with an H frame. Then, for that one line:
+
+    the screen       a dot for each letter; the serial line gets '*'
+    history          not kept; the arrows recall nothing into or out of it
+    rfOS's commands  none reads it: it goes to the face and to nothing else
+    rfOS's copies    the typed line is wiped when the face has it, and so is
+                     its frame, the moment the face reads it
+    the hatch        while an adapter is lent, `overlord` refuses to read or
+                     write the face's RAM, `wifi`'s own memory and the line
+                     being typed. Its answer there is zeros
+    `wifi off`       wipes the face's RAM, where the key was, before the hatch
+                     may read it again
+
+The face itself must keep the key: it needs it to join again when the
+network goes away. It lives there in wpa_supplicant's memory and nowhere
+else. It is never written to the stick.
+
+What this does not stop: someone at this keyboard watching your fingers, a
+key logger between the keyboard and the machine, or the network's own
+router, which knows its key.
+
+## 16 Drivers from Alpine, for USB
+
+USB adapters need Linux's USB host drivers and each maker's driver and
+firmware. They are strip-mined from a larger Alpine ISO the way
+tools/adapter-pack/alpinelite.sh strip-mines the light one: the driver files
+of the listed kinds and what they lean on, with their firmware, and nothing
+else of Alpine. A driver file loads only into the kernel it was built for.
+As of 27 December 2026 this part waits on choosing that ISO and kernel.

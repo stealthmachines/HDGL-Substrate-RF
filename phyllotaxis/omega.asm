@@ -106,6 +106,12 @@ sub_gate:    dq 0                       ; +80 nonzero: the runtime's port touche
                                         ;     here (the hardware gate), set after the census
 sub_auxsink: dq 0                       ; +88 nonzero: a byte from the keyboard controller's
                                         ;     second port (any PS/2 mouse or pad) → here
+    db 'SECRETS1'                       ; +96 this payload hides secrets:
+sub_hide:    dq 0                       ; +104 nonzero: the next line typed is a secret
+                                        ;     (a wifi key): dots on the screen, never
+                                        ;     remembered, wiped once its face has it
+sub_shbuf:   dq 0                       ; +112 runtime writes where its typed line sits:
+                                        ;     the hatch never reads it while a face is lent
 %else
 section .data
 sub_capture: dq 0
@@ -941,6 +947,8 @@ sub_dispatch:
 .free:
 %ifdef HDGL_METAL
 %ifndef NO_OVERLORD
+    cmp  qword [rel sub_hide], 0         ; a secret the wifi face asked for: to
+    jne  .ldl                            ;   it, and to nothing else
     cmp  byte [rel wm_on], 0             ; the ark's terminal: every line to it
     je   .nwm                            ;   (but F12's `view`)
     lea  rdi, [rel c_view]
@@ -957,6 +965,7 @@ sub_dispatch:
     call sub_word
     test eax, eax
     jnz  .nld
+.ldl:
     call [LD_BASE + LD_LINE]
     mov  eax, 1
     jmp  .done

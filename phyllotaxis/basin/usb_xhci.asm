@@ -47,7 +47,8 @@ XH_SMAX     equ 64                       ; sectors per transfer
 XH_SPP      equ XH_BASE + 0x100000       ; scratchpad pages
 XH_MAXDEV   equ 8
 XH_DEVSZ    equ 32                       ; per device: +0 slot, +1 kind (1 kbd 2 mouse),
-                                         ; +2 dci, +3 cycle, +4 enq, +8 mps, +16 prev report
+                                         ; +2 dci, +3 cycle, +4 enq, +8 mps, +16 prev report,
+                                         ; +30 root port (from 0), +31 index
 
 section .text
 
@@ -697,6 +698,7 @@ xh_port:
     rep  stosq
     pop  rcx
     mov  [rsi + 31], cl                  ; index
+    mov  [rsi + 30], r12b                ; its root port (`wifi` leaves these alone)
     mov  byte [rsi + 3], 1               ; interrupt ring cycle
     ; enable slot
     xor  eax, eax
