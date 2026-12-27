@@ -4,6 +4,36 @@ One bare-metal x86-64 image built from the HDGL repos: the Router64 boot
 chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
 layers as one flat payload. Built with `nasm` and `ld` only.
 
+## Start here: your own rfOS stick
+
+You need a Windows PC and a USB stick of 16 GB or more. **Everything on the
+stick is erased.**
+
+1. Plug in the stick.
+2. Open PowerShell, paste this line and press Enter:
+
+   ```powershell
+   irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-k/tools/road/Install-Stick.ps1 | iex
+   ```
+
+3. Click **Yes** when Windows asks. Type your stick's number from the list.
+4. Wait for **"The stick is ready"**. If Windows offers to format anything, click **Cancel**.
+
+**Using it:** the stick shows up as a drive called **RFOS**. Double-click
+`rfos-self.exe` on it to start rfOS in a window. **F5** opens the ark. Copy ISOs
+into the `ISOs` folder and files into `Files`. You can also start a computer
+from the stick (legacy BIOS boot).
+
+**Your key:** the stick gets a key of its own, made new for you. A copy is kept
+in `Documents\rfOS key`. Keep it private, because whoever holds it is you in the
+ark. To make the stick again with the same key, run `Burn-Stick.ps1 -Key <that file>`.
+
+**Yours is yours:** your key is never an admin key. The ark's admin
+(ZCHG.org's key, built in) reaches only the shared ark. Your own instance on
+your own computer is your castle.
+
+What the one line does, and the files it fetches: [build/README.md](build/README.md).
+
 > **SECURITY WEAKNESS in this build: crumbs in RAM that survive a reset.** The stepper
 > writes the face's place and step count into RAM a reset keeps (`GX_CRUMB`, 0x36F80000),
 > and the hatch can read it. It is a bench aid, to be removed or narrowed to the user-only
