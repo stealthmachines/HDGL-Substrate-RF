@@ -93,6 +93,67 @@ eh_take:
     pop  rbx
     ret
 
+; eh_hsdev: is the firmware serving a high-speed device on an EHCI port now
+; (a port connected, enabled, owned by the EHCI) → eax = 1. Ports with a
+; full- or low-speed device still on the EHCI side go to the companion
+; (that is where `usb uhci` reads keyboards); the enabled ones are untouched
+eh_hsdev:
+    push rbx
+    mov  byte [rel eh_hsseen], 0
+    push rcx
+    push rdx
+    push r12
+    push r13
+    xor  r12d, r12d
+.c: mov  eax, 0x0C0320
+    mov  ecx, 8
+    mov  edx, r12d
+    call hw_find
+    cmp  eax, -1
+    je   .no
+    lea  r12d, [rax + 0x100]
+    mov  ecx, 0x10
+    call pci_rd32
+    and  eax, ~0xFF
+    jz   .c
+    mov  r13d, eax
+    mov  rax, r13
+    call au_map_mmio
+    HWLDZX 8, eax, [r13]                 ; CAPLENGTH
+    lea  rbx, [r13 + rax]
+    HWLD 32, eax, [r13 + 4]              ; ports
+    and  eax, 15
+    mov  edx, eax
+    HWLD 32, eax, [rbx + 0x40]           ; CONFIGFLAG: ports routed here
+    test eax, 1
+    jz   .c
+    xor  ecx, ecx
+.p: cmp  ecx, edx
+    jae  .c
+    HWLD 32, eax, [rbx + 0x44 + rcx*4]
+    push rax
+    and  eax, (1 << 13) | 5              ; owner, enabled, connected
+    cmp  eax, 5
+    jne  .fs
+    mov  byte [rel eh_hsseen], 1         ; the firmware's high-speed device
+    jmp  .pn
+.fs:cmp  eax, 1                          ; connected, not enabled, still ours:
+    jne  .pn                             ;   a full- or low-speed device the
+    mov  eax, [rsp]                      ;   firmware left on this side, for
+    and  eax, ~0x2A                      ;   its companion now (as the EHCI
+    or   eax, 1 << 13                    ;   rules say)
+    HWST 32, [rbx + 0x44 + rcx*4], eax
+.pn:pop  rax
+    inc  ecx
+    jmp  .p
+.no:movzx eax, byte [rel eh_hsseen]
+.x: pop  r13
+    pop  r12
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    ret
+
 ; eh_ctl: one controller, eh_bdf: from the firmware, reset, its ports
 eh_ctl:
     push r12
@@ -770,6 +831,7 @@ HIRES eh_mbr, 512
 HIRES eh_mmio, 8
 HIRES eh_op, 8
 HIRES eh_psc, 8
+HIRES eh_hsseen, 1
 HIRES eh_bdf, 4
 HIRES eh_ports, 4
 HIRES eh_tag, 4
