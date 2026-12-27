@@ -845,5 +845,5 @@ rf_rxfec:    resb 1
 rf_hadbad:   resb 1
 rf_txb:      resb RF_MAXB
 rf_rxb:      resb RF_MAXB
-rf_txsym:    resb RF_MAXB*3
+HIRES rf_txsym, RF_MAXB*3                 ; (high bss: low memory is full)
 section .text

@@ -41,6 +41,9 @@ gx_trc      equ GX_AREA + 0xC00          ; 512: its last 64 steps
 gx_tro      equ GX_AREA + 0xE00          ; 64
 gx_wk       equ GX_AREA + 0xE40          ; 64: the last page walk (debug)
 GX_RAM      equ 0x25000000               ; guest physical RAM (TF_GSIZE)
+GX_HIG      equ 0x100000000              ; and more above 4 GB, for a stepped face whose
+GX_HIH      equ 0x58000000               ;   ISO needs it (PBS's installer unpacks 360 MB):
+GX_HISZ     equ 0x28000000               ;   640 MB of the second GB, past the field
 GX_TLB      equ 0x0E7F0000               ; 16 KB: pages it walked to lately (2 × 512:
                                          ;   key, host page), reads and writes apart
 ;!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -571,9 +574,24 @@ gx_pm:
     cmp  byte [rel ld_on], 0
     jne  .l
     cmp  rax, GX_RAM
-    jae  .n
+    jae  .hi
 .a: add  rax, TF_GRAM
     ret                                  ; (no carry: CF = 0)
+.hi:cmp  byte [rel gx_hi], 0             ; its RAM above 4 GB (tf_himap)
+    je   .n
+    push rcx
+    mov  rcx, GX_HIG
+    sub  rax, rcx
+    cmp  rax, GX_HISZ
+    jae  .h1
+    add  rax, GX_HIH
+    pop  rcx
+    clc
+    ret
+.h1:add  rax, rcx
+    pop  rcx
+    stc
+    ret
 .l: cmp  rax, 0x100000
     jb   .a
     cmp  rax, TF_GRAM + 0x100000
