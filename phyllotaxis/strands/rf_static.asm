@@ -972,8 +972,8 @@ st_y:      resd 17
 st_nd:     resd 17
 st_tc:     resd ST_NF
 st_f:      resd ST_NF
-st_tk:     resd ST_NA * ST_NF
-st_tn:     resd ST_NA * ST_NF
+HIRES st_tk, ST_NA * ST_NF * 4          ; (high bss: low memory is full)
+HIRES st_tn, ST_NA * ST_NF * 4
 st_nodes:  resd ST_NA * 17
 st_kid:    resb ST_NA
 st_ready:  resb 1
