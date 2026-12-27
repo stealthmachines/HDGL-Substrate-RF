@@ -31,7 +31,9 @@ New-Item -ItemType Directory -Force $dir | Out-Null
 Invoke-WebRequest -UseBasicParsing -Uri "$base/release/LIBRARY.txt" -OutFile (Join-Path $dir 'LIBRARY.txt')
 $b = Get-Content -LiteralPath (Join-Path $dir 'LIBRARY.txt') | Where-Object { $_ -match '^build\s' } | Select-Object -First 1
 $f = $b.Trim() -split '\s+'
-if (-not (Test-Path -LiteralPath (Join-Path $dir 'Burn-Stick.ps1')) -or -not @(Get-ChildItem -LiteralPath $dir -Filter '*_full.img')) {
+$have = Join-Path $dir 'build.sha'                # the build this folder holds: fetched again when the version's changed
+if (-not (Test-Path -LiteralPath (Join-Path $dir 'Burn-Stick.ps1')) -or -not @(Get-ChildItem -LiteralPath $dir -Filter '*_full.img') -or
+    -not (Test-Path -LiteralPath $have) -or (Get-Content -LiteralPath $have -Raw).Trim() -ne $f[2]) {
     $out = Join-Path $dir (Split-Path $f[1] -Leaf)
     "Fetching $($f[1])"
     Invoke-WebRequest -UseBasicParsing -Uri "$base/$($f[1])" -OutFile $out
@@ -39,6 +41,7 @@ if (-not (Test-Path -LiteralPath (Join-Path $dir 'Burn-Stick.ps1')) -or -not @(G
     if ($got -ne $f[2]) { throw "$($f[1]) is not this version's file (SHA-256 $got). Nothing was written to any stick." }
     Expand-Archive -LiteralPath $out -DestinationPath $dir -Force
     Remove-Item -LiteralPath $out
+    Set-Content -LiteralPath $have -Value $f[2]
 }
 "Checked and unpacked in $dir"
 $a = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-File', (Join-Path $dir 'Burn-Stick.ps1'))
