@@ -6,12 +6,13 @@
 # more, or - (the build: rfOS, Burn-Stick and the programs, unpacked).
 # A path of - is bring your own (over GitHub's 100 MB a file): put that file
 # beside Burn-Stick.ps1 and it is offered; it is never fetched.
+# The wifi pack lands on the drive as ISOs\wifi: rfOS's wifi finds it by that name.
 # A name is also what -Skip / -Only take. The ISO library grows here: a
 # precompiled ISO goes into release/isos and gets a line, nothing else.
 # (c) ZCHG.org: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
 base      https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-k
 build     build/gate9r-k.zip              056ebfbba67c0975fc651dd1a9b64a9bb94d9e7b570d0b0d27ce666c7650626c  -                -     rfOS, Burn-Stick, rfos-self (Windows, Linux, source), ovcli, the Alpine drivers
 templeos  release/TempleOS-V5.03.ISO.zip  3bd8e0ba743c10a7d299f6a24f8cd687b887f5ef6be04aecbd246e3c89b5373a  TempleOS.ISO     ISOs  TempleOS V5.03, the immutable face
-wifi      release/wifi/wifi.pack          c5d14bed49a38584dc102d0272680299d1258fbd214d7a78c8597f0656946b54  wifi.pack        ISOs  the wifi face's core: kernel, 76 drivers, firmware (97 MB)
+wifi      release/wifi/wifi.pack          c5d14bed49a38584dc102d0272680299d1258fbd214d7a78c8597f0656946b54  wifi             ISOs  the wifi face's core: kernel, 76 drivers, firmware (97 MB)
 wifi-aux  release/wifi/wifi-aux.tar.xz    a152971f9d861213a4d8fa30528cae12ead7a868766581af15fc375cf40fa71a  wifi-aux.tar.xz  more  every other adapter's driver and firmware, for later (49 MB)
 pbs       -                               2fb299deac3929253712c9c3dfc9237edbe70af83c8848467616b771a1d5453e  proxmox-backup-server_4.2-1.iso  ISOs  Proxmox Backup Server 4.2-1, bring your own (1.48 GB); pbs.save is made on your own stick
