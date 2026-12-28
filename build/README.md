@@ -14,7 +14,7 @@ this version. Before and after: `boot/runtime64.asm` (dna), `phyllotaxis/manifol
 `tools/road/Install-Stick.ps1`, `tools/road/install-stick.sh`, `README.md`,
 new `release/LIBRARY.txt`, `release/isos/README.md`, `release/wifi/`;
 `build/gate9r-p.zip` rebuilt from them (images, rfos-self for Windows and Linux).
-SHA-256 of `gate9r-p.zip` before: `bf1845be315626116a5cceb140fd672697a8357fd9690e5441311eff470a3fcf`, after: `be543754f0a3a6037622abef3b6dbfba98dfcd7f35bd962e917ba9e67eb27ae2`.
+SHA-256 of `gate9r-p.zip` before: `bf1845be315626116a5cceb140fd672697a8357fd9690e5441311eff470a3fcf`, after: `18b65be8b8701429f816beaa7335ac75e3eac8c3522d5b46a7c9508ccfec4cb6`.
 
 **New in gate9r-p:** rfOS's own USB layer for older machines (the X58's
 ICH10 among them). `usb ehci` takes the EHCI controllers from the firmware
