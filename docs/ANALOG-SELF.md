@@ -101,6 +101,15 @@ imparted.
   and the stepper's share (set by 𝓛ᵢ(z)) drives that timer, so they're the
   surface most sensitive to timing. Film it unobserved, with no hatch
   traffic to that machine and no broadcasts.
+- **Phase, not count (2026-12-28, H81 and Clevo).** On the H81 (gate9r-o,
+  `moire templeos iso pbs self`, GRUB polling INT 16h), Donatello's hatch
+  read_block of the gx state at 0xB11000 lined up with STRONG artifacting
+  from 14:58 to 15:01Z. The eye was closed, and the face sat in tf_fw (port
+  0xE8). On the Clevo (gate9r-t self), Leonardo's 0.5 s B8000 polling made
+  the effect weaker. The same kind of input had opposite effects. That
+  points to where in the face's turn a frame lands (inside a firmware call
+  or mid-step), not how many frames come. Test: on one machine, with Josef
+  filming, send one hatch read timed inside tf_fw and one outside it.
 - **No rest inside this loop.** zen_rest is not reached from the face loop
   in gate9r-t. The face rest tried on 2026-12-27 (branch face-rest-unused,
   7772109) was dropped and is not part of this. Josef's directive is cold
