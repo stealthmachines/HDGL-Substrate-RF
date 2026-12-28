@@ -69,10 +69,29 @@ eh_take:
     je   .end
     lea  r12d, [rax + 0x100]
     mov  [rel eh_bdf], eax
-    call eh_ctl
+    movzx r13d, byte [rel eh_sdisk]
+    call eh_ctl                          ; every EHCI taken, the stick's and the
+    test r13d, r13d                      ;   rest (their ports to the companions),
+    jnz  .c                              ;   so no firmware schedule runs on
     cmp  byte [rel eh_sdisk], 0
     je   .c
+    mov  rax, [rel eh_mmio]              ; the stick's controller, kept
+    mov  [rel eh_smmio], rax
+    mov  rax, [rel eh_op]
+    mov  [rel eh_sop], rax
+    mov  eax, [rel eh_bdf]
+    mov  [rel eh_sbdf], eax
+    jmp  .c
 .end:
+    cmp  byte [rel eh_sdisk], 0
+    je   .end2
+    mov  rax, [rel eh_smmio]
+    mov  [rel eh_mmio], rax
+    mov  rax, [rel eh_sop]
+    mov  [rel eh_op], rax
+    mov  eax, [rel eh_sbdf]
+    mov  [rel eh_bdf], eax
+.end2:
     xor  eax, eax
     cmp  byte [rel eh_sdisk], 0
     je   .x
@@ -237,7 +256,11 @@ eh_ctl:
     dec  r14d
     jnz  .rw
     jmp  .bad
-.rd:HWST 32, [rbx + 8], 0                ; no interrupts: polled
+.rd:cmp  byte [rel eh_sdisk], 0          ; another EHCI, the stick served on
+    jne  .x                              ;   one before: left halted, its ports
+                                         ;   with the companions (reset's own
+                                         ;   CONFIGFLAG 0), no schedule, cold
+    HWST 32, [rbx + 8], 0                ; no interrupts: polled
     HWST 32, [rbx + 0x10], 0             ; CTRLDSSEGMENT: below 4 GB
     mov  rdi, EH_BASE                    ; our RAM clean
     mov  ecx, 0x20000 / 8
@@ -867,6 +890,9 @@ eh_m_nombr: db "[usb] the boot disk's first sector could not be read: EHCI left 
 
 HIRES eh_mbr, 512
 HIRES eh_mmio, 8
+HIRES eh_smmio, 8
+HIRES eh_sop, 8
+HIRES eh_sbdf, 4
 HIRES eh_op, 8
 HIRES eh_psc, 8
 HIRES eh_hsseen, 1
