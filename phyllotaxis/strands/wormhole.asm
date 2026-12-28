@@ -136,12 +136,23 @@ wm_line:
 .q: cmp  byte [rsi + 4], 0               ;   only after quit/exit before)
     je   .bye
     jmp  .send
-.c: cmp  dword [rsi], 'admi'             ; admin <command>: signed for every
+.c: cmp  dword [rsi], 'fab '             ; fab <words>: to the fabric's members
+    jne  .ca                             ;   on this network, sealed with its key
+    add  rsi, 4
+    call wf_say
+    jmp  .x
+.ca:cmp  dword [rsi], 'admi'             ; admin <command>: signed for every
     jne  .na                             ;   instance that holds the ark
     cmp  word [rsi + 4], 'n '
     jne  .na
     add  rsi, 6
-    call wa_admin
+    cmp  dword [rsi], 'fabr'             ; admin fabric: each one its own line,
+    jne  .ad                             ;   the fabric's key sealed to it alone
+    cmp  dword [rsi + 3], 'ric'
+    jne  .ad
+    call wf_admit
+    jmp  .x
+.ad:call wa_admin
     jmp  .x
 .na:cmp  dword [rsi], 'send'             ; send <rider>: into the ark's drop
     jne  .f
@@ -1148,7 +1159,11 @@ wm_poll:
     test ecx, ecx
     jz   .x
     lea  rsi, [rel w_vbuf]
-    call wm_answer
+    cmp  word [rsi], 'FB'                ; the fabric's (arkline's port WF_PORT)
+    jne  .va
+    call wf_rx
+    jmp  .v
+.va:call wm_answer
     jmp  .v
 .w: call ov_rx_take
     test eax, eax
@@ -1237,7 +1252,11 @@ wm_poll:
     cmp  ax, 0x4400                      ; 68: an address's
     je   .dh
     rol  ax, 8
-    cmp  ax, [rel w_port]
+    cmp  ax, WF_PORT                     ; the fabric's, on this network
+    jne  .rl
+    add  rsi, 8
+    jmp  wf_rx
+.rl:cmp  ax, [rel w_port]
     jne  .x
     mov  eax, [rel w_rip]                ; only from the relay
     cmp  [rbx + 26], eax
@@ -2367,7 +2386,14 @@ wm_world:
     jbe  .again
     mov  [rel wa_sec + 40], r13d
     call wa_save
-    mov  rsi, r15                        ; epoch ...
+    mov  rsi, r15
+    cmp  dword [rsi], 'fabr'             ; fabric <key sealed to us> | off
+    jne  .ep
+    cmp  dword [rsi + 3], 'ric '
+    jne  .ep
+    call wf_join
+    jmp  .one
+.ep:mov  rsi, r15                        ; epoch ...
     cmp  dword [rsi], 'epoc'
     jne  .adm
     cmp  byte [rsi + 4], 'h'
@@ -2548,10 +2574,13 @@ wa_admin:
     jne  .go
     lea  rsi, [rel wa_l_ask]             ; "fabric?": every instance answers
     call wm_say
+    mov  eax, 'FBQ'                      ;   (on this network too)
+    lea  rsi, [rel wa_l_ask]
+    call wf_send
     call wm_now
     add  rax, 2500
     mov  r13, rax
-.w: call wm_poll
+.w: call [sub_keysrc]                    ; (the face too, when it carries us)
     call wm_now
     cmp  rax, r13
     jb   .w
@@ -2642,6 +2671,9 @@ wa_admin:
     rep  stosd
     lea  rsi, [rel w_piece]
     call wm_say
+    mov  eax, 'FBA'                      ;   (on this network too)
+    lea  rsi, [rel w_piece]
+    call wf_send
     jmp  .x
 .nokey:
     lea  rsi, [rel wa_m_nokey]
@@ -2655,6 +2687,360 @@ wa_admin:
     pop  r12
     pop  rbx
     ret
+
+; ── the fabric on this network (distributed relay, step 1) ─────────────────
+; Josef 12-27/28: the world's resources come from all participants; the admin
+; approves every member; nothing that leaves names the machine; no VPS doing
+; the lifting. Members of the fabric reach each other here instance to
+; instance: UDP datagrams to everyone on this network, port WF_PORT, from the
+; session's random card address. Each starts with three letters:
+;   FBQ fabric?    the admin asks who holds the ark (answered FBR, sealed to
+;                  the admin's key as on the relay)
+;   FBA adm ...    the admin's signed line (as on the relay)
+;   FBS n c t      a member's words: n 16 random bytes, c the words under
+;                  phimix(F, n), t = phimix(F, n c) 8 bytes; F the fabric's key
+; F is handed by the admin: `admin fabric` sends each instance its own line
+; "fabric <F + phimix(session(X25519(admin, it), FAB1), fabric)>", tagged for
+; it alone; only it can open it (wa_fstream). Without F a member's words are
+; noise and are dropped. Each member passes on, once, every FBS it had not
+; seen (the relay is every member). The owner leaves with `fab off`.
+WF_PORT     equ 4790
+
+; wf_send: eax = three letters, rsi = text (0-ended) → everyone on this network
+wf_send:
+    lea  rdi, [rel wf_buf]
+    stosd
+    dec  rdi
+    lea  rcx, [rel wf_buf + 280]
+.c: lodsb
+    test al, al
+    jz   .e
+    stosb
+    cmp  rdi, rcx
+    jb   .c
+.e: lea  rsi, [rel wf_buf]
+    mov  rcx, rdi
+    sub  rcx, rsi
+wf_out:                                  ; rsi, ecx bytes → everyone
+    cmp  byte [rel w_via], 0
+    je   .w
+    lea  rdi, [rel w_vbuf]               ; over the face: 255.255.255.255:WF_PORT
+    or   eax, -1
+    stosd
+    mov  word [rdi], 0xB612
+    add  rdi, 2
+    add  ecx, 6
+    push rcx
+    sub  ecx, 6
+    rep  movsb
+    pop  rcx
+    lea  rsi, [rel w_vbuf]
+    jmp  [LD_BASE + LD_SEND]
+.w: lea  rdi, [rel wf_all]
+    mov  eax, -1
+    mov  edx, (WF_PORT << 16) | WF_PORT
+    jmp  wm_udp
+.x: ret
+
+; wf_rx: rsi, ecx bytes from someone on this network
+wf_rx:
+    cmp  ecx, 4
+    jb   wf_out.x
+    cmp  ecx, 280
+    ja   wf_out.x
+    mov  eax, [rsi]
+    and  eax, 0xFFFFFF
+    cmp  eax, 'FBS'
+    je   wf_hear
+    push rax
+    lea  rdi, [rel wf_buf]               ; a line: 0-ended
+    add  rsi, 3
+    sub  ecx, 3
+    rep  movsb
+    mov  byte [rdi], 0
+    pop  rax
+    lea  rsi, [rel wf_buf]
+    cmp  eax, 'FBR'                      ; an answer to the admin's ask
+    je   wa_part
+    cmp  eax, 'FBA'
+    je   .a
+    cmp  eax, 'FBQ'
+    jne  wf_out.x
+    call .w                              ; "fabric?" answered as on the relay
+    mov  eax, 'FBR'
+    lea  rsi, [rel wa_out]
+    jmp  wf_send
+.a:
+.w: push r13                             ; no visitor number: none of the boxes
+    xor  r13d, r13d
+    call wm_world
+    pop  r13
+    ret
+
+; wf_join: rsi = the admin's "fabric <hex>" (tag checked) → F kept, or "off"
+wf_join:
+    add  rsi, 7
+    cmp  dword [rsi], 'off'
+    je   .off
+    lea  rdi, [rel wa_C]
+    mov  ecx, 64
+    call wa_unhex
+    lea  rsi, [rel wa_m_bad]
+    jc   sub_puts
+    lea  rdi, [rel wa_S]
+    lea  rsi, [rel wa_sec + 8]
+    lea  rdx, [rel adm_pub]
+    call wm_x25519
+    call wa_fstream
+    lea  rdi, [rel wa_sec + 64]
+    lea  rsi, [rel wa_C]
+    lea  rdx, [rel wa_str]
+    call wa_sub32
+    mov  byte [rel wa_sec + 96], 'F'
+    lea  rsi, [rel wf_m_in]
+    jmp  .s
+.off:
+    lea  rdi, [rel wa_sec + 64]
+    xor  eax, eax
+    mov  ecx, 33
+    rep  stosb
+    lea  rsi, [rel wf_m_out]
+.s: push rsi
+    lea  rdi, [rel wa_str]               ; nothing of it left about
+    xor  eax, eax
+    mov  ecx, 16
+    rep  stosd
+    call wa_save
+    pop  rsi
+    jmp  sub_puts
+
+; wf_admit: `admin fabric`: each instance its own line with F sealed to it
+wf_admit:
+    push rbx
+    push r12
+    cmp  dword [rel wa_nf], 0            ; none known yet: ask first
+    jne  .g
+    lea  rsi, [rel wf_c_ask]
+    call wa_admin
+.g: mov  r12d, [rel wa_nf]
+    test r12d, r12d
+    jz   .x
+    lea  rsi, [rel wa_fab]               ; the list kept aside
+    lea  rdi, [rel w_blk]
+    mov  ecx, 8 * 32
+    rep  movsb
+    xor  ebx, ebx
+.i: mov  eax, WM_KEYLBA
+    mov  ecx, 1
+    lea  rdi, [rel w_sec]
+    call disk_read
+    test eax, eax
+    jnz  .r
+    imul eax, ebx, 32
+    lea  rdx, [rel w_blk + rax]
+    lea  rdi, [rel wa_S]
+    lea  rsi, [rel w_sec + 8]
+    call wm_x25519
+    call wa_fstream
+    lea  rdi, [rel w_sec + 8]            ; F: the admin's, made from the key
+    mov  esi, 32
+    mov  edx, 0x4B424146                 ; "FABK"
+    call zh_session
+    lea  rdi, [rel wa_C]
+    lea  rsi, [zh_key]
+    lea  rdx, [rel wa_str]
+    call wa_add32
+    lea  rdi, [rel wf_buf]
+    mov  rax, 'fabric '
+    stosq
+    dec  rdi
+    lea  rsi, [rel wa_C]
+    mov  ecx, 32
+    call wa_bhex
+    mov  byte [rdi], 0
+    imul eax, ebx, 32                    ; this one alone
+    lea  rsi, [rel w_blk + rax]
+    lea  rdi, [rel wa_fab]
+    mov  ecx, 32
+    rep  movsb
+    mov  dword [rel wa_nf], 1
+    lea  rsi, [rel wf_buf]
+    call wa_admin
+    inc  ebx
+    cmp  ebx, r12d
+    jb   .i
+.r: lea  rsi, [rel w_blk]                ; the list back
+    lea  rdi, [rel wa_fab]
+    mov  ecx, 8 * 32
+    rep  movsb
+    mov  [rel wa_nf], r12d
+    lea  rdi, [rel wa_C]
+    xor  eax, eax
+    mov  ecx, 16
+    rep  stosd
+    lea  rdi, [zh_key]
+    mov  ecx, 8
+    rep  stosd
+    lea  rdi, [rel w_sec]
+    mov  ecx, 128
+    rep  stosd
+.x: pop  r12
+    pop  rbx
+    ret
+
+; wf_seal: rsi = n (16 bytes, then ecx bytes of words or c at rsi + 16),
+; rdi = where c goes → c = words ^ phimix(F, n)  (the same opens it)
+wf_seal:
+    push rsi
+    push rdi
+    push rcx
+    lea  rax, [rel wf_str]
+    mov  [zh_out], rax
+    mov  [zh_olen], rcx
+    mov  rdx, rsi
+    mov  ecx, 16
+    lea  rdi, [rel wa_sec + 64]
+    mov  esi, 32
+    call zh_phimix
+    pop  rcx
+    pop  rdi
+    pop  rsi
+    xor  edx, edx
+.l: mov  al, [rsi + rdx + 16]
+    xor  al, [rel wf_str + rdx]
+    mov  [rdi + rdx], al
+    inc  edx
+    cmp  edx, ecx
+    jb   .l
+    ret
+; wf_tag: rsi = n c (16 + ecx bytes) → rax = t
+wf_tag:
+    lea  rax, [rel wf_t]
+    mov  [zh_out], rax
+    mov  qword [zh_olen], 8
+    mov  rdx, rsi
+    add  ecx, 16
+    lea  rdi, [rel wa_sec + 64]
+    mov  esi, 32
+    call zh_phimix
+    mov  rax, [rel wf_t]
+    ret
+; wf_seen: rax = n's first 8 bytes → CF if seen before, else kept
+wf_seen:
+    lea  rdi, [rel wf_ring]
+    mov  ecx, 16
+    repne scasq
+    je   .y
+    mov  ecx, [rel wf_rn]
+    and  ecx, 15
+    mov  [rel wf_ring + rcx * 8], rax
+    inc  dword [rel wf_rn]
+    clc
+    ret
+.y: stc
+    ret
+
+wf_on:                                   ; → ZF clear if this one has F
+    call wa_init
+    cmp  byte [rel wa_sec + 96], 'F'
+    ret
+
+; wf_say: rsi = words → FBS to everyone
+wf_say:
+    cmp  dword [rsi], 'off'              ; fab off: the owner leaves
+    jne  .s
+    push rsi
+    call wf_on
+    pop  rsi
+    sub  rsi, 7
+    jmp  wf_join
+.s: push rsi
+    call wf_on
+    pop  rsi
+    jne  .no
+    mov  rdx, rsi                        ; the words to wf_buf + 19
+    lea  rdi, [rel wf_buf + 19]
+    xor  ecx, ecx
+.c: mov  al, [rdx + rcx]
+    test al, al
+    jz   .e
+    mov  [rdi + rcx], al
+    inc  ecx
+    cmp  ecx, 200
+    jb   .c
+.e: test ecx, ecx
+    jz   .x
+    push rcx
+    call wa_rand                         ; n
+    lea  rsi, [rel wa_r]
+    lea  rdi, [rel wf_buf + 3]
+    mov  ecx, 16
+    rep  movsb
+    mov  dword [rel wf_buf], 'FBS'
+    pop  rcx
+    push rcx
+    lea  rsi, [rel wf_buf + 3]
+    lea  rdi, [rel wf_buf + 19]
+    call wf_seal
+    pop  rcx
+    push rcx
+    lea  rsi, [rel wf_buf + 3]
+    call wf_tag
+    pop  rcx
+    mov  [rel wf_buf + 19 + rcx], rax
+    mov  rax, [rel wf_buf + 3]
+    push rcx
+    call wf_seen
+    pop  rcx
+    add  ecx, 27
+    lea  rsi, [rel wf_buf]
+    jmp  wf_out
+.no:lea  rsi, [rel wf_m_no]
+    jmp  sub_puts
+.x: ret
+
+; wf_hear: rsi, ecx = an FBS → its words shown, and passed on once
+wf_hear:
+    sub  ecx, 27
+    jbe  .x
+    cmp  ecx, 200
+    ja   .x
+    push rsi
+    push rcx
+    lea  rdi, [rel wf_buf]               ; kept whole (to pass on)
+    add  ecx, 27
+    rep  movsb
+    call wf_on
+    pop  rcx
+    pop  rsi
+    jne  .x
+    push rcx
+    lea  rsi, [rel wf_buf + 3]
+    call wf_tag
+    pop  rcx
+    cmp  rax, [rel wf_buf + 19 + rcx]
+    jne  .x                              ; not the fabric's: noise
+    mov  rax, [rel wf_buf + 3]
+    push rcx
+    call wf_seen
+    pop  rcx
+    jc   .x                              ; heard before
+    push rcx
+    lea  rsi, [rel wf_buf]
+    add  ecx, 27
+    call wf_out                          ; passed on (every member relays)
+    pop  rcx
+    lea  rsi, [rel wf_buf + 3]
+    lea  rdi, [rel wf_txt]
+    call wf_seal
+    mov  byte [rel wf_txt + rcx], 0
+    lea  rsi, [rel wf_m_say]
+    call sub_puts
+    lea  rsi, [rel wf_txt]
+    call sub_puts
+    mov  al, 10
+    jmp  sub_putc
+.x: ret
 
 ; ── X25519 (RFC 7748): numbers mod 2^255 - 19 in four 64-bit limbs ──────────
 ; wm_x25519: rdi = out, rsi = scalar, rdx = point (32 bytes each)
@@ -2995,6 +3381,12 @@ wa_ready:  db 0                         ; this instance's key read (fresh with e
 wa_nf:     dd 0                         ; instances known to the admin's wormhole
 wa_last:   dd 0                         ;   and its last count
 wa_l_ask:  db "fabric?",0
+wf_c_ask:  db "epoch",0
+wf_all:    db 0xFF,0xFF,0xFF,0xFF,0xFF,0xFF
+wf_m_in:   db "[fabric] the admin let this instance in",10,0
+wf_m_out:  db "[fabric] out of the fabric, its key wiped",10,0
+wf_m_no:   db "[fabric] not in the fabric: the admin lets it in",10,0
+wf_m_say:  db "[fab] ",0
 wa_l_fab:  db "fabric"
 wa_m_end:  db "[ark] this ark epoch ends at ",0
 wa_m_now:  db " (unix seconds; now ",0
@@ -3104,4 +3496,10 @@ wa_C:      resb 32
 wa_str:    resb 32
 wa_cbox:   resb WA_CLN * 512
 wa_cline:  resb 512
+wf_buf:    resb 320
+wf_txt:    resb 208
+wf_str:    resb 208
+wf_t:      resq 1
+wf_ring:   resq 16
+wf_rn:     resd 1
 wm_bss_end:

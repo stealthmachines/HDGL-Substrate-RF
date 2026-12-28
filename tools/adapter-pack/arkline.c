@@ -88,9 +88,16 @@ int main(int argc, char **argv)
     close(in[0]); close(out[1]);
     fcntl(in[1], F_SETFL, O_NONBLOCK);
     s = socket(AF_INET, SOCK_DGRAM, 0);
+    /* the fabric's port (strands/wormhole.asm, WF_PORT): everyone on this
+       network hears it, and rfOS sorts what came by its first letters */
+    int fs = socket(AF_INET, SOCK_DGRAM, 0), one = 1;
+    struct sockaddr_in fa = { .sin_family = AF_INET, .sin_port = htons(4790) };
+    setsockopt(fs, SOL_SOCKET, SO_BROADCAST, &one, sizeof one);
+    setsockopt(fs, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    bind(fs, (struct sockaddr *)&fa, sizeof fa);
     for (;;) {
-        struct pollfd f[2] = { { out[0], POLLIN, 0 }, { s, POLLIN, 0 } };
-        poll(f, 2, 20);
+        struct pollfd f[3] = { { out[0], POLLIN, 0 }, { s, POLLIN, 0 }, { fs, POLLIN, 0 } };
+        poll(f, 3, 20);
         if (f[0].revents & POLLIN) {
             ssize_t r = read(out[0], b, 1024);
             if (r > 0) said((char *)b, r);
@@ -103,10 +110,19 @@ int main(int argc, char **argv)
             if (a.sin_addr.s_addr == peer.sin_addr.s_addr && a.sin_port == peer.sin_port)
                 to_rfos('U', b, r);
         }
+        for (int i = 0; i < 16; i++) {
+            ssize_t r = recv(fs, b, 1500, MSG_DONTWAIT);
+            if (r <= 0) break;
+            if (r > 2 && b[0] == 'F' && b[1] == 'B') to_rfos('U', b, r);
+        }
         for (int k; (k = from_rfos(b, &n)); ) {
             if (k == 'K') {
                 b[n++] = '\n';
                 (void)!write(in[1], b, n);
+            } else if (k == 'U' && n > 6 && b[4] == 0x12 && b[5] == 0xB6) {
+                struct sockaddr_in to = { .sin_family = AF_INET, .sin_port = htons(4790) };
+                memcpy(&to.sin_addr, b, 4);
+                sendto(fs, b + 6, n - 6, MSG_DONTWAIT, (struct sockaddr *)&to, sizeof to);
             } else if (k == 'U' && n > 6) {
                 memcpy(&peer.sin_addr, b, 4);
                 memcpy(&peer.sin_port, b + 4, 2);
