@@ -983,9 +983,9 @@ pp_Lamp:       resq 16
 pp_k2amp:      resq 4
 pp_lockK:      resq 4
 pp_lockG:      resq 4
-pp_sum:        resq 32
-pp_cnt:        resq 32
-pp_ds:         resq 32
+HIRES pp_sum, 32 * 8                     ; (high bss: low memory is full)
+HIRES pp_cnt, 32 * 8
+HIRES pp_ds, 32 * 8
 pp_cf2:        resq 1
 pp_dt:         resq 1
 pp_gamma:      resq 1
