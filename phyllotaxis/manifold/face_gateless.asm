@@ -4144,6 +4144,9 @@ gx_ssep:
 gx_i_sysc:
     cmp  byte [rel gx_op2], 0x07
     je   .ret
+    mov  dword [rel gx_nfault], 0        ; a program that calls its kernel moved on:
+                                         ;   the same fault after it (PBS's malloc:
+                                         ;   mmap, touch, munmap, again) is no loop
     mov  ecx, 0xC0000081                 ; STAR
     call tf_msr_slot
     test rsi, rsi
