@@ -2693,7 +2693,7 @@ ps2_rep:    resb 4
 xh_px:      resd 1
 xh_py:      resd 1
 xh_pcell:   resd 1
-xh_dev:     resb XH_DEVSZ * XH_MAXDEV
+; xh_dev: high bss (low memory is full), with xh_mbr
 xh_cn:      resb 1
 xh_lb:      resb 1
 xh_rb:      resb 1
@@ -2741,6 +2741,7 @@ xh_bmps:    resd 1
 xh_tag:     resd 1
 xh_serr:    resd 1
 section .text
+HIRES xh_dev, XH_DEVSZ * XH_MAXDEV
 HIRES xh_mbr, 512                        ; (high bss: low memory is full)
 HIRES xh_sport, 8                        ; the boot disk's root port
 HIRES xh_scnt, 8                         ; polls, for xh_stick
