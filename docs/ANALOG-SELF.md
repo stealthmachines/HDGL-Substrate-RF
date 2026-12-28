@@ -18,7 +18,7 @@ This file records it, so that no later change loses it by accident.
 | gate9r-t_boot_area_only.img | sha256 e334f3e56ff41969c6abb832227bb5148f0db1d3088b99425c816384624f7c73 |
 | gate9r-t.zip | sha256 0bd0b18451285a0703b2c33146f5747ce42c5accda4a6fe2e4f246f3f5385da5 |
 | stick | Install-Stick.ps1 from the gate9r-t branch (TempleOS V5.03 included) |
-| seen on | the Clevo laptop (Road), bare metal, 2026-12-28 |
+| seen on | the Clevo P17SM-A laptop (Road); the bare-metal reference for this cell, bare metal, 2026-12-28 |
 
 ## How to reproduce
 
