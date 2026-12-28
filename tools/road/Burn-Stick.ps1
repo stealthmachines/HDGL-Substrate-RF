@@ -175,7 +175,9 @@ function Put($at, [byte[]]$b, $name) {
     "$name written and read back identical"
 }
 try {
-    Put 0 $imgB 'rfOS (the image, with the table)'
+    # the table goes on last: once Windows sees it, it mounts the drive part
+    # and refuses writes there (the clean start first, the image last)
+    Put ($REND * 512) (New-Object byte[] 1MB) 'a clean start for the drive'
     Put (81920L * 512) $isoB 'TempleOS V5.03 (LBA 81920)'
     $text = "ISOS on this stick: name, first LBA, bytes`n"
     $at = 4194304L                                  # riders in rfOS's own space, past 2 GB,
@@ -190,7 +192,7 @@ try {
     $list = New-Object byte[] 4096
     [Text.Encoding]::ASCII.GetBytes($text).CopyTo($list, 0)
     Put (4190208L * 512) $list 'the rider list (LBA 4190208)'
-    Put ($REND * 512) (New-Object byte[] 1MB) 'a clean start for the drive'
+    Put 0 $imgB 'rfOS (the image, with the table)'
 } finally { $s.Close() }
 if ($Target) { ""; "rfOS's part and the table are in $Target. (No drive was formatted: that is done on a stick.)"; if ($made) { "Its key (your own, not an admin key): $made" }; return }
 

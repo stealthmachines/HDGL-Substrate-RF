@@ -73,7 +73,7 @@ into `Downloads/rfos-stick-gate9r-t` and makes the stick (on Windows with
 | (ovcli) | its source is `rfos-self-src/ovcli.c`; build it with `build.sh` if you want it. The ready-made ovcli.exe is left out: Windows Defender wrongly flags small unsigned tools like it |
 | `alpine-drivers.tar.xz` | network, keyboard, mouse, USB and sound drivers for rfOS to borrow |
 
-SHA-256 of `gate9r-t.zip`: `0bd0b18451285a0703b2c33146f5747ce42c5accda4a6fe2e4f246f3f5385da5`
+SHA-256 of `gate9r-t.zip`: `7213842ac57eb193be80dff6def657567c890aa89af2d34c46dff4b94153e3e1`
 
 ## Your key
 
