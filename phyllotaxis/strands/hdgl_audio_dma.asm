@@ -621,6 +621,7 @@ hda_start:
     mov  edi, 0x300
     call hda_verb
 .nopin:
+    call hda_all_out                     ; and every way out the codec names
     ; stream reset
     HWLD 32, eax, [r12 + SD_CTL]
     and  eax, 0x00FFFFFF
@@ -673,6 +674,119 @@ hda_start:
     or   eax, 2
     and  eax, 0x00FFFFFF
     HWST 32, [r12 + SD_CTL], eax
+    pop  r12
+    pop  rbx
+    ret
+
+; hda_all_out: the codec as it describes itself, every way out at once. Each
+; widget of the audio group powered; every DAC on stream 1 in the one format,
+; so whichever the codec wires to the speaker carries it; mixers' and
+; selectors' amps open on every input; every pin whose configuration says it
+; is wired (not "no connection") and is a line out, speaker or headphone:
+; out enabled (headphone drive where it has it), its amp open, its external
+; amplifier on (EAPD: a laptop's speakers stay silent without it).
+hda_all_out:
+    push rbx
+    push r12
+    push r13
+    push r14
+    mov  r12d, [rel au_wfirst]
+    mov  r13d, [rel au_wcount]
+.w: test r13d, r13d
+    jz   .x
+    mov  esi, r12d
+    mov  edi, 0x705
+    xor  edx, edx
+    call hda_verb
+    mov  edx, 0x09
+    call hda_param
+    mov  ebx, eax
+    shr  ebx, 20
+    and  ebx, 15
+    cmp  ebx, 0
+    jne  .mx
+    mov  edi, 0x706                      ; a DAC: stream 1, channel 0
+    mov  edx, 0x10
+    call hda_verb
+    call hda_fmt
+    mov  edx, eax
+    mov  edi, 0x200
+    call hda_verb
+    jmp  .oa
+.mx:cmp  ebx, 2                          ; a mixer or selector: every input open
+    je   .in
+    cmp  ebx, 3
+    jne  .pin
+.in:mov  edx, 0x0E                       ; its connection list's length
+    call hda_param
+    and  eax, 0x7F
+    mov  r14d, eax
+    mov  edx, 0x0D                       ; input amp caps
+    call hda_param
+    test eax, eax
+    jnz  .ic
+    push rsi
+    mov  esi, [rel au_afg]
+    call hda_param
+    pop  rsi
+.ic:and  eax, 0x7F
+    mov  ebx, eax
+.ii:test r14d, r14d
+    jz   .oa
+    dec  r14d
+    mov  edx, r14d
+    shl  edx, 8
+    or   edx, ebx
+    or   edx, 0x7000                     ; input, left + right, unmuted
+    mov  edi, 0x300
+    call hda_verb
+    jmp  .ii
+.pin:
+    cmp  ebx, 4
+    jne  .nx
+    mov  edi, 0xF1C                      ; its configuration default
+    xor  edx, edx
+    call hda_verb
+    mov  ebx, eax
+    shr  eax, 30
+    cmp  eax, 1                          ; no physical connection
+    je   .nx
+    shr  ebx, 20
+    and  ebx, 15                         ; 0 line out, 1 speaker, 2 headphone
+    cmp  ebx, 2
+    ja   .nx
+    mov  edx, 0x0C
+    call hda_param
+    test eax, 1 << 4
+    jz   .nx
+    mov  r14d, eax
+    mov  edx, 0x40                       ; out enabled
+    test r14d, 1 << 3
+    jz   .po
+    cmp  ebx, 2
+    jne  .po
+    or   edx, 0x80                       ; headphone drive
+.po:mov  edi, 0x707
+    call hda_verb
+    test r14d, 1 << 16                   ; EAPD: the external amplifier on
+    jz   .oa
+    mov  edi, 0x70C
+    mov  edx, 2
+    call hda_verb
+.oa:mov  edx, 0x09                       ; its own output amp, if any, open
+    call hda_param
+    test eax, 1 << 2
+    jz   .nx
+    call hda_out_gain
+    mov  edx, eax
+    or   edx, 0xB000
+    mov  edi, 0x300
+    call hda_verb
+.nx:inc  r12d
+    dec  r13d
+    jmp  .w
+.x: pop  r14
+    pop  r13
     pop  r12
     pop  rbx
     ret
@@ -1413,6 +1527,19 @@ ac97_init:
     mov  edx, [rel au_nam]
     add  edx, 0x18                       ; PCM out volume
     mov  eax, 0x0808
+    HWOUT dx, ax
+    mov  edx, [rel au_nam]               ; headphone and mono out open too: a
+    add  edx, 0x04                       ;   laptop's speakers may be on either
+    xor  eax, eax
+    HWOUT dx, ax
+    mov  edx, [rel au_nam]
+    add  edx, 0x06
+    xor  eax, eax
+    HWOUT dx, ax
+    mov  edx, [rel au_nam]
+    add  edx, 0x26                       ; powerdown: EAPD (bit 15) cleared, the
+    HWIN ax, dx                          ;   external amplifier on
+    and  eax, 0x7FFF
     HWOUT dx, ax
     mov  edx, [rel au_nam]
     add  edx, 0x2A                       ; extended audio: VRA on
