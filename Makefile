@@ -154,3 +154,21 @@ identity: $(B)/hdgl_substrate_rf.img $(B)/isofp
 gates: all $(B)/isofp
 	@sh tests/gate_suite.sh
 .PHONY: gates
+
+# ── rfOS as the machine's own firmware (gate fw0): a 1 MiB ROM for the reset
+#    vector, no BIOS under it. QEMU only for now:  make rom  then
+#    qemu-system-x86_64 -bios build/rfos.rom -m 1024 -serial stdio -display none
+#    Never written to any board's flash chip without Josef's go.
+FW_PAYLOAD := $(shell echo $$(( $(SUB_SECTORS) / 32 * 32 * 512 )))
+$(B)/runtime64_fw.bin: boot/runtime64.asm Makefile | $(B)
+	$(NASM) -f bin -DRFOS_FIRMWARE -DSUB_LBA=$(SUB_LBA) -DSUB_SECTORS=$(SUB_SECTORS) $< -o $@
+$(B)/fw_font.inc: release/TempleOS-V5.03.ISO.zip tools/fw/font_from_iso.py | $(B)
+	python3 -I tools/fw/font_from_iso.py $< $@
+$(B)/rfos_rom_top.bin: boot/rfos_rom.asm $(B)/fw_font.inc Makefile | $(B)
+	$(NASM) -f bin -I $(B)/ -DFW_PAYLOAD=$(FW_PAYLOAD) $< -o $@
+$(B)/rfos.rom: $(B)/runtime64_fw.bin $(B)/substrate.bin $(B)/rfos_rom_top.bin tools/fw/pack_rom.py
+	python3 -I tools/fw/pack_rom.py $@ $(B)/runtime64_fw.bin $(B)/substrate.bin $(B)/rfos_rom_top.bin $(FW_PAYLOAD)
+rom: $(B)/rfos.rom
+gatefw: all rom
+	sh tests/gatefw.sh
+.PHONY: rom gatefw

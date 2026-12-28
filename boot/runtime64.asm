@@ -53,7 +53,9 @@ runtime_entry:
     ; ── HDGL-Substrate-RF: load the substrate payload ───────────────────
     ; LBA SUB_LBA.. (SUB_SECTORS) → 0x60000, BIOS INT 13h extended read,
     ; 32 sectors per read. 0x7BF9 = 1 when loaded. Drive = stage2's own .drive byte (STAGE2_DRIVE).
+%ifndef RFOS_FIRMWARE                   ; rfOS firmware (boot/rfos_rom.asm) already put the payload in place
     mov byte [0x7BF9], 0
+    mov dword [0x7BFC], 0                ; not the rfOS firmware's 'RFFW': a BIOS is under us
     sti
     mov dl, [STAGE2_DRIVE]
     mov ah, 0x41
@@ -86,6 +88,7 @@ runtime_entry:
     mov si, .rm_miss
 .rm_p:
     call .rm_puts
+%endif
     cli
     xor ax, ax
     mov ds, ax

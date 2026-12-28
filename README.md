@@ -628,6 +628,17 @@ folder):
     >>> install_image_to_disk(get_boot_drive(), img[:2048*512])   # boot + payload (1 MB); the store at LBA 2048 is kept
     >>> reboot()
 
+## rfOS as firmware (gate fw0, 2026-12-28, QEMU only)
+
+`make rom` builds build/rfos.rom: rfOS at the CPU's reset vector, with no
+BIOS and no VGA BIOS. The ROM places the RAM map, the PCI BARs and the
+display (80x25 text with TempleOS's own font, taken from the release ISO),
+and rfOS reaches its prompt and serves the AHCI disk itself. To try it:
+`qemu-system-x86_64 -bios build/rfos.rom -m 1024 -serial stdio`. The test is
+`make gatefw`. It isn't on any board's flash. docs/FIRMWARE.md has the plan:
+hatch speed, analog over the cable, `fw self` (each device's own firmware
+run as a face, its touches kept on Ω), and the router and modem bench.
+
 ## Licensing
 
 LICENSING - ALL LICENSING, AS APPLICABLE, for original authors retain their original licensing.

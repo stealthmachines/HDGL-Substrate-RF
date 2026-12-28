@@ -145,7 +145,10 @@ ah_take:
     jne  .no
     HWLD 32, eax, [rdx + 0x24]           ; SIG: an ATA disk
     cmp  eax, 0x101
-    jne  .no
+    je   .ata
+    cmp  eax, -1                         ; no signature yet: no firmware ran
+    jne  .no                             ;   this port's FIS receive before us
+.ata:                                    ;   (rfOS firmware); IDENTIFY decides
     lea  rdi, [AH_SAVE]
     mov  ebx, ecx
     shl  ebx, 4
@@ -425,6 +428,12 @@ st_boot:
     ; disk with that sector 0 is the boot disk (0x80). Every other AHCI disk
     ; takes the next number, in port order, as the firmware numbers them.
     mov  byte [rel st_bok], 0
+    mov  r12d, 1                         ; the next number for a non-boot disk
+    cmp  dword [0x7BFC], 'RFFW'          ; started from rfOS firmware (boot/rfos_rom.asm):
+    jne  .bios                           ;   no firmware owns any disk, so every
+    xor  r12d, r12d                      ;   AHCI disk is served here, the first 0x80
+    jmp  .ctl
+.bios:
     cmp  byte [rel xh_sdisk], 0
     jne  .ctl                            ; the boot disk is the USB stick
     xor  eax, eax
@@ -438,7 +447,6 @@ st_boot:
     call ah_init
     test eax, eax
     jz   .x
-    mov  r12d, 1                         ; the next number for a non-boot disk
     xor  r13d, r13d                      ; each implemented port
 .p: cmp  r13d, AH_PORTS
     jae  .x
