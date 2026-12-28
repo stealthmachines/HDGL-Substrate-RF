@@ -760,10 +760,9 @@ ov_serve:
     call ov_rx_take
     test eax, eax
     jnz  .got
-    inc  dword [rel ov_idle]
-    call ov_restq                        ; quiet a while: the core rests till a bell
-    test eax, eax
-    jnz  .bt                             ; a rested turn is long: beat every time
+    inc  dword [rel ov_idle]             ; (no rest here: halting is not the cold
+                                         ;   form, and it cost every frame up to a
+                                         ;   timer tick, the hatch 10x slower)
     test dword [rel ov_idle], 4095       ; a heartbeat every 4096 turns; the
     jnz  .wait                           ;   quiet test is by time, not turns
 .bt:call ov_beat                         ;   (a turn's length changed with USB)
