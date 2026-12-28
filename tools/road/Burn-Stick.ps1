@@ -61,7 +61,14 @@ function Get-Lib($e) {                                # fetch one library entry 
     Invoke-WebRequest -UseBasicParsing -Uri "$base/$($e.Path)" -OutFile $tmp
     $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmp).Hash.ToLower()
     if ($got -ne $e.Sha) { Remove-Item -LiteralPath $tmp; throw "$($e.Path) is not this version's file (SHA-256 $got). Nothing was written to any stick." }
-    if ($tmp -like '*.zip') { Expand-Archive -LiteralPath $tmp -DestinationPath $here -Force; Remove-Item -LiteralPath $tmp }
+    if ($tmp -like '*.zip') {                            # unpacked beside this script, all but
+        $x = Join-Path $here 'fetch-unpack'               #   the script itself: the burner that
+        Expand-Archive -LiteralPath $tmp -DestinationPath $x -Force   # runs is the one used (the
+        Remove-Item -LiteralPath $tmp                     #   build's older copy put the 0xDA table
+        Get-ChildItem -LiteralPath $x | Where-Object Name -ne (Split-Path -Leaf $PSCommandPath) |   # back, 12-28)
+            Copy-Item -Destination $here -Recurse -Force
+        Remove-Item -LiteralPath $x -Recurse -Force
+    }
     else { Move-Item -Force -LiteralPath $tmp -Destination (Join-Path $here $e.File) }
 }
 # what can go onto the drive: the build's own files, then the library's, then the isos folder's
