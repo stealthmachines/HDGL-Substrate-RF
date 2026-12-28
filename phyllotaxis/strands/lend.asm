@@ -145,6 +145,11 @@ ld_open:
     mov  [rel l_oldkeys], rax
     lea  rax, [rel ld_wait]
     mov  [sub_keysrc], rax
+    mov  rax, [sub_keysrc + 48]          ; no rest at the prompt while it runs:
+    mov  [rel l_zen], rax                ;   the face takes its turns only while
+    mov  qword [sub_keysrc + 48], 0      ;   the prompt asks for keys, and a rest
+                                         ;   there (zen_rest, +120) gave it one
+                                         ;   turn a timer tick (never up)
     mov  byte [ld_on], 1
     lea  rsi, [rel m_wait]
     call sub_puts
@@ -856,7 +861,12 @@ ld_off:
     jne  .k
     mov  rax, [rel l_oldkeys]
     mov  [sub_keysrc], rax
-.k: call ld_unask
+.k: mov  rax, [rel l_zen]                ; the prompt's rest back as it was
+    test rax, rax
+    jz   .kz
+    mov  [sub_keysrc + 48], rax
+    mov  qword [rel l_zen], 0
+.kz:call ld_unask
     pop  rcx
     pop  rsi
     pop  rbx
@@ -1842,6 +1852,7 @@ L_TXSZ     equ 8192
 l_bss:
 l_oldkeys: resq 1
 l_tms:     resq 1
+l_zen:     resq 1                       ; the prompt's rest (its magic), while lent
 l_tick:    resq 1
 l_look:    resq 1
 l_bar:     resd 24                       ; 6 each: as read, writable, real, size
