@@ -18,7 +18,7 @@ this version. Before and after: `boot/runtime64.asm` (dna), `phyllotaxis/manifol
 `tools/road/Install-Stick.ps1`, `tools/road/install-stick.sh`, `README.md`,
 new `release/LIBRARY.txt`, `release/isos/README.md`, `release/wifi/`;
 `build/gate9r-l.zip` rebuilt from them (images, rfos-self for Windows and Linux).
-SHA-256 of `gate9r-l.zip` before: `47704102acdd61090603ab8acd58f03c1bcd530b790809e6a81c4e9278bf9139`, after: `7f484633ca55773f46b265dbc5afa673d2376b5bc9fe14396f1f4366b47293bc`.
+SHA-256 of `gate9r-l.zip` before: `47704102acdd61090603ab8acd58f03c1bcd530b790809e6a81c4e9278bf9139`, after: `a7a84a207a656d91aad9c85d45be7b082e4df830583dde34eaf51a1e12f5686e`.
 
 **Quickest way:** you don't need this folder by hand. Plug in a USB stick
 (16 GB or more, it is erased) and paste the one line for your computer.
@@ -66,7 +66,7 @@ into `Downloads/rfos-stick-gate9r-k` and makes the stick (on Windows with
 | `ovcli.exe` | talks to an rfOS machine over the Overlord hatch on your own cable |
 | `alpine-drivers.tar.xz` | network, keyboard, mouse, USB and sound drivers for rfOS to borrow |
 
-SHA-256 of `gate9r-k.zip`: `7f484633ca55773f46b265dbc5afa673d2376b5bc9fe14396f1f4366b47293bc`
+SHA-256 of `gate9r-k.zip`: `a7a84a207a656d91aad9c85d45be7b082e4df830583dde34eaf51a1e12f5686e`
 
 ## Your key
 
