@@ -169,6 +169,10 @@ $(B)/rfos_rom_top.bin: boot/rfos_rom.asm $(B)/fw_font.inc Makefile | $(B)
 $(B)/rfos.rom: $(B)/runtime64_fw.bin $(B)/substrate.bin $(B)/rfos_rom_top.bin tools/fw/pack_rom.py
 	python3 -I tools/fw/pack_rom.py $@ $(B)/runtime64_fw.bin $(B)/substrate.bin $(B)/rfos_rom_top.bin $(FW_PAYLOAD)
 rom: $(B)/rfos.rom
+# Analog QEMU 2.0 as one rider (ROM + run.cmd/run.sh + README): drop-iso puts it on the stick
+$(B)/analog-qemu.zip: $(B)/rfos.rom tools/fw/make_rider.py
+	python3 -I tools/fw/make_rider.py $@ $(B)/rfos.rom
+rider: $(B)/analog-qemu.zip
 gatefw: all rom
 	sh tests/gatefw.sh
-.PHONY: rom gatefw
+.PHONY: rom rider gatefw

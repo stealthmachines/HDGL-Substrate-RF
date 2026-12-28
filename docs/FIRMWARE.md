@@ -231,6 +231,17 @@ as a face, read only), so the cards in the X58 stay as they are.
       -drive file=build/hdgl_substrate_rf.img,format=raw,if=none,id=d0 \
       -device ide-hd,drive=d0,bus=ide.0
 
+## Analog QEMU 2.0, a rider
+
+Josef (12-28): Analog QEMU 2.0 goes on the stick as a rider, not into a repo
+of its own. `make rider` builds build/analog-qemu.zip (tools/fw/make_rider.py):
+rfos.rom, run.cmd (Windows, finds QEMU on PATH or in C:\Program Files\qemu),
+run.sh (Linux/macOS), README.txt and SHA256SUMS. The zip is the same byte for
+byte from the same ROM. Copy it into Deploy World Computer\isos\ and run
+drop-iso.cmd. In rfOS, `drop` lists it as analog-qemu.zip, and
+drop-iso.cmd -Take analog-qemu.zip copies it back off. The core stick image
+doesn't change, and no flash chip is written.
+
 ## Licensing
 
 LICENSING - ALL LICENSING, AS APPLICABLE, for original authors retain their original licensing. All other files at time of publication of this repo remain property of ZCHG.org persuant but not limited to - https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440 This repo does not have the authority to usurp its parent licensing, that of https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
