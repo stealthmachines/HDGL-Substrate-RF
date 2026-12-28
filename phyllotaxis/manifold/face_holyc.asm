@@ -470,6 +470,18 @@ hz_lturn:
 .hd:
 %endif
     call xh_delay_ms
+%ifdef HDGL_METAL
+    HWIN al, 0x64                        ; the castle: a key on this keyboard
+    test al, 1                           ;   (PS/2 or USB) ends the run at its
+    jz   .u                              ;   next step; nothing holds the
+    HWIN al, 0x60                        ;   console from its user
+    jmp  .k
+.u: call usb_key
+.k: test al, al
+    jz   .cl
+    js   .cl
+    mov  dword [rel hz_maxw], 0
+%endif
 .cl:mov  rdi, [rel hz_lscr]
     mov  ecx, [rel hz_lpsz]
 .cc:mov  byte [rdi], ' '

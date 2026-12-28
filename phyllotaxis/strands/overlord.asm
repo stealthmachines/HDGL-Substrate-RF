@@ -722,12 +722,10 @@ ov_serve:
     ; boot used to watch only the 8042, so USB keys did nothing until a PS/2
     ; key closed it). Every 64 turns: take USB events; a key press closes the
     ; hatch and stays queued for the shell, releases alone are dropped.
-    cmp  byte [rel ov_rested], 0         ; after a rest a turn is long: ask every turn
-    jne  .nr
     inc  dword [rel ov_usbt]
     test dword [rel ov_usbt], 63
     jnz  .nu
-.nr:cmp  byte [rel xh_up], 0
+    cmp  byte [rel xh_up], 0
     je   .nu
     call usb_poll
     movzx ecx, byte [rel xh_cn]
@@ -877,28 +875,6 @@ ov_stamp:                                ; a frame came in now
     pop  rax
     ret
 
-; ov_restq (gate9r-r): no frame for OV_RESTQ (TSC >> 20, ~80 ms): rest once
-; (zen_rest: the core stops until the timer, a key or a NIC rings), eax = 1.
-; While frames flow it never rests: a burst runs at full speed. ov_rx_take
-; and ov_send stay plain polls that return at once.
-OV_RESTQ    equ 256
-ov_rested:  db 0
-ov_restq:
-    push rdx
-    mov  byte [rel ov_rested], 0
-    call hw_rdtsc
-    shrd eax, edx, 20
-    sub  eax, [OVL_RAM + OVL_TRX]
-    cmp  eax, OV_RESTQ
-    jb   .no
-    call zen_rest
-    mov  byte [rel ov_rested], 1
-    mov  eax, 1
-    pop  rdx
-    ret
-.no:xor  eax, eax
-    pop  rdx
-    ret
 
 ov_beat:                                 ; heartbeat; eax = 1 after a quiet spell
     push rdx
