@@ -70,17 +70,16 @@ uh_boot:
     call hw_find
     cmp  eax, -1
     je   .x
-    call eh_hsdev                        ; the firmware serves the stick at
-    test eax, eax                        ;   high speed: it keeps the EHCI,
-    jnz  .u                              ;   the keyboards come here
-    call eh_take                         ; else the EHCI first: the stick
-    test eax, eax                        ;   served by this OS (the X58),
-    jz   .no                             ;   then the UHCI with nothing lost
-.u: call uh_take
+    call eh_take                         ; the EHCI first, while the firmware's
+    test eax, eax                        ;   path still reads the stick: served
+    jz   .no                             ;   by this OS, its schedules run only
+.u: call uh_take                         ;   for a transfer (the X58's south
+                                         ;   bridge cold), then the UHCI, as
+                                         ;   `usb ehci` then `usb uhci` by hand
     ret
-.no:lea  rsi, [rel uh_m_boot]
+.no:lea  rsi, [rel uh_m_boot]            ; (the keyboards taken all the same)
     call sub_puts
-    ret
+    jmp  .u
 .x: ret
 
 ; uh_take: every UHCI controller → eax = devices read from here
@@ -752,7 +751,7 @@ uh_ctlx:
     pop  rbx
     ret
 
-uh_m_boot:  db "[usb] UHCI left to the firmware at boot (no high-speed boot stick seen on EHCI): `usb uhci` takes it",10,0
+uh_m_boot:  db "[usb] the boot stick is not on an EHCI here: the EHCI left to the firmware",10,0
 uh_m_ctl:   db "[usb] UHCI taken from the firmware: device ",0
 uh_m_bad:   db "[usb] that UHCI has no I/O registers or did not come out of reset",10,0
 uh_m_kbd:   db "[usb] full/low speed: a boot keyboard, read by this OS from now on",10,0
