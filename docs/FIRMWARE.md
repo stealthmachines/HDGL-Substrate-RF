@@ -162,6 +162,7 @@ Ladder, each gate proven before the next:
 | fw0 | QEMU | rfOS at the reset vector, RAM map, PCI, display, disk (this) | no |
 | fw1 | QEMU | `fw self` on QEMU's VGA card ROM: display up through the stepper, stream kept, then played back with the ROM absent | no |
 | fw2 | H81, X58 | read only: SPI flash image and every card ROM into the census; flash descriptor and regions listed | no |
+| fw2b | H81 or X58 | a Xeon Phi 5110P in the census, read only; then rfOS sent to it over PCIe (section 6) | no (nothing flashed) |
 | fw3 | X58 (Rafael's bench) | the Polaris card's own ROM run in the stepper: the card brought up with no driver | no (card ROM untouched) |
 | fw4 | a board with a socketed BIOS chip and a spare | rfOS ROM on the spare chip, with the vendor chip kept to put back | **only with Josef's go** |
 | fw5 | same | cache-as-RAM stepper runs the board's memory training as a face, stream kept | **only with Josef's go** |
@@ -190,6 +191,33 @@ them as they are today.
 
 Virtual first: QEMU has ARM and MIPS board models, so the lattice core's
 port is proven there before any device on the bench is touched.
+
+## 6. The Xeon Phi 5110P cards (24 on the bench) and the spare GPUs
+
+Josef has 24 Xeon Phi 5110P cards ("SOMEWHAT disposable") and many display
+cards of the X58's era. The 5110P is the best next firmware target, for
+these reasons:
+- It's an x86-64 computer on a PCIe card (60 cores, 8 GB of its own
+  memory). rfOS's assembly is x86, so the lattice core can run there
+  without a port to another architecture. Plainly: its cores are an older
+  x86 design with their own vector unit and no SSE, so any SSE in rfOS has
+  to stay off its path (the layers are already integer only).
+- The card's flash holds only its own boot stage. Its operating system is
+  sent to it over PCIe by the host at every start. So rfOS can be put on a
+  5110P from the H81 or the X58 through the one gate, with nothing written
+  to any chip. That is the safe firmware bench the vendor boards aren't.
+- 24 of them is a fabric of its own: each card one more member (admin
+  approval for each, as for every fabric member).
+
+What it needs, plainly: the host board must map its large memory window
+(above 4 GB). Older boards often can't, and this decides which bench takes
+one. It also has no fan of its own (passive, made for server airflow): it
+must have air pushed through it, or it overheats within minutes. A read-only
+first step: rfOS's census sees the card, its windows and its ROM, with the
+card left idle.
+
+The spare display cards are the fw1 and fw3 bench (the card's own ROM run
+as a face, read only), so the cards in the X58 stay as they are.
 
 ## How to try fw0
 
