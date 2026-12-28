@@ -9,6 +9,9 @@
 ;   * every PCI function on bus 0 gets its BARs placed and decoding on
 ;     (what SeaBIOS / a vendor BIOS did): the census rfOS folds into Ω
 ;     then finds the same devices it finds under a BIOS
+;   * the keyboard controller (8042) set as a BIOS leaves it: scan codes
+;     translated to set 1 (what runtime64 reads), both ports clocked, no
+;     interrupts, the keyboard scanning
 ;   * COM1 programmed, and the stage2 hand-off bytes rfOS reads
 ; Plainly: these touches happen before Ω exists (rfOS starts it), so they
 ; are plain port and memory writes; rfOS's census then folds every device
@@ -223,6 +226,7 @@ pm32:
     mov  [0x4F4], edi
 
     call vga_text                                ; the display, no VGA BIOS
+    call kbc_init                                ; the keyboard as rfOS reads it
 
     ; ── COM1 38400 8N1, FIFO on (stage2's own settings) ──
     mov  dx, 0x3FB
@@ -296,6 +300,85 @@ cfg_wr:
     out  dx, eax
     pop  edx
     pop  eax
+    ret
+
+; ── the keyboard controller with no BIOS ───────────────────────────────────
+; kbc_init: the 8042's configuration byte read, translation (set 2 -> set 1)
+; on, both ports' clocks on, both interrupts off; the keyboard told to scan.
+; Every wait is bounded, so a board without an 8042 doesn't stop here.
+kbc_init:
+    mov  al, 0xAD                                ; keyboard port off while set
+    call kbc_cmd
+    mov  al, 0xA7                                ; aux port off
+    call kbc_cmd
+    call kbc_flush
+    mov  al, 0x20                                ; read the configuration byte
+    call kbc_cmd
+    call kbc_rd
+    jc   .x
+    and  al, ~0x33                               ; IRQs off, both clocks on
+    or   al, 0x44                                ; translation on, system flag
+    mov  ah, al
+    mov  al, 0x60                                ; write it back
+    call kbc_cmd
+    mov  al, ah
+    call kbc_wr
+    mov  al, 0xAE                                ; keyboard port on
+    call kbc_cmd
+    mov  al, 0xA8                                ; aux port on
+    call kbc_cmd
+    mov  al, 0xF4                                ; the keyboard: scan
+    call kbc_wr
+    call kbc_rd                                  ; its 0xFA
+    call kbc_flush
+.x: ret
+kbc_wait_in:                                     ; input buffer empty, or give up
+    push ecx
+    mov  ecx, 0x100000
+.l: in   al, 0x64
+    test al, 2
+    jz   .o
+    dec  ecx
+    jnz  .l
+.o: pop  ecx
+    ret
+kbc_cmd:                                         ; al = controller command
+    push eax
+    call kbc_wait_in
+    pop  eax
+    out  0x64, al
+    ret
+kbc_wr:                                          ; al = data byte
+    push eax
+    call kbc_wait_in
+    pop  eax
+    out  0x60, al
+    ret
+kbc_rd:                                          ; -> al, CF = 1 when nothing came
+    push ecx
+    mov  ecx, 0x100000
+.l: in   al, 0x64
+    test al, 1
+    jnz  .r
+    dec  ecx
+    jnz  .l
+    pop  ecx
+    stc
+    ret
+.r: in   al, 0x60
+    pop  ecx
+    clc
+    ret
+kbc_flush:
+    push ecx
+    mov  ecx, 64
+.l: in   al, 0x64
+    test al, 1
+    jz   .x
+    in   al, 0x60
+    dec  ecx
+    jnz  .l
+.x: pop  ecx
     ret
 
 ; ── the display with no VGA BIOS ────────────────────────────────────────────

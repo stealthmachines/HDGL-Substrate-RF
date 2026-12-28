@@ -4,6 +4,7 @@
 #      the HDA codec through BARs the ROM placed
 #   2. q35: the AHCI disk is served by rfOS (0x80) and the store opens on it
 #   3. the screen: text mode set by the ROM (no VGA BIOS), the prompt drawn
+#   4. the keyboard: 'help' typed as key presses comes out as help
 # Every run starts with the RAM full of random bytes.
 cd "$(dirname "$0")/.." || exit 1
 B=build; pass=0; fail=0
@@ -26,12 +27,15 @@ QD_IF=none timeout 150 python3 tests/qemu_drive.py $B/hdgl_substrate_rf.img $L/q
 grep -q "0x80 SATA (AHCI), served by this OS" $L/q35.log && ok "q35 AHCI disk served as 0x80" || bad "q35 disk"
 grep -q "every statement signed and matching" $L/q35.log && ok "store opens on it" || bad "store"
 rm -f $L/mon.sock $L/screen.ppm
-timeout 30 qemu-system-x86_64 -bios $B/rfos.rom -m 1024 $RR -display none -serial null -no-reboot \
+timeout 40 qemu-system-x86_64 -bios $B/rfos.rom -m 1024 $RR -display none -serial file:$L/kbd.log -no-reboot \
   -monitor unix:$L/mon.sock,server,nowait >/dev/null 2>&1 &
 sleep 16
 python3 -I - "$L" <<'PY'
 import socket, sys, time
 s = socket.socket(socket.AF_UNIX); s.connect(sys.argv[1] + "/mon.sock"); time.sleep(0.5)
+for k in "h e l p ret".split():            # the keyboard: typed as keys, no BIOS
+    s.send(f"sendkey {k}\n".encode()); time.sleep(0.4)
+time.sleep(3)
 s.send(f"screendump {sys.argv[1]}/screen.ppm\n".encode()); time.sleep(1.5)
 s.send(b"quit\n"); time.sleep(0.5)
 PY
@@ -44,5 +48,6 @@ px = parts[3]
 lit = sum(1 for i in range(0, len(px), 3) if px[i] | px[i+1] | px[i+2])
 sys.exit(0 if (w, h) == (720, 400) and lit > 2000 else 1)
 PY
+grep -aq "Router64-RF> help" $L/kbd.log && grep -aq "help <branch> shows one branch" $L/kbd.log && ok "keyboard keys read as typed (8042 set by the ROM)" || bad "keyboard"
 echo "== Gate fw0: $pass passed, $fail failed"
 [ $fail -eq 0 ]
