@@ -827,7 +827,9 @@ sub_boot:
     call ov_init                         ; Overlord hatch: the card readied at
                                          ;   boot, the hatch left CLOSED: only
                                          ;   'overlord' at this keyboard opens it
-                                         ;   (Josef 2026-12-24, item 12)
+                                         ;   (Josef 2026-12-24, item 12),
+    lea  rsi, [rel c_overlord]           ;   unless this keyboard kept it open
+    call cs_load                         ;   (`overlord boot`, 2026-12-28)
 %endif
 %endif
     mov  eax, ebx

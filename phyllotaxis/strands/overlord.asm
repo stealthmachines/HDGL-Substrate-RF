@@ -547,7 +547,9 @@ ov_cmd:                                  ; rsi = line ("overlord [write|disk]")
     jne  .w
     inc  rsi
     jmp  .sp
-.w: cmp  dword [rsi], 'seal'
+.w: cmp  dword [rsi], 'boot'             ; the hatch at boot: strands/card.asm
+    je   cs_load
+    cmp  dword [rsi], 'seal'
     je   ov_sealcmd
     cmp  dword [rsi], 'disk'
     je   ov_disktest

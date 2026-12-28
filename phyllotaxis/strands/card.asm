@@ -30,6 +30,10 @@
 
 ; cs_go: rsi = the line: `share ...` or `card`
 cs_go:
+    cmp  dword [rsi], 'over'             ; at boot (omega, after ov_init)
+    je   ob_boot
+    cmp  dword [rsi], 'boot'             ; `overlord boot ...` (ov_cmd)
+    je   ob_cmd
     cmp  dword [rsi], 'shar'
     je   sh_cmd
     jmp  cs_cmd
@@ -70,6 +74,118 @@ sh_mon:  db "shared by you",10
          db "  now: no room is using it (rooms are lived in `world`), so it goes to the globe's generation",10
          db "  (`share off` takes it back at once; a room you enter has it first)",10,0
 sh_ok:   db 0
+
+; ── the hatch at boot (Josef 2026-12-28: "survive reboot with only local
+; keyboard able to change it") ──────────────────────────────────────────────
+;   overlord boot write   every boot opens the hatch as `overlord write`
+;   overlord boot read    every boot opens it as `overlord`
+;   overlord boot off     every boot leaves it closed (a fresh burn: off)
+;   overlord boot         shows which
+; Kept on this stick at LBA OB_LBA ('HDGLOVBT', mode). Only this keyboard
+; sets it: ov_cmd refuses `overlord` over the hatch, and so does this. A
+; boot that opens it opens it exactly as typed: the halo, the log, and any
+; key here closes it and gives the shell back.
+OB_LBA      equ 81902                    ; between the instance key (81901)
+                                         ;   and the wormhole's claims (81904)
+ob_boot:
+    call ob_rd
+    jne  .x
+    movzx eax, byte [rel ob_buf + 8]
+    test eax, eax
+    jz   .x
+    cmp  eax, 2
+    ja   .x
+    dec  eax
+    mov  [rel ov_wr], al
+    call ov_init
+    test eax, eax
+    jz   .x
+    lea  rsi, [rel ob_m_at]
+    call sub_puts
+    jmp  ov_serve
+.x: ret
+
+ob_rd:                                   ; → ZF set: ob_buf holds a setting
+    mov  eax, OB_LBA
+    mov  ecx, 1
+    lea  rdi, [rel ob_buf]
+    call disk_read
+    test eax, eax
+    jnz  .n
+    mov  rax, 'HDGLOVBT'
+    cmp  [rel ob_buf], rax
+    ret
+.n: or   eax, 1                          ; ZF clear
+    ret
+
+ob_cmd:
+    cmp  byte [rel ov_busy], 0           ; over the hatch: refused
+    je   .loc
+    lea  rsi, [rel ov_m_remote]
+    jmp  sub_puts
+.loc:
+    add  rsi, 4
+.sp:cmp  byte [rsi], ' '
+    jne  .w
+    inc  rsi
+    jmp  .sp
+.w: cmp  byte [rsi], 0
+    je   .show
+    mov  edx, 2
+    cmp  dword [rsi], 'writ'
+    je   .set
+    dec  edx
+    cmp  dword [rsi], 'read'
+    je   .set
+    dec  edx
+    cmp  word [rsi], 'of'
+    jne  .show
+.set:
+    lea  rdi, [rel ob_buf]
+    xor  eax, eax
+    mov  ecx, 512 / 8
+    rep  stosq
+    mov  rax, 'HDGLOVBT'
+    mov  [rel ob_buf], rax
+    mov  [rel ob_buf + 8], dl
+    mov  eax, OB_LBA
+    mov  ecx, 1
+    lea  rsi, [rel ob_buf]
+    call disk_write
+    test eax, eax
+    jz   .show
+    lea  rsi, [rel ob_m_fail]
+    jmp  sub_puts
+.show:
+    lea  rsi, [rel ob_m0]
+    call sub_puts
+    xor  edx, edx
+    call ob_rd
+    jne  .p
+    movzx edx, byte [rel ob_buf + 8]
+    cmp  edx, 2
+    jbe  .p
+    xor  edx, edx
+.p: lea  rsi, [rel ob_m_off]
+    test edx, edx
+    jz   .q
+    lea  rsi, [rel ob_m_rd]
+    cmp  edx, 1
+    je   .q
+    lea  rsi, [rel ob_m_wr]
+.q: call sub_puts
+    lea  rsi, [rel ob_m1]
+    jmp  sub_puts
+
+ob_m0:   db "[overlord] at boot: ",0
+ob_m_off: db "closed (only `overlord` here opens it)",0
+ob_m_rd: db "opened as `overlord`",0
+ob_m_wr: db "opened as `overlord write`",0
+ob_m1:   db 10,"  kept on this stick; only this keyboard changes it: overlord boot write | read | off",10,0
+ob_m_at: db "[overlord] opened at boot, as this keyboard set it (`overlord boot off` to stop; any key here closes it now)",10,0
+ob_m_fail: db "[overlord] the stick did not take the setting; nothing changed",10,0
+align 8
+ob_buf:  times 512 db 0
 
 CS_N        equ 16
 CS_REC      equ 112
