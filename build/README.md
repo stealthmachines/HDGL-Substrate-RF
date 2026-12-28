@@ -15,7 +15,7 @@ this version; the core rests without faulting on a machine with little memory
 `tools/road/Install-Stick.ps1`, `tools/road/install-stick.sh`, `README.md`,
 new `release/LIBRARY.txt`, `release/isos/README.md`, `release/wifi/`;
 `build/gate9r-r.zip` rebuilt from them (images, rfos-self for Windows and Linux).
-SHA-256 of `gate9r-r.zip` before: `cc4d96cc8e42c7df227354b3bcc6069388477e58f3d433bc53b51340b9e405e3`, after: `fd0d6b43fa225073094e369ecda3535f3cde6ebcf73b3496996de8f7285cb926`.
+SHA-256 of `gate9r-r.zip` before: `cc4d96cc8e42c7df227354b3bcc6069388477e58f3d433bc53b51340b9e405e3`, after: `eb5bbe0d3abc8ba3d80940f6adb6a98bef2f16cc0c50d3cb7a773f5cca40b100`.
 
 **New in gate9r-r:** the waiting loops run cool. Instead of asking the
 keyboard and the network card over and over, the core rests (`hlt`) until
@@ -87,7 +87,7 @@ into `Downloads/rfos-stick-gate9r-r` and makes the stick (on Windows with
 | (ovcli) | its source is `rfos-self-src/ovcli.c`; build it with `build.sh` if you want it. The ready-made ovcli.exe is left out: Windows Defender wrongly flags small unsigned tools like it |
 | `alpine-drivers.tar.xz` | network, keyboard, mouse, USB and sound drivers for rfOS to borrow |
 
-SHA-256 of `gate9r-r.zip`: `fd0d6b43fa225073094e369ecda3535f3cde6ebcf73b3496996de8f7285cb926`
+SHA-256 of `gate9r-r.zip`: `eb5bbe0d3abc8ba3d80940f6adb6a98bef2f16cc0c50d3cb7a773f5cca40b100`
 
 ## Your key
 

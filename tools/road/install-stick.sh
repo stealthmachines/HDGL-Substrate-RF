@@ -22,7 +22,7 @@
 # (c) ZCHG.org: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
 set -e
 BASE=https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-r
-BUILD_SHA=fd0d6b43fa225073094e369ecda3535f3cde6ebcf73b3496996de8f7285cb926
+BUILD_SHA=eb5bbe0d3abc8ba3d80940f6adb6a98bef2f16cc0c50d3cb7a773f5cca40b100
 ISO_SHA=3bd8e0ba743c10a7d299f6a24f8cd687b887f5ef6be04aecbd246e3c89b5373a
 REND=16777216                                     # rfOS's own space ends at 8 GB (sectors)
 
