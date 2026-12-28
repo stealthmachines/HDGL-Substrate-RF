@@ -98,7 +98,7 @@ au_probe:
     mov  dword [rel au_ac97_bdf], -1
     mov  eax, 0x0403
     mov  ecx, 16
-    xor  edx, edx
+    mov  edx, [rel au_hda_n]             ; the nth (a display's own HDA comes first on some)
     call hw_find
     mov  ebx, eax
     cmp  eax, -1
@@ -382,6 +382,8 @@ hda_init:
     je   .cad
     mov  dword [rel au_hda_step], 0
     call hda_walk
+    cmp  dword [rel au_opin], 0          ; no way out but a screen's: the next codec
+    je   .cad
     mov  eax, 1
     pop  r12
     pop  rbx
@@ -524,6 +526,8 @@ hda_walk:
     call hda_param
     test eax, 1 << 4                     ; output capable
     jz   .pi
+    test eax, (1 << 7) | (1 << 24)       ; HDMI or DisplayPort: a screen's, not a speaker's
+    jnz  .pi
     cmp  dword [rel au_opin], 0
     jne  .pi
     mov  [rel au_opin], r13d
@@ -1903,8 +1907,8 @@ au_gen_ladder:                           ; rdi = dst, ecx = frames
     pop  rbx
     ret
 
-au_m_kick:   db "[audio] the capture stream stopped moving: restarted it",10,0
-au_m_dead:   db "[audio] the capture stream stopped again: listen ended",10,0
+au_m_kick:   db "[audio] capture restarted",10,0
+au_m_dead:   db "[audio] capture stopped: listen ended",10,0
 
 section .bss
 alignb 8
@@ -1920,6 +1924,7 @@ au_inc0:       resq 1
 au_lad_i:      resq 1
 au_lad_i0:     resq 1
 au_hda_bdf:    resd 1
+au_hda_n:      resd 1                ; which HDA (0 = the first), as_card tries each
 au_hda_id:     resd 1
 au_ac97_bdf:   resd 1
 au_ac97_id:    resd 1

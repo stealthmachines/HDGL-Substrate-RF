@@ -8,9 +8,11 @@ section .text
 
 ; as_card: pick and initialise a card. eax = 1 ok. ebx bit0 = prefer AC'97
 as_card:
+    and  dword [rel au_hda_n], 0
     call au_probe
     test ebx, 1
     jnz  .try97
+.hda:
     cmp  dword [rel au_hda_bdf], -1
     je   .try97
     mov  dword [rel au_card], 1
@@ -18,6 +20,10 @@ as_card:
     call hda_init
     test eax, eax
     jnz  .ok
+    inc  dword [rel au_hda_n]            ; the next HDA (a laptop's speakers sit on
+    call au_probe                        ;   the chipset's, after the display's)
+    cmp  dword [rel au_hda_bdf], -1
+    jne  .hda
     call as_hda_why
 .try97:
     cmp  dword [rel au_ac97_bdf], -1
