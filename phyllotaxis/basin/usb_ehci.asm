@@ -255,11 +255,25 @@ eh_ctl:
 .p: cmp  r12d, [rel eh_ports]
     jae  .x
     cmp  byte [rel eh_sdisk], 0
-    jne  .x
+    jne  .r
     mov  ecx, r12d
     call eh_port
     inc  r12d
     jmp  .p
+.r: inc  r12d                            ; the stick found: every port after it
+    cmp  r12d, [rel eh_ports]            ;   with a device not enabled here goes
+    jae  .x                              ;   to the companion (keyboards, mice:
+    mov  rbx, [rel eh_op]                ;   the UHCI's), as eh_port gives one
+    lea  r13, [rbx + 0x44 + r12*4]
+    HWLD 32, eax, [r13]
+    test eax, 1
+    jz   .r
+    test eax, 4
+    jnz  .r
+    and  eax, ~0x2A
+    or   eax, 1 << 13
+    HWST 32, [r13], eax
+    jmp  .r
 .bad:
     lea  rsi, [rel eh_m_bad]
     call sub_puts
