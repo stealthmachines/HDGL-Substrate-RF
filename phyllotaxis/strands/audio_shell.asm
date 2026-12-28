@@ -426,7 +426,7 @@ as_m_none:  db "[audio] no Intel HDA (04:03) or AC'97 (04:01) controller found",
 as_m_hda:   db "[audio] Intel HDA ",0
 as_m_why0:  db 10,"        did not start: ",0
 as_m_why1:  db "controller stays in reset (GCTL.CRST)",0
-as_m_why2:  db "no codec announced itself (STATESTS 0): nothing on the HD Audio link?",0
+as_m_why2:  db "no codec announced itself (STATESTS 0)",0
 as_m_why3:  db "codec does not answer commands (CORB/RIRB)",0
 as_m_why4:  db "codec has no audio function group",0
 as_m_why5:  db 10,"        GCTL ",0
