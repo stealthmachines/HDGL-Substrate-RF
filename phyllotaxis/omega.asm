@@ -1688,8 +1688,12 @@ inner_outn:       resd 1
 ln_code:          resd 1
 ln_buf:           resb 72
 %endif
+%ifdef HDGL_METAL
+%assign HI_NEXT (HI_NEXT + 63) & ~63    ; (high bss, 64-aligned: low memory is full)
+%else
                   alignb 64
-cell_a:           resq CELL_WORDS
+%endif
+HIRES cell_a, CELL_WORDS * 8
 %ifdef HDGL_METAL
 %assign HI_NEXT (HI_NEXT + 63) & ~63    ; (high bss, 64-aligned: low memory is full)
 %endif
