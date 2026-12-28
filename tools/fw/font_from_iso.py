@@ -1,4 +1,11 @@
 #!/usr/bin/env python3
+# LICENSING - ALL LICENSING, AS APPLICABLE, for original authors retain
+# their original licensing. All other files at time of publication of this
+# repo remain property of ZCHG.org persuant but not limited to -
+# https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
+# This repo does not have the authority to usurp its parent licensing, that
+# of
+# https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
 """font_from_iso.py: TempleOS's own text font out of the release ISO, for the
 rfOS firmware's display bring-up (no VGA BIOS, so no font in the card).
 
