@@ -90,28 +90,26 @@ every frame, is:
 
 - **the bytes**: 1,500 per frame, about 12.5 million a second at 100 Mbit.
   Treated as samples of a waveform, that is a channel of about 6 MHz,
-  about 7x the 800 kHz per channel of static_mod_v5. 1248 v6's link fits
-  it as written. Library atoms (Cantor, Thue-Morse,
-  Weierstrass, and exact ladder atoms from discoveries.jsonl) shape the
-  variance of a keyed noise carrier. The receiver, holding the same
-  library, reads atom ids back from the measured energy. To anyone else
-  it is noise.
+  about 7x the 800 kHz per channel of static_mod_v5. Waves from Josef's
+  DNA (two coupled spirals: the sender unwinds, the recipient winds; it
+  replaced the old atom library on 2026-12-12) shape the variance of a
+  keyed noise carrier, the carrier form of 1248. The recipient, winding
+  the same spirals, reads the waves back from the measured energy. To
+  anyone else it is noise.
 - **the time each frame leaves**: a continuous quantity (TSC-timed), and
   the analog half. The same frames then carry digital bytes and analog
   timing at once. The departure phase is set on the 7-rung ladder
   (S0..S6, f_k = f0·2^k, as in the AWN-01 rung table of 1212 and
   437/27-32). The receiver timestamps arrivals and reads the phase per
   rung.
-- **the shared library (the DNA)**: the receiver winds what the sender
-  unwinds. "More than 100 Mbit" happens here, and only here. Data the
-  library represents goes as atom ids plus amplitudes and is rebuilt on
-  the far side, so what's delivered can exceed what crossed the wire.
-  Data the library can't model (already compressed or encrypted) still
-  goes at wire rate. The quality of discoveries.jsonl sets the gain, which
-  is Josef's own 12-11 direction ("growing the quality of the library").
+- **the shared DNA**: the recipient winds what the sender unwinds.
+  "More than 100 Mbit" happens here, and only here. Data the spirals carry
+  goes as their unwinding and is wound back on the far side, so what's
+  delivered can exceed what crossed the wire. Data that is already
+  compressed or encrypted still goes at wire rate.
 
 Order: the in-flight window first (digital, owed #6), then the noise
-carrier with library atoms on the frame bytes, then departure-phase
+carrier with the DNA's waves on the frame bytes, then departure-phase
 timing. Each step is checked between two QEMU instances over a socket
 netdev, then on the H81. Owner: Leonardo holds hdgl://, so this goes to him
 as a design, not as code from this thread.
