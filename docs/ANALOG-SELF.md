@@ -92,6 +92,15 @@ imparted.
   Watch through the eye sparingly, and record whether the effect returns
   once the reads stop. (Clevo baseline on snd cdf4c9f: 31k gate steps/s,
   the row-23 glyphs unchanged in B8000 over 60 s.)
+- **Josef's video, unobserved (2026-12-28):**
+  https://www.youtube.com/shorts/0z3o5D_sDi8 (bottom right, from about
+  8 s). His words: "much more pronounced when you are not watching, when you
+  are watching it expresses only in little glitches in the normal readout
+  glyphs. It's also very pronounced on the cursor in most templeos moires."
+  Leonardo's reading: TempleOS's cursor and readout run on its own timer,
+  and the stepper's share (set by 𝓛ᵢ(z)) drives that timer, so they're the
+  surface most sensitive to timing. Film it unobserved, with no hatch
+  traffic to that machine and no broadcasts.
 - **No rest inside this loop.** zen_rest is not reached from the face loop
   in gate9r-t. The face rest tried on 2026-12-27 (branch face-rest-unused,
   7772109) was dropped and is not part of this. Josef's directive is cold
