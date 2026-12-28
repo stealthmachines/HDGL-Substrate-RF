@@ -27,9 +27,11 @@ firmware's jobs for rfOS, and only those:
 | display (the GPU's option-ROM job) | the VGA registers every PC display answers, set to 80x25 text. TempleOS's own font (Kernel/FontStd.HC, taken from the release ISO by tools/fw/font_from_iso.py) goes into the card's plane 2, the 16 colours go into its DAC, and the screen is cleared |
 | COM1, stage2 hand-off | the same bytes stage2 leaves (0x7FEC, 0x7FD7, 0x7BF9), plus 'RFFW' at 0x7BFC: "no BIOS under us" |
 | images | runtime64 (built with -DRFOS_FIRMWARE: no INT 13 load) and the payload copied from the ROM to 0x8000 and 0x60000 |
+| keyboard controller | the 8042 set as a BIOS leaves it: scan codes translated to set 1, both ports clocked, the keyboard scanning (without it, `help` typed as `,,jj`) |
+| CPU check | no long mode (a 32-bit x86, or no CPUID): it says so on the screen and COM1 and stops, with nothing written |
 | interrupt vectors | all 256 answer "no firmware here" (carry set, AH=1), so a stray BIOS call fails plainly |
 
-Checked by `make gatefw` (tests/gatefw.sh, 7/7; QEMU 8.2, -m 1024, i440fx
+Checked by `make gatefw` (tests/gatefw.sh, 8/8; QEMU 8.2, -m 1024, i440fx
 and q35, RAM filled with random bytes first):
 - the boot reaches `Router64-RF>` with 6/6 layer checks, on the serial and
   on the screen (green on black, TempleOS's glyphs)
@@ -38,6 +40,8 @@ and q35, RAM filled with random bytes first):
 - `audio`: HDA found at the BAR the ROM placed (0xC1040000), codec answers
 - q35 `disk`: the AHCI disk is served by rfOS as 0x80, and `sql open` works
   on it
+- `help` typed as key presses reads as `help`
+- `-cpu pentium3` (32-bit only): the plain stop message, no fault
 
 Two small changes outside the ROM made that work, and both are inert under a
 BIOS:

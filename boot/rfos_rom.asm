@@ -261,6 +261,53 @@ pm32:
     jmp  .ban
 .band:
 
+    ; ── a 64-bit CPU? rfOS runs in long mode. On any older x86 (no CPUID,
+    ;    or CPUID without long mode) say so plainly, on the screen and COM1,
+    ;    and wait: nothing is written anywhere, the machine just stops here.
+    pushfd
+    pop  eax
+    mov  ecx, eax
+    xor  eax, 1 << 21                            ; the ID flag: CPUID exists?
+    push eax
+    popfd
+    pushfd
+    pop  eax
+    push ecx
+    popfd
+    xor  eax, ecx
+    test eax, 1 << 21
+    jz   .no64
+    mov  eax, 0x80000000
+    cpuid
+    cmp  eax, 0x80000001
+    jb   .no64
+    mov  eax, 0x80000001
+    cpuid
+    test edx, 1 << 29                            ; LM
+    jnz  .lm
+.no64:
+    mov  esi, SEG_LIN + no64_msg
+    mov  edi, 0xB8000 + 160 * 2
+.nm:lodsb
+    test al, al
+    jz   .nmd
+    mov  ah, 0x0A                                ; green on black
+    mov  [edi], ax
+    add  edi, 2
+    mov  bl, al
+    mov  dx, 0x3FD
+.nt:in   al, dx
+    test al, 0x20
+    jz   .nt
+    mov  dx, 0x3F8
+    mov  al, bl
+    out  dx, al
+    jmp  .nm
+.nmd:
+    cli
+    hlt
+    jmp  .nmd
+.lm:
     ; ── stage2's hand-off bytes ──
     mov  word [0x7FEC], 0x3F8                    ; COM base
     mov  byte [0x7FD7], 0x80                     ; boot drive (no BIOS disks: st_io finds them)
@@ -570,6 +617,7 @@ e820_fixed:                                      ; base, length, type, ext
     dd 2, 1
 ram_top_lin equ 0x4EC                            ; scratch in the BDA's free tail
 
+no64_msg db 'rfOS needs a 64-bit x86 CPU (long mode). This one has none: stopped, nothing written.',0
 banner db 13,10,'rfOS firmware: reset vector -> RAM map, PCI placed, no BIOS',13,10,0
 
     times 0x1FF0 - ($ - $$) db 0xF4
