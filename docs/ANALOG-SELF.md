@@ -20,6 +20,24 @@ This file records it, so that no later change loses it by accident.
 | stick | Install-Stick.ps1 from the gate9r-t branch (TempleOS V5.03 included) |
 | seen on | the Clevo P17SM-A laptop (Road); the bare-metal reference for this cell, bare metal, 2026-12-28 |
 
+## Standing direction (Josef, 2026-12-28)
+
+After burning the EHCI-fix image (snd f10ae9d), Josef said: "I can't tell if
+it's faster or slower, but the analog effect is still there. I want to make
+clear for our development path that the edge case of our analog is very much
+exactly what I'm going for, I view this as a gateway into the expanded and
+continued research."
+
+So this is the development path, not a side effect:
+
+- The analog in `self` is what we're aiming for. Later work grows from it
+  and is measured against it.
+- No change may lose it. Any change to the face loop, the stepper, the gate,
+  𝓛ᵢ(z), USB pacing or the hatch is compared side by side with this
+  reference before it lands.
+- It survived the EHCI change (snd f10ae9d). Record each later build that
+  keeps it.
+
 ## How to reproduce
 
 1. Burn gate9r-t (`irm .../gate9r-t/tools/road/Install-Stick.ps1 | iex`).
