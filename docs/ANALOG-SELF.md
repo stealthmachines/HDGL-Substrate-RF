@@ -83,6 +83,15 @@ imparted.
   is slower on gate9r-t, so the effect may depend on that slowness. Any
   speed fix must be compared, side by side on the same machine, against
   this reference build before it replaces it.
+- **Hatch traffic is a timing input (the observer).** On 2026-12-28 Leonardo
+  read the Clevo over the hatch, about 80 frames/s in bursts (84 two-block
+  samples, 0.5 s apart, over 60 s). Meanwhile Josef saw the effect "still
+  analog, but MUCH LESS pronounced", and asked whether that's the observer
+  effect. In the mechanism it is: OVTICK serves the hatch inside each turn,
+  so reading adds to the turn's cost and moves the gate's page mapping.
+  Watch through the eye sparingly, and record whether the effect returns
+  once the reads stop. (Clevo baseline on snd cdf4c9f: 31k gate steps/s,
+  the row-23 glyphs unchanged in B8000 over 60 s.)
 - **No rest inside this loop.** zen_rest is not reached from the face loop
   in gate9r-t. The face rest tried on 2026-12-27 (branch face-rest-unused,
   7772109) was dropped and is not part of this. Josef's directive is cold
