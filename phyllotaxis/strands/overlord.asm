@@ -1125,7 +1125,7 @@ ov_frame:
     je   ov_said
     ret
 .nsay:
-    cmp  eax, 0x0A
+    cmp  eax, 0x0B
     ja   .ping
     ; What the hatch may do (Josef 2026-12-24): ping and the disk's size
     ; always; reading (memory, a block, PCI, disk sectors) only while the
@@ -1136,7 +1136,7 @@ ov_frame:
     mov  edx, 1
     mov  ecx, eax
     shl  edx, cl
-    test edx, (1 << 1) | (1 << 3) | (1 << 4) | (1 << 8)
+    test edx, (1 << 1) | (1 << 3) | (1 << 4) | (1 << 8) | (1 << 11)
     jz   .nr
     cmp  byte [rel ov_wr], 0
     jne  .rd
@@ -1588,6 +1588,32 @@ ov_stage:
     mov  ecx, 60
     jmp  ov_send
 
+;  ov_sfold (0x0B, a read): the stage from byte 15's offset, byte 19's length
+; (8-byte steps), folded into four 64-bit lanes: lane k%4 = (lane ^ q) * phi64
+; (0x9E3779B97F4A7C15, the golden ratio's 64 bits); reply 0x8B: the offset,
+; then at byte 23 the 32 bytes (host twin: tools/sfold.py). A 256 KB check
+; is one short answer, not 256 KB read back.
+ov_sfold:
+    mov  al, 0x8B                        ; (the header zeroes the 32 bytes)
+    call ov_hdr
+    mov  ebx, [OV_RXB + 15]
+    mov  ecx, [OV_RXB + 19]
+    shr  ecx, 3                          ; (no bound: it reads under the same
+    mov  [OV_TXB + 15], ebx              ;   gate as READ32, which reads anywhere)
+    lea  esi, [rbx + OV_STAGE]
+    mov  r8, 0x9E3779B97F4A7C15
+    xor  edx, edx
+.f: jrcxz .s
+    lodsq
+    xor  rax, [OV_TXB + 23 + rdx*8]
+    imul rax, r8
+    mov  [OV_TXB + 23 + rdx*8], rax
+    inc  edx
+    and  edx, 3
+    loop .f
+.s: mov  ecx, 60
+    jmp  ov_send
+
 ov_params:                               ; 0x05: INT 13h AH=48h
     movzx eax, byte [OV_RXB + 15]
     mov  [rel ov_drive], al
@@ -1945,6 +1971,7 @@ ov_thunk_end:
 ov_ops:
     dq ov_frame.ping, ov_read32, ov_write32, ov_readblk, ov_pciread
     dq ov_params, ov_stage, ov_dwrite, ov_dread, ov_bootdrv, ov_reboot
+    dq ov_sfold
 
 ov_logmagic: db "ZROVLOG1"
 ov_m_l0:     db "[overlord] no hatch log from the last boot in RAM",10,0
