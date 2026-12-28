@@ -115,6 +115,8 @@ zen_rest:
     call zr_look
 .k: cmp  byte [rel zr_state], 1
     jne  .spin
+    cmp  dword [rel xh_ndev], 0          ; a USB keyboard or mouse: no bell rings for
+    jne  .spin                           ;   it, so no rest (each key waited a tick)
     push rax
     in   al, 0x21                        ; a face may have masked the timer since
     test al, 1
