@@ -1103,8 +1103,10 @@ ov_frame:
     je   ov_said
     ret
 .nsay:
-    cmp  eax, 0x0B
-    ja   .ping
+    cmp  eax, 0x0B                       ; a reply (0x80+) or an op no hatch
+    ja   .no                             ;   knows is not a ping: two open
+                                         ;   hatches echoed each other's ECHO
+                                         ;   for ever (X58 + Clevo, 12-28)
     ; What the hatch may do (Josef 2026-12-24): ping and the disk's size
     ; always; reading (memory, a block, PCI, disk sectors) only while the
     ; eye is open at this keyboard or writing was opened here, each read
