@@ -83,6 +83,49 @@ ck_ram:
     pop  rcx
     ret
 
+; ck_safe: CF = 0 when no other partition on the stick reaches the checkpoint
+; areas (do no harm: a stick that also carries a FAT/exFAT/NTFS partition, or a
+; GPT one, is never written past rfOS's own). One sector read.
+ck_safe:
+    push rax
+    push rcx
+    push rdi
+    push rsi
+    xor  eax, eax
+    mov  ecx, 1
+    mov  edi, SN_BUF + 0x30400
+    call disk_read
+    test eax, eax
+    jnz  .no
+    cmp  word [SN_BUF + 0x30400 + 510], 0xAA55
+    jne  .ok                             ; no table: the stick is rfOS's alone
+    mov  esi, SN_BUF + 0x30400 + 446
+    mov  ecx, 4
+.e: mov  al, [rsi + 4]
+    test al, al
+    jz   .n
+    cmp  al, 0xDA                        ; rfOS's own
+    je   .n
+    cmp  al, 0xEE                        ; GPT: its partitions are not read here
+    je   .no
+    mov  eax, [rsi + 8]                  ; [start, start + length) against
+    cmp  eax, SN_REND                    ;   [CK_A, SN_REND): ends are exclusive
+    jae  .n
+    add  eax, [rsi + 12]
+    jc   .no
+    cmp  eax, CK_A
+    ja   .no
+.n: add  esi, 16
+    loop .e
+.ok:clc
+    jmp  .x
+.no:stc
+.x: pop  rsi
+    pop  rdi
+    pop  rcx
+    pop  rax
+    ret
+
 ; ck_fold: rsi = a page → rax = its fold, rdx = 0 when it is all zero
 ck_fold:
     push rcx
@@ -265,7 +308,13 @@ ck_save:
     push r12
     call ck_ram
     jc   .x
-    mov  byte [rel ck_bad], 0
+    call ck_safe
+    jnc  .sf
+    mov  byte [rel ck_off], 1            ; another partition there: never written
+    lea  rsi, [rel ck_m_part]
+    call sub_puts
+    jmp  .x
+.sf:mov  byte [rel ck_bad], 0
     mov  dword [rel ck_wrote], 0
     mov  dword [rel ck_bn], 0
     mov  r12, [rel ck_gen]
@@ -674,6 +723,8 @@ ck_cmd:
     mov  byte [rel ck_hok + 1], 0
     call ck_ram
     jc   .o1
+    call ck_safe
+    jc   .o1
     mov  edi, SN_BUF                     ; both headers cleared: nothing resumes
     xor  eax, eax
     mov  ecx, 128
@@ -706,6 +757,7 @@ ck_m_go:    db "[keep] the face kept itself: ",0
 ck_m_go2:   db ", checkpoint ",0
 ck_m_go3:   db ", comes back",10,0
 ck_m_ok:    db "[keep] back as it was; it runs on (Scroll Lock stops it; moire templeos keep off forgets it)",10,0
+ck_m_part:  db "[keep] another partition reaches the checkpoint areas on this stick: no checkpoints",10,0
 ck_m_torn:  db "[keep] the checkpoint could not be read whole: not run",10,0
 ck_m_off:   db "[keep] off: no checkpoints, and the kept ones forgotten (keep on starts them again)",10,0
 ck_m_on:    db "[keep] on: a checkpoint a minute while a stepped face runs; the last whole one: ",0

@@ -338,6 +338,7 @@ gx_one:
     mov  byte [rel gx_m64], 1
     mov  byte [rel gx_osz], 4
     mov  byte [rel gx_asz], 8
+    call gx_spin
     jmp  .pfx
 .w32:
     bt   ecx, 14
@@ -490,6 +491,35 @@ gx_fb:
     mov  r12, [rel gx_r12s]              ;   the instruction is done, its #PF first
     mov  r15d, [rel gx_r15s]             ;   (gx_step's own registers back)
     jmp  gx_mfail
+; gx_spin: a kernel's wait loop, `dec rax; jnz` back to itself (Linux's
+; delay_loop: udelay while it probes), cut to its last turn: rax = 1, so the
+; dec and the jnz that follow end it exactly as all its turns would (rax 0,
+; the same flags). Only its wall time is gone. Only on the code page the
+; stepper already holds, so nothing new is read.
+gx_spin:
+    push rax
+    push rdx
+    mov  rax, [rel gx_rip]
+    add  rax, [rel gx_base + 8]
+    mov  rdx, rax
+    and  rdx, -4096
+    cmp  rdx, [rel gx_cpl]
+    jne  .x
+    and  eax, 0xFFF
+    cmp  eax, 0xFFB
+    ja   .x
+    or   rax, [rel gx_cph]
+    cmp  dword [rax], 0x75C8FF48         ; 48 FF C8 75 FB
+    jne  .x
+    cmp  byte [rax + 4], 0xFB
+    jne  .x
+    cmp  qword [rel vx_g], 1
+    jbe  .x
+    mov  qword [rel vx_g], 1
+.x: pop  rdx
+    pop  rax
+    ret
+
 gx_fw:                                   ; ax = next code word
     push rcx
     call gx_fb
