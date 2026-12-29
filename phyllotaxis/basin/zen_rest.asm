@@ -29,6 +29,11 @@ ZR_RUN      equ 0x4000                   ; steps per call (~15 us): keys and
                                          ;   frames are answered at once
 
 zen_rest:
+%ifdef HDGL_METAL
+%ifndef NO_OVERLORD
+    call ov_ark_run                      ; a line rung over the hatch in the ark
+%endif
+%endif
     push rax
     push rcx
     push rdx

@@ -271,7 +271,60 @@ ov_arm_rx:                               ; RX off, fresh ring, RX on
 
 ; ov_rx_take: if the ring's next descriptor holds a frame, copy it to OV_RXB,
 ; hand the descriptor back to the NIC, eax = 1; else eax = 0.
-ov_rx_take:
+ov_rx_take:                              ; the ark (wormhole) open with the hatch
+    call ov_rx_take0                     ;   in it: hatch frames are served here,
+    test eax, eax                        ;   the wormhole gets only its own
+    jz   .r
+    cmp  byte [rel wm_on], 0
+    jne  .ark
+    cmp  byte [rel ov_ark], 0            ; the ark left: the hatch closes with it
+    je   .one
+    mov  byte [rel ov_ark], 0
+    mov  byte [rel ov_wr], 0
+    jmp  .one
+.ark:
+    cmp  byte [rel ov_ark], 0
+    je   .one
+    cmp  word [OV_RXB + 12], 0xB588      ; the hatch's, or the eye's
+    je   .h
+    cmp  word [OV_RXB + 12], 0xB688
+    jne  .one
+.h: push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push rbp
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    call ov_stamp
+    call ov_frame
+    mov  dword [OVL_RAM + OVL_IN], 0
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  r11
+    pop  r10
+    pop  r9
+    pop  r8
+    pop  rbp
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    jmp  ov_rx_take
+.one:
+    mov  eax, 1
+.r: ret
+ov_rx_take0:
     push rsi
     push rdi
     push rcx
@@ -559,12 +612,83 @@ ov_cmd:                                  ; rsi = line ("overlord [write|disk]")
     cmp  dword [rsi], 'writ'
     jne  .ro
     inc  eax
-.ro:mov  [rel ov_wr], al
+.ro:cmp  byte [rel wm_on], 0           ; in the ark: the hatch is served by the
+    jne  ov_arkcmd                       ;   ark's own wait, the shell stays its
+    mov  [rel ov_wr], al
     call ov_init
     test eax, eax
     jnz  ov_serve
     lea  rsi, [rel ov_m_none]
     jmp  sub_puts
+
+; ov_arkcmd: `overlord`, `overlord write` or `overlord close` typed in the ark
+; (Josef 12-29: "I need overlord to work in ark"). The NIC is already up (the
+; wormhole has it); its waits serve the hatch's frames (ov_rx_take) and a line
+; rung over the hatch runs between keys (ov_ark_run). Only this keyboard opens
+; or widens it, as at the prompt; quit closes it with the ark.
+ov_arkcmd:                               ; al = 1 for write; rsi = the word
+    cmp  dword [rsi], 'clos'
+    je   .c
+    cmp  dword [rsi], 'off'
+    je   .c
+    mov  [rel ov_wr], al
+    mov  byte [rel ov_ark], 1
+    call ov_log_init
+    call ov_corners
+    lea  rsi, [rel ov_m_arkr]
+    test al, al
+    jz   .s
+    lea  rsi, [rel ov_m_arkw]
+.s: jmp  sub_puts
+.c: mov  byte [rel ov_ark], 0
+    mov  byte [rel ov_wr], 0
+    mov  byte [rel ov_pend], 0
+    call ov_corners
+    lea  rsi, [rel ov_m_arkc]
+    jmp  sub_puts
+
+; ov_ark_run: a line rung over the hatch in the ark, run now (called between
+; keys, from zen_rest: never inside the wormhole's own receive)
+ov_ark_run:
+    cmp  byte [rel ov_pend], 0
+    je   .x
+    cmp  byte [rel ov_busy], 0
+    jne  .x
+    mov  byte [rel ov_pend], 0
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    push rbp
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    mov  byte [rel ov_busy], 1
+    call ov_console
+    mov  byte [rel ov_busy], 0
+    pop  r15
+    pop  r14
+    pop  r13
+    pop  r12
+    pop  r11
+    pop  r10
+    pop  r9
+    pop  r8
+    pop  rbp
+    pop  rdi
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+.x: ret
 
 ; overlord disk: the BIOS-disk path the hatch uses, run locally on the boot
 ; drive: parameters (AH=48h), read LBA 0 into the stage (AH=42h), write it
@@ -803,6 +927,8 @@ ov_tick:
     call ov_halo
     cmp  byte [rel ov_busy], 0
     je   ov_eye_tick
+    cmp  byte [rel ov_ark], 0            ; in the ark its waits serve the hatch:
+    jne  .x                              ;   a frame of the ark's is never taken here
     push rax
     push rbx
     push rcx
@@ -1202,6 +1328,11 @@ ov_write32:
     jne  .r                              ; finishes first (done shows when)
     mov  al, 0x82                        ; answered at once, then the line runs;
     call ov_reply_av                     ; done (OV_CON+4) = this sequence after
+    cmp  byte [rel ov_ark], 0            ; in the ark: between keys (ov_ark_run)
+    je   .now
+    mov  byte [rel ov_pend], 1
+    ret
+.now:
     mov  byte [rel ov_busy], 1
     call ov_console
     mov  byte [rel ov_busy], 0
@@ -1985,6 +2116,9 @@ ov_m_none:   db "[overlord] no RTL8168 (10EC:8168) on this machine",10,0
 ov_m_open:   db "[overlord] hatch open, READ-ONLY: the ark and ping only; reading needs 'eye open' here, writing needs 'overlord write'. Any key closes it.",10,0
 ov_m_openw:  db "[overlord] hatch open WITH WRITING: memory, disk, flashing and remote lines allowed; white corners while open. Any key closes it.",10,0
 ov_m_remote: db "[overlord] only this keyboard opens or widens the hatch.",10,0
+ov_m_arkr:   db "[overlord] open in the ark, reading only: the hatch answers while you use the ark. overlord write widens it, overlord close shuts it, quit shuts it too",10,0
+ov_m_arkw:   db "[overlord] open in the ark, writing: lines sent over the hatch are typed into the ark and their answers go back. overlord close shuts it, quit shuts it too",10,0
+ov_m_arkc:   db "[overlord] closed in the ark",10,0
 ov_m_closed: db "[overlord] hatch closed (local key). 'overlord' opens it again.",10,0
 ov_m_rx1:    db "[overlord] frame ",0
 ov_m_rx2:    db ": type ",0
@@ -2012,6 +2146,8 @@ ov_m_dk6:    db 10,"[overlord] LBA 0-7 rewritten unchanged, re-read identical: t
 section .bss
 ov_mmio:       resq 1
 ov_busy:       resb 1
+ov_ark:        resb 1                   ; 1 = the hatch open in the ark (ov_arkcmd)
+ov_pend:       resb 1                   ; a line rung in the ark, waiting for a pause between keys
 ov_wr:         resb 1                   ; 1 = 'overlord write' at this keyboard
 ov_bdf:        resd 1
 ov_rxn:        resd 1
