@@ -1944,6 +1944,7 @@ ov_con_putc:                             ; al → OV_CONOUT and the local consol
     jmp  [rel ov_saved_putc]
 
 ; ── BIOS INT 13h from long mode: long → real → long ──────────────────────────
+OVB_LEN     equ 0x88                     ; the BIOS path's bytes, .bios .. ov_back64 (the UEFI build keeps them)
 ; in: [ov_ah], [ov_drive], [ov_si] (DS:SI with DS = 0) → [ov_ax], [ov_cf]
 ov_bios13:
     cmp  dword [0x7BFC], 'RFFW'          ; started from rfOS firmware: there is no
@@ -1952,6 +1953,39 @@ ov_bios13:
     mov  word [rel ov_ax], 0x0100
     ret
 .bios:
+%ifdef RFOS_UEFI
+; The UEFI door's own build only. Under the door 'RFFW' is always set, so the
+; BIOS path below never runs there; in its place, in exactly its bytes (every
+; address after it stays as in the BIOS build, so the modules on the stick,
+; built against build/substrate.map, call the same places), the door's screen
+; tick: usb_poll calls fb_wd instead of wd_tick.
+fb_wd:
+    call fb_tick
+    jmp  wd_tick
+; fb_tick: the screen's changed cells drawn, when the UEFI door handed over
+; ('UE' at 0x7BFA, 'RFUEGOP1' at 0x36604000 and runtime64's scr_poll at
+; 0x36604038, its complement beside it). Any other boot: nothing.
+fb_tick:
+    cmp  word [0x7BFA], 'UE'
+    jne  .x
+    push rax
+    mov  rax, 'RFUEGOP1'
+    cmp  [0x36604000], rax
+    jne  .p
+    mov  rax, [0x36604038]
+    not  rax
+    cmp  rax, [0x36604040]
+    jne  .p
+    not  rax
+    cmp  rax, 0x8000                     ; inside runtime64
+    jb   .p
+    cmp  rax, 0x10000
+    jae  .p
+    call rax
+.p: pop  rax
+.x: ret
+    times OVB_LEN - ($ - ov_bios13.bios) db 0xCC
+%else
     push rbx
     push rbp
     push r12
@@ -1986,6 +2020,7 @@ ov_bios13:
     mov  eax, OV_THUNK + (otk_pm32 - ov_thunk)
     push rax
     retfq
+%endif
 ov_back64:                               ; the thunk returns here (64-bit, CS 0x08)
     mov  ax, 0x10
     mov  ds, ax

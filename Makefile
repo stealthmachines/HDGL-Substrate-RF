@@ -198,6 +198,11 @@ $(B)/runtime64_uefi.bin: boot/runtime64.asm boot/fb_screen.asm Makefile | $(B)
 $(B)/substrate_uefi.bin: $(PH)/omega.asm $(SRC) | $(B)
 	$(NASM) -f bin -w-other -DHDGL_METAL -DRFOS_UEFI $(if $(NO_OVERLORD),-DNO_OVERLORD -DSTRAND_MASK=0x37,-DSTRAND_MASK=0x3F) $(INC) $< -o $@
 	@sz=$$(stat -c %s $@); echo "  UEFI payload $$sz bytes (room $(FW_PAYLOAD))"; test $$sz -le $(FW_PAYLOAD)
+	@echo "[map symbols $(B)/substrate_uefi.map]" > $(B)/map_uefi.inc
+	@$(NASM) -f bin -w-other -DHDGL_METAL -DRFOS_UEFI $(if $(NO_OVERLORD),-DNO_OVERLORD -DSTRAND_MASK=0x37,-DSTRAND_MASK=0x3F) -P$(B)/map_uefi.inc $(INC) $< -o $(B)/substrate_uefi.chk
+	@echo "[map symbols $(B)/substrate_bios.map]" > $(B)/map_bios.inc
+	@$(NASM) -f bin -w-other -DHDGL_METAL $(if $(NO_OVERLORD),-DNO_OVERLORD -DSTRAND_MASK=0x37,-DSTRAND_MASK=0x3F) -P$(B)/map_bios.inc $(INC) $< -o $(B)/substrate_bios.chk
+	@python3 -I tools/fw/same_syms.py $(B)/substrate_bios.map $(B)/substrate_uefi.map
 $(B)/rfos_uefi.rom: $(B)/runtime64_uefi.bin $(B)/substrate_uefi.bin $(B)/rfos_rom_top.bin tools/fw/pack_rom.py
 	python3 -I tools/fw/pack_rom.py $@ $(B)/runtime64_uefi.bin $(B)/substrate_uefi.bin $(B)/rfos_rom_top.bin $(FW_PAYLOAD)
 $(B)/RFOSX64.EFI: boot/rfos_uefi.asm $(B)/rfos_uefi.rom $(B)/fw_font.inc Makefile | $(B)

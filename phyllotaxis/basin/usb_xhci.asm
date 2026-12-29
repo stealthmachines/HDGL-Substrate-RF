@@ -2526,41 +2526,14 @@ usb_boot:
     pop  rbx                             ;   (the X58: a NEC xHCI card on bus 1,
     ret                                  ;   the keyboard on the chipset's UHCI)
 
-%ifdef RFOS_UEFI                         ; only in the UEFI door's own build
-; fb_tick: the screen's changed cells drawn, when the UEFI door handed over
-; ('UE' at 0x7BFA, 'RFUEGOP1' at 0x36604000 and runtime64's scr_poll at
-; 0x36604038, its complement beside it). Any other boot: nothing.
-fb_tick:
-    cmp  word [0x7BFA], 'UE'
-    jne  .x
-    push rax
-    mov  rax, 'RFUEGOP1'
-    cmp  [0x36604000], rax
-    jne  .p
-    mov  rax, [0x36604038]
-    not  rax
-    cmp  rax, [0x36604040]
-    jne  .p
-    not  rax
-    cmp  rax, 0x8000                     ; inside runtime64
-    jb   .p
-    cmp  rax, 0x10000
-    jae  .p
-    call rax
-.p: pop  rax
-.x: ret
-%endif
-
 ; usb_poll: from long loops: take every waiting event
 usb_poll:
-%ifdef RFOS_UEFI                         ; the UEFI door's build only: BIOS and ROM
-    cmp  dword [0x7BFC], 'RFFW'          ;   boots keep this poll path as it was
-    jne  .nfb                            ; through the UEFI door: rfOS's screen
-    call fb_tick                         ;   drawn in the firmware's framebuffer
-.nfb:                                    ;   (boot/fb_screen.asm)
-%endif
 %ifndef NO_OVERLORD
+  %ifdef RFOS_UEFI                       ; the UEFI door's own build: the same 5 bytes,
+    call fb_wd                           ;   the screen drawn, then wd_tick (overlord.asm)
+  %else
     call wd_tick                         ; the world's household keeps its day
+  %endif
 %endif
     call cb_clicks
     call cb_feed
