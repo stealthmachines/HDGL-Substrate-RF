@@ -414,9 +414,9 @@ runtime_entry:
     jz   .cr_rest
     pop  rdx
     ret
-.cr_rest:                       ; nothing came: rest the core until the timer
-    mov  rdx, 'ZENREST1'        ;   or a key rings (the payload's zen_rest,
-    cmp  [SUB_BASE+120], rdx    ;   gate9r-r), then ask again
+.cr_rest:                       ; nothing came: a run of the vantage of zero
+    mov  rdx, 'ZENREST1'        ;   (the payload's zen_rest, gate9r-y), then
+    cmp  [SUB_BASE+120], rdx    ;   ask again
     jne  .cr_poll
     call [SUB_BASE+128]
     jmp  .cr_poll

@@ -760,9 +760,9 @@ ov_serve:
     call ov_rx_take
     test eax, eax
     jnz  .got
-    call [rel ov_tvp]                    ; the wait does real work: one candidate
-                                         ;   through the three vantages, in
-                                         ;   registers (strands/card.asm, cold)
+    call [rel ov_tvp]                    ; the wait does real work: a run of
+                                         ;   Josef's zen_orbit in registers,
+                                         ;   folded into Omega (zen_rest.asm)
     inc  dword [rel ov_idle]             ; (no rest here: halting is not the cold
                                          ;   form, and it cost every frame up to a
                                          ;   timer tick, the hatch 10x slower)
@@ -881,7 +881,7 @@ ov_stamp:                                ; a frame came in now
     ret
 
 
-ov_tvp:     dq ov_frame.x                ; the wait's work (card.asm sets it)
+ov_tvp:     dq zen_rest                  ; the wait's work: the vantage of zero
 ov_beat:                                 ; heartbeat; eax = 1 after a quiet spell
     push rdx
     call hw_rdtsc
