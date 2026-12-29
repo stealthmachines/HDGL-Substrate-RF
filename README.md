@@ -15,7 +15,7 @@ You need a computer (Windows, Linux or macOS) and a USB stick of 16 GB or more.
    **Windows** (PowerShell):
 
    ```powershell
-   irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-t/tools/road/Install-Stick.ps1 | iex
+   irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-w/tools/road/Install-Stick.ps1 | iex
    ```
 
    **Linux or macOS** (Terminal):
@@ -31,7 +31,7 @@ You need a computer (Windows, Linux or macOS) and a USB stick of 16 GB or more.
    time to bring the folder to a new choice. The same names work as flags:
 
    ```powershell
-   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-t/tools/road/Install-Stick.ps1))) -Skip wifi,wifi-aux
+   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-w/tools/road/Install-Stick.ps1))) -Skip wifi,wifi-aux
    ```
 
    (`-Only exe,templeos` takes just those, `-Yes` asks nothing.) The ISO library is
