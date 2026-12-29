@@ -14,8 +14,9 @@
 ; hands that ROM's runtime and payload to rfOS the way the ROM does: the
 ; same 'RFFW' word at 0x7BFC (no BIOS under us: AHCI serves every disk),
 ; the same hand-off bytes, the same entry at 0x8000 in 32-bit protected mode
-; (fw0.1: no vectors, no real mode). The ROM's Omega pair at 0x4C0 is left
-; at zero, the forced origin: the door touches nothing before it.
+; (fw0.1: no vectors, no real mode). The ROM's Ω pair at 0x4C0 starts at
+; zero, the forced origin, when UEFI has gone; from there every port touch of
+; the door is one step of it, as every touch of the ROM is.
 ;
 ; What it takes from the firmware, and only this, as the machine reports it:
 ;   * the memory map (GetMemoryMap), turned into the E820 map at 0x500 that
@@ -56,6 +57,38 @@
 
 BITS 64
 ORG 0
+
+; DOUT port, reg / DIN reg, port: the touch, then one step of the ROM's own Ω
+; (boot/rfos_rom.asm's ROUT/RIN, the same pair at 0x4C0/0x4C8, the same count
+; at 0x4D0, the same key). The pair starts at zero when UEFI has gone: every
+; touch from there on is a step. Keeps every register and the flags.
+%macro D_STEP 2
+    pushfq
+    push rax
+    push rcx
+  %ifidni %1, dx
+    movzx ecx, dx
+  %else
+    mov  ecx, %1
+  %endif
+  %ifidni %2, al
+    movzx eax, al
+  %elifidni %2, ax
+    movzx eax, ax
+  %endif
+    call d_Tport
+    pop  rcx
+    pop  rax
+    popfq
+%endmacro
+%macro DOUT 2
+    out  %1, %2
+    D_STEP %1, %2
+%endmacro
+%macro DIN 2
+    in   %1, %2
+    D_STEP %2, %1
+%endmacro
 
 ; ── headers (file offset = RVA: both alignments 0x1000) ─────────────────────
 mz:
@@ -325,32 +358,38 @@ efi_main:
     ; COM1 38400 8N1 with its FIFO (the ROM's and stage2's own settings)
     mov  dx, 0x3FB
     mov  al, 0x80
-    out  dx, al
+    DOUT dx, al
     mov  dx, 0x3F8
     mov  al, 12
-    out  dx, al
+    DOUT dx, al
     mov  dx, 0x3F9
     xor  al, al
-    out  dx, al
+    DOUT dx, al
     mov  dx, 0x3FB
     mov  al, 3
-    out  dx, al
+    DOUT dx, al
     mov  dx, 0x3FA
     mov  al, 0xC7
-    out  dx, al
+    DOUT dx, al
     lea  rsi, [rel banner]
     call com_puts
     ; both 8259s masked; PIT channel 0 counting (rfOS's delays and the faces' clock read it)
     mov  al, 0xFF
-    out  0x21, al
-    out  0xA1, al
+    DOUT 0x21, al
+    DOUT 0xA1, al
     mov  al, 0x34
-    out  0x43, al
+    DOUT 0x43, al
     xor  al, al
-    out  0x40, al
-    out  0x40, al
+    DOUT 0x40, al
+    DOUT 0x40, al
     call kbc_init
 
+    lea  rsi, [rel touch_msg]          ; how many touches since UEFI left, as the ROM says it
+    call com_puts
+    mov  eax, [0x4D0]
+    call com_dec
+    lea  rsi, [rel touch_msg2]
+    call com_puts
     ; the hand-off bytes rfOS reads (the ROM's, plus this door's 'UE')
     mov  word [0x7FEC], 0x3F8
     mov  byte [0x7FD7], 0x80
@@ -554,6 +593,52 @@ is_ram:
     ret
 
 ; ── after ExitBootServices ─────────────────────────────────────────────────
+; d_T: one step of the ROM's Ω (rom_T): rax = value, rcx = key.
+;   a <- a + b + value + key, b <- a. Keeps every register.
+d_T:
+    push rbx
+    push rdx
+    mov  rdx, [0x4C0]
+    mov  rbx, rdx
+    add  rbx, [0x4C8]
+    add  rbx, rax
+    add  rbx, rcx
+    mov  [0x4C8], rdx
+    mov  [0x4C0], rbx
+    inc  dword [0x4D0]
+    pop  rdx
+    pop  rbx
+    ret
+d_Tport:                               ; rcx = port, rax = value (key: HWK_PORT)
+    push rcx
+    bts  rcx, 40
+    call d_T
+    pop  rcx
+    ret
+; com_dec: eax as decimal on COM1 (each byte a touch)
+com_dec:
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rsi
+    lea  rsi, [rel decbuf + 11]
+    mov  byte [rsi], 0
+    mov  ebx, 10
+.d: xor  edx, edx
+    div  ebx
+    add  dl, '0'
+    dec  rsi
+    mov  [rsi], dl
+    test eax, eax
+    jnz  .d
+    call com_puts
+    pop  rsi
+    pop  rdx
+    pop  rcx
+    pop  rbx
+    pop  rax
+    ret
 com_puts:                              ; rsi = text
     lodsb
     test al, al
@@ -561,14 +646,14 @@ com_puts:                              ; rsi = text
     mov  ah, al
     mov  dx, 0x3FD
     mov  ecx, 0x100000
-.w: in   al, dx
+.w: DIN al, dx
     test al, 0x20
     jnz  .s
     dec  ecx
     jnz  .w
 .s: mov  dx, 0x3F8
     mov  al, ah
-    out  dx, al
+    DOUT dx, al
     jmp  com_puts
 .x: ret
 
@@ -602,7 +687,7 @@ kbc_init:
 .x: ret
 kbc_wait_in:
     mov  ecx, 0x100000
-.l: in   al, 0x64
+.l: DIN al, 0x64
     test al, 2
     jz   .o
     dec  ecx
@@ -612,32 +697,32 @@ kbc_cmd:
     mov  ah, al
     call kbc_wait_in
     mov  al, ah
-    out  0x64, al
+    DOUT 0x64, al
     ret
 kbc_wr:
     mov  ah, al
     call kbc_wait_in
     mov  al, ah
-    out  0x60, al
+    DOUT 0x60, al
     ret
 kbc_rd:
     mov  ecx, 0x100000
-.l: in   al, 0x64
+.l: DIN al, 0x64
     test al, 1
     jnz  .r
     dec  ecx
     jnz  .l
     stc
     ret
-.r: in   al, 0x60
+.r: DIN al, 0x60
     clc
     ret
 kbc_flush:
     mov  ecx, 64
-.l: in   al, 0x64
+.l: DIN al, 0x64
     test al, 1
     jz   .x
-    in   al, 0x60
+    DIN al, 0x60
     dec  ecx
     jnz  .l
 .x: ret
@@ -686,6 +771,9 @@ m_small: dw __utf16__(`rfOS UEFI door: the screen is smaller than 640x400: stopp
 m_nomap: dw __utf16__(`rfOS UEFI door: no memory map from the firmware: stopped, nothing written\r\n`), 0
 m_busy:  dw __utf16__(`rfOS UEFI door: rfOS's fixed addresses are not free RAM on this machine: stopped, nothing written\r\n`), 0
 m_exit:  dw __utf16__(`rfOS UEFI door: the firmware would not let go (ExitBootServices): stopped, nothing written\r\n`), 0
+touch_msg  db 'rfOS UEFI door: ', 0
+touch_msg2 db " touches since UEFI left, each one step of the ROM's own ", 0xCE, 0xA9, ' (added into ', 0xCE, 0xA9, ' at the census)', 13, 10, 0
+decbuf     times 12 db 0
 banner db 13,10,'rfOS UEFI door: memory map and framebuffer from the firmware, UEFI gone',13,10,0
 
 %include "fw_font.inc"
