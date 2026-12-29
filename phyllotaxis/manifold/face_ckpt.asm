@@ -326,6 +326,7 @@ ck_tick:
     cmp  [rel gx_count], rax
     jb   .t0
     mov  qword [rel ck_lim], 0
+    mov  qword [rel ck_next], -1         ; no minute checkpoint after the last one
     call ck_save
     mov  rax, [rel ck_gen]               ; the piece is done: its generation, for the
     mov  [rel ck_done], rax              ;   carrier to give back
