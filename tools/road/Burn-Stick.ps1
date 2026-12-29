@@ -44,12 +44,22 @@ $REND = 16777216L                                   # rfOS's own space ends at 8
 
 # the library: name, repo path, SHA-256, file it gives, where on the drive, what
 $lib = @(); $base = $null
+$mirror = @()
 if (Test-Path -LiteralPath "$here\LIBRARY.txt") {
     foreach ($l in Get-Content -LiteralPath "$here\LIBRARY.txt") {
         $f = $l.Trim() -split '\s+', 6
         if ($f[0] -eq 'base') { $base = $f[1] }
+        elseif ($f[0] -eq 'mirror' -and $f.Count -ge 3) { $mirror += ,@($f[1], $f[2]) }   # mirror  first-address  same-files-at
         elseif ($f.Count -ge 5 -and $f[0] -notlike '#*') { $lib += [pscustomobject]@{ Name = $f[0]; Path = $f[1]; Sha = $f[2]; File = $f[3]; To = $f[4]; What = $f[5] } }
     }
+}
+function Get-Url($u, $to) {                           # the address first; failing that, each mirror whose first
+    try { Invoke-WebRequest -UseBasicParsing -Uri $u -OutFile $to; return } catch { $err = $_ }   #   address it starts
+    foreach ($m in $mirror) {                         #   with (every file is checked by size and SHA-256
+        if ($u.StartsWith($m[0])) {                   #   after, so a mirror can't slip in anything different)
+            '    not there: trying ' + $m[1]
+            try { Invoke-WebRequest -UseBasicParsing -Uri ($m[1] + $u.Substring($m[0].Length)) -OutFile $to; return } catch { $err = $_ } } }
+    throw $err
 }
 function Get-Lib($e) {                                # fetch one library entry into this folder, checked first
     if ($e.Path -eq '-') { return "  $($e.Name): bring your own: put $($e.File) in this folder (SHA-256 $($e.Sha))" }
@@ -58,7 +68,22 @@ function Get-Lib($e) {                                # fetch one library entry 
     "  fetching $($e.Path)"
     $ProgressPreference = 'SilentlyContinue'
     [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-    Invoke-WebRequest -UseBasicParsing -Uri "$base/$($e.Path)" -OutFile $tmp
+    $url = if ($e.Path -match '^https://') { $e.Path } else { "$base/$($e.Path)" }   # a full address: another shelf (josefkulovany.com)
+    if ($url -like '*.recipe') {                          # a shelf recipe: the pack is put together from the
+        $root = $url -replace '/packs/[^/]+$', ''         #   shelf's files, each one checked, then the whole
+        $rc = "$tmp.recipe"; $part = "$tmp.part"       #   pack against the library's SHA-256 below
+        Get-Url $url $rc
+        $out = [IO.File]::Create($tmp)
+        try { foreach ($r in (Get-Content -LiteralPath $rc | Where-Object { $_ -and $_ -notlike '#*' })) {
+            $h, $n, $rel = $r.Trim() -split ' ', 3
+            Get-Url "$root/$($rel -replace ' ', '%20')" $part
+            if ((Get-Item -LiteralPath $part).Length -ne [int64]$n -or (Get-FileHash -Algorithm SHA256 -LiteralPath $part).Hash.ToLower() -ne $h) {
+                throw "shelf file $rel is not the recipe's. Nothing was written to any stick." }
+            $b = [IO.File]::ReadAllBytes($part); $out.Write($b, 0, $b.Length) } }
+        catch { $out.Close(); Remove-Item -LiteralPath $tmp -ErrorAction SilentlyContinue; throw }   # no half pack left behind
+        finally { $out.Close(); Remove-Item -LiteralPath $rc, $part -ErrorAction SilentlyContinue }
+    }
+    else { Get-Url $url $tmp }
     $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmp).Hash.ToLower()
     if ($got -ne $e.Sha) { Remove-Item -LiteralPath $tmp; throw "$($e.Path) is not this version's file (SHA-256 $got). Nothing was written to any stick." }
     if ($tmp -like '*.zip' -and $e.File -notlike '*.zip') {                            # unpacked beside this script, all but
