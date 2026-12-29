@@ -333,7 +333,15 @@ cr_cmd:
     call sub_puts
     mov  rax, [rel cr_bad]
     call sub_putdec
-    lea  rsi, [rel cr_m0c]
+    lea  rsi, [rel cr_m0c]               ; the fabric's folds this machine took
+    call sub_puts
+    mov  rax, [rel zr_pn]
+    call sub_putdec
+    lea  rsi, [rel cr_m0e]
+    call sub_puts
+    mov  rax, [rel zr_ps]
+    call sub_putdec
+    lea  rsi, [rel cr_m0f]
     call sub_puts
     pop  r11
     pop  r10
@@ -416,9 +424,11 @@ cr_tramp_end:
 
 section .rodata
 cr_m0:   db "[cores] ",0
-cr_m0b:  db " of the lattice, all stepping the one Omega; steps they added: ",0
+cr_m0b:  db " of the lattice in the one Omega; steps: ",0
 cr_m0d:  db "; checks that failed: ",0
-cr_m0c:  db 10,"        FIRE, WATER, EARTH, WIND: own 768-bit cells, into Omega per 65536 steps",10,0
+cr_m0c:  db "; fabric: ",0
+cr_m0e:  db " folds, ",0
+cr_m0f:  db " steps",10,0
 
 section .bss
 alignb 8

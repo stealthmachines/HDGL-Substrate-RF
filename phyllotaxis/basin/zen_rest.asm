@@ -136,6 +136,8 @@ zr_fold:
 ; It is never given on, so no fold comes back as one's own. eax = 1 if folded.
             align 8
 zr_out:     dq 1, 0, 0
+zr_pn:      dq 0                         ; peers' folds taken
+zr_ps:      dq 0                         ;   and their steps
 zr_give:                                 ; rax = p, rdx = q, both kept
     push rbx
     push rcx
@@ -186,6 +188,8 @@ zr_peer:
     and  rsi, -3                         ; norm+1 is 0 or 2 (the norm is -1 or +1), nothing else
     jnz  .bad
     call zr_fold
+    inc  qword [rel zr_pn]               ; folds taken from the fabric, and their
+    add  [rel zr_ps], rcx                ;   steps (`cores` shows both)
     sub  rcx, CR_FOLD                    ; zr_fold counted 65536 of them
     lock add qword [rel cr_steps], rcx
     mov  eax, 1
