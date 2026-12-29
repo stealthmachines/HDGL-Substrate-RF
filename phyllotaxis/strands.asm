@@ -25,3 +25,4 @@ section .text
 %include "picture.asm"
 %endif
 %endif
+%include "carry_door.asm"

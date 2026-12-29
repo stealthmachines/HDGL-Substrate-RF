@@ -1154,6 +1154,8 @@ wm_sum:                                  ; rsi, ecx bytes, eax = so far → ax =
 wm_poll:
     call zen_rest                        ; the wormhole's waits run the vantage of zero too
     call wf_fold                         ; this machine's folds out, about once a second
+    mov  eax, 24                         ; a piece being carried (carry.asm)
+    call cy_door
     cmp  byte [rel w_via], 0
     je   .w
 .v: lea  rdi, [rel w_vbuf]
@@ -2748,6 +2750,11 @@ wf_out:                                  ; rsi, ecx bytes → everyone
 wf_rx:
     cmp  ecx, 4
     jb   wf_out.x
+    mov  eax, [rsi]
+    and  eax, 0xFFFFFF
+    cmp  eax, 'FBK'                      ; a piece's part: carry.asm
+    mov  eax, 16
+    je   cy_door
     cmp  ecx, 280
     ja   wf_out.x
     mov  eax, [rsi]
@@ -2956,7 +2963,10 @@ wf_say:
     pop  rsi
     sub  rsi, 7
     jmp  wf_join
-.s: push rsi
+.s: mov  eax, 8                         ; fab give / fab take: carry.asm
+    call cy_door
+    jnc  .x
+    push rsi
     call wf_on
     pop  rsi
     jne  .no
@@ -3417,7 +3427,7 @@ m_fhave:   db "[drop] a rider by that name is already on this stick",10,0
 m_ffull:   db "[drop] the rider list is full",10,0
 m_fuse:    db "[drop] fetch <name>: a file in your own drop (dls lists them);",10
            db "  fetch ark/<name>: in the ark's drop, the same for everyone (als lists them)",10,0
-m_rfull:   db 10,"[wormhole] rfOS's own space on this stick (up to 8 GB) is full: not kept",10,0
+m_rfull:   db 10,"[wormhole] rfOS's own space (8 GB) is full: not kept",10,0
 m_ixhead:  db "ISOS on this stick: name, first LBA, bytes",10,0
 m_snoans:  db 10,"[drop] the ark stopped answering: stopped",10,0
 adm_pub:   db 0xeb,0xb8,0x69,0xc8,0x29,0x3e,0xf3,0x5a,0x3b,0x9d,0x37,0x1e,0xe4,0x15,0x7a,0xc5   ; the admin's public key
@@ -3438,8 +3448,8 @@ wa_m_now:  db " (unix seconds; now ",0
 wa_m_close:db ")",10,0
 wa_m_keep: db "[ark] this ark epoch has no end set",10,0
 wa_m_over: db "[ark] this ark epoch has ended",10,0
-wa_m_bad:  db "[ark] an admin line not as it should be: adm <count> <id>=<tag>,... <command>",10,0
-wa_m_ref:  db "[ark] admin line refused here: its tag doesn't match the admin's key",10,0
+wa_m_bad:  db "[ark] a bad admin line: adm <count> <id>=<tag>,... <command>",10,0
+wa_m_ref:  db "[ark] admin line refused: its tag isn't the admin's key's",10,0
 wa_m_again:db "[ark] admin line refused here: heard before",10,0
 wa_m_nokey:db "[admin] no key on this stick (LBA 81900): admin lines are signed with it",10,0
 wa_m_none: db "[admin] no instance holding the ark answered (fabric?)",10,0
