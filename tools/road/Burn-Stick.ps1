@@ -230,6 +230,9 @@ if ($missing) {
     "Chosen but not in this folder, so not on the stick: $($missing -join ', ')."
     if ($missing -contains 'exe' -or $missing -contains 'ovcli') { "  (Windows Defender may have quarantined it as Wacatac.B!ml, a false positive on small unsigned programs: Windows Security > Protection history can restore it, then run this again.)" }
 }
+Write-VolumeCache -DriveLetter $p.DriveLetter               # all of it on the stick now, nothing waiting in
+Set-Location -LiteralPath $env:SystemRoot                   #   Windows' cache, and this window off the drive,
+[GC]::Collect(); [GC]::WaitForPendingFinalizers()           #   so Windows lets it be ejected
 "The stick is ready: $what. It opens in Windows as $d (RFOS)."
 "Double-click rfos-self.exe on it: rfOS, F5 the wormhole, F6 an ISO from the ISOs folder, drag files onto the window."
 "Or start a computer from it the BIOS (legacy) way."
