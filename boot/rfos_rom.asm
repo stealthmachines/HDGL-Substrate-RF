@@ -234,6 +234,11 @@ pm32:
 
     call vga_text                                ; the display, no VGA BIOS
     call kbc_init                                ; the keyboard as rfOS reads it
+    mov  al, 0x34                                ; the timer as a BIOS leaves it: PIT
+    out  0x43, al                                ;   channel 0, rate generator, count
+    xor  eax, eax                                ;   65536 (18.2 Hz). rfOS's own delays
+    out  0x40, al                                ;   and the faces' clock read this
+    out  0x40, al                                ;   channel counting down
 
     ; ── COM1 38400 8N1, FIFO on (stage2's own settings) ──
     mov  dx, 0x3FB
