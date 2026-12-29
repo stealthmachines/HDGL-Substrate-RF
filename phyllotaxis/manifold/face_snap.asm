@@ -58,6 +58,7 @@ SN_LBA      equ 115808
 SN_PAGES    equ TF_GSIZE >> 12            ; 151,552 pages of 4 KB
 SN_HIPG     equ GX_HISZ >> 12             ; and 163,840 above 4 GB (gx_hi)
 SN_MAPB     equ (SN_PAGES + SN_HIPG) >> 3 ; 39,424 bytes
+sn_mapfit   equ 1 / ((sn_map + SN_MAPB) <= 0x0E780000)   ; (the map ends below lend)
 SN_BUF      equ 0x0D00000                 ; staging, 256 KB (the rf capture area)
 SN_BUFSEC   equ 512
 SN_VXB      equ 0x0CB0000                 ; face window, EPT, VMXON, VMCS, TSS, GDT, x87, APIC, HPET pages
@@ -1021,7 +1022,8 @@ sn_m_test:   db "[temple] test: both pattern pages came back",10,0
 sn_m_nosnap: db "[temple] no saved session on this stick",10,0
 sn_m_noiso:  db "[temple] restored, but the TempleOS volume could not be read: not run",10,0
 
-sn_map      equ 0x0E708000               ; the page map (39 KB), out of low memory, past the wormhole (16 KB at 0x0E700000), below lend
+sn_map      equ 0x0E710000               ; the page map (39 KB), out of low memory, past the wormhole
+                                         ;   (0x0E700000, its bss to about 0x0E708645), below lend (0x0E780000)
                                          ;   (cleared or read before each use)
 section .bss
 alignb 8
