@@ -502,9 +502,20 @@ cy_done:
     lea  rsi, [rel cy_m_in2]
     jmp  sub_puts
 
-; cy_tick: a run that has not come whole in a while is asked for again
+; cy_tick: a run that has not come whole in a while is asked for again; a
+; piece run to its last step (keep's ck_done: that checkpoint's generation)
+; is given back by itself, once
 cy_tick:
-    cmp  byte [rel cy_ph], 0
+    mov  rax, [ck_done]
+    test rax, rax
+    jz   .t
+    cmp  rax, [rel cy_gave]
+    je   .t
+    mov  [rel cy_gave], rax
+    lea  rsi, [rel cy_m_back]
+    call sub_puts
+    jmp  cy_give
+.t: cmp  byte [rel cy_ph], 0
     je   .x
     call hw_rdtsc
     sub  rax, [rel cy_at]
@@ -515,12 +526,13 @@ cy_tick:
 
 cy_m_give:  db "[fab] giving this machine's newest checkpoint, piece ",0
 cy_m_none:  db "[fab] no whole checkpoint of this build here to give",10,0
-cy_m_wait:  db "[fab] taking the next piece offered",10,0
+cy_m_wait:  db "[fab] taking the next piece offered (the giver types fab give)",10,0
 cy_m_take:  db "[fab] taking piece ",0
 cy_m_other: db "[fab] a piece of another build: not taken",10,0
 cy_m_bad:   db "[fab] the piece did not come whole: stopped (the other area is as it was)",10,0
 cy_m_in:    db "[fab] the piece is in: ",0
-cy_m_in2:   db " sectors, header last. Restart: the face runs on from it",10,0
+cy_m_in2:   db " sectors, header last. To run it: quit, then moire templeos keep resume",10,0
+cy_m_back:  db "[fab] the piece reached its last step: given back (the giver types fab take)",10,0
 
     align 64
 cy_end:
@@ -529,6 +541,7 @@ cy_hs:     resb 512
 cy_hdr:    resb 512
 cy_g:      resq 2
 cy_gmax:   resq 1
+cy_gave:   resq 1
 cy_n:      resq 2
 cy_t:      resq 1
 cy_at:     resq 1
