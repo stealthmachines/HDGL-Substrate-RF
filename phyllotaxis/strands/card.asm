@@ -88,6 +88,13 @@ sh_ok:   db 0
 OB_LBA      equ 81902                    ; between the instance key (81901)
                                          ;   and the wormhole's claims (81904)
 ob_boot:
+    lea  rax, [rel tv_step]              ; the hatch's wait does the vantages
+    mov  [rel ov_tvp], rax
+    mov  eax, 5                          ; from 5 each boot; the counts at 0
+    mov  dr0, rax
+    xor  eax, eax
+    mov  dr1, rax
+    mov  dr2, rax
     call ob_rd
     jne  .x
     movzx eax, byte [rel ob_buf + 8]
@@ -175,7 +182,230 @@ ob_cmd:
     lea  rsi, [rel ob_m_wr]
 .q: call sub_puts
     lea  rsi, [rel ob_m1]
-    jmp  sub_puts
+    call sub_puts
+    jmp  tv_show
+
+; ── cold compute-overunity: the wait does real work (Josef 2026-12-28) ──────
+; Josef's tri-vantage oracle (zchg.org 1072), one odd candidate n per turn of
+; the hatch's wait, in registers only:
+;   V1 (aether)  n mod 6 is 1 or 5
+;   V2 (lambda)  2^(n-1) mod n = 1
+;   V0 (phi)     L(n) mod n = 1          (the Lucas number, by its ladder)
+; Collapse is all three agreeing. A collapse is checked by strong tests (bases
+; the primes to 37: exact below 2^64); a composite that collapsed is the
+; prize (as 1099's), and only then is memory touched: it is recorded.
+; State lives in registers: DR0 = the next n, DR1 = candidates done, DR2 =
+; collapses that were prime, DR3 the strong tests' bases (the debug address
+; registers: DR7 keeps every breakpoint off, so they are plain registers to
+; this OS; SSE is not enabled outside the faces). GPRs used: rax rcx rdx rsi
+; rdi r8-r11 (none the wait keeps), no stack but the calls.
+tv_step:
+    mov  r8, dr0
+    cmp  r8, 5
+    jae  .h
+    mov  r8d, 5
+.h: lea  rax, [r8 + 2]
+    mov  dr0, rax
+    mov  rax, dr1
+    inc  rax
+    mov  dr1, rax
+    mov  rax, r8                         ; V1
+    xor  edx, edx
+    mov  ecx, 6
+    div  rcx
+    cmp  edx, 1
+    je   .v2
+    cmp  edx, 5
+    jne  .r
+.v2:mov  r10d, 2                         ; V2
+    lea  r11, [r8 - 1]
+    call tv_pow
+    cmp  r9, 1
+    jne  .r
+    call tv_lucas                        ; V0
+    cmp  rax, 1
+    jne  .r
+    call tv_mr                           ; collapse: prime, or the prize
+    test eax, eax
+    jnz  .z
+    mov  rax, dr2
+    inc  rax
+    mov  dr2, rax
+.r: ret
+.z: mov  eax, [rel tv_np]                ; the one touch of memory
+    mov  ecx, eax
+    and  ecx, 15
+    mov  [rel tv_last + rcx*8], r8
+    inc  eax
+    mov  [rel tv_np], eax
+    ret
+
+; tv_pow: r10^r11 mod r8 → r9 (rax rdx r10 r11)
+tv_pow:
+    mov  r9d, 1
+    mov  rax, r10
+    xor  edx, edx
+    div  r8
+    mov  r10, rdx
+.l: test r11, r11
+    jz   .x
+    test r11b, 1
+    jz   .s
+    mov  rax, r9
+    mul  r10
+    div  r8
+    mov  r9, rdx
+.s: mov  rax, r10
+    mul  r10
+    div  r8
+    mov  r10, rdx
+    shr  r11, 1
+    jmp  .l
+.x: ret
+
+; tv_add: rax = (rax + rcx) mod r8, both below r8
+tv_add:
+    add  rax, rcx
+    jc   .s
+    cmp  rax, r8
+    jb   .x
+.s: sub  rax, r8
+.x: ret
+
+; tv_lucas: → rax = L(n) mod n, the Lucas sequence V(1, -1) by its ladder:
+; V(2k) = V(k)^2 - 2(-1)^k, V(2k+1) = V(k)V(k+1) - (-1)^k
+tv_lucas:
+    mov  esi, 2                          ; V(0)
+    mov  edi, 1                          ; V(1)
+    xor  r11d, r11d                      ; k's parity
+    bsr  r10, r8
+.b: mov  rax, rsi
+    mul  rdi
+    div  r8
+    mov  rax, rdx
+    lea  rcx, [r8 - 1]
+    test r11d, r11d
+    jz   .t
+    mov  ecx, 1
+.t: call tv_add
+    mov  r9, rax                         ; V(2k+1)
+    bt   r8, r10
+    jc   .one
+    mov  rax, rsi
+    mul  rsi
+    div  r8
+    mov  rax, rdx
+    lea  rcx, [r8 - 2]
+    test r11d, r11d
+    jz   .u
+    mov  ecx, 2
+.u: call tv_add
+    mov  rsi, rax
+    mov  rdi, r9
+    xor  r11d, r11d
+    jmp  .n
+.one:
+    mov  rax, rdi
+    mul  rdi
+    div  r8
+    mov  rax, rdx
+    mov  ecx, 2
+    test r11d, r11d
+    jz   .w
+    lea  rcx, [r8 - 2]
+.w: call tv_add
+    mov  rdi, rax
+    mov  rsi, r9
+    mov  r11d, 1
+.n: sub  r10, 1
+    jnc  .b
+    mov  rax, rsi
+    ret
+
+; tv_mr: eax = 1 if r8 is composite (strong tests to the bases 2..37 that are
+; prime: exact for every n below 2^64); the base mask rides in DR3
+tv_mr:
+    lea  rdi, [r8 - 1]
+    bsf  rcx, rdi
+    shr  rdi, cl                         ; d
+    mov  rax, (1<<2)|(1<<3)|(1<<5)|(1<<7)|(1<<11)|(1<<13)|(1<<17)|(1<<19)|(1<<23)|(1<<29)|(1<<31)|(1<<37)
+    mov  dr3, rax
+.a: mov  rsi, dr3
+    test rsi, rsi
+    jz   .p
+    bsf  r10, rsi
+    btr  rsi, r10
+    mov  dr3, rsi
+    cmp  r10, r8
+    jae  .a
+    mov  r11, rdi
+    call tv_pow
+    cmp  r9, 1
+    je   .a
+    lea  rsi, [r8 - 1]
+    mov  rcx, rsi
+    bsf  rcx, rcx                        ; s
+.q: cmp  r9, rsi
+    je   .a
+    dec  rcx
+    jz   .c
+    mov  rax, r9
+    mul  r9
+    div  r8
+    mov  r9, rdx
+    jmp  .q
+.c: mov  eax, 1
+    ret
+.p: xor  eax, eax
+    ret
+
+tv_show:
+    lea  rsi, [rel tv_m0]
+    call sub_puts
+    mov  rax, dr1
+    call sub_putdec
+    lea  rsi, [rel tv_m1]
+    call sub_puts
+    mov  rax, dr2
+    call sub_putdec
+    lea  rsi, [rel tv_m2]
+    call sub_puts
+    mov  eax, [rel tv_np]
+    call sub_putdec
+    lea  rsi, [rel tv_m3]
+    call sub_puts
+    mov  rax, dr0
+    call sub_putdec
+    lea  rsi, [rel tv_m4]
+    call sub_puts
+    mov  ecx, [rel tv_np]
+    cmp  ecx, 16
+    jbe  .k
+    mov  ecx, 16
+.k: xor  edx, edx
+.l: cmp  edx, ecx
+    jae  .e
+    push rcx
+    push rdx
+    mov  rax, [rel tv_last + rdx*8]
+    call sub_putdec
+    mov  al, ' '
+    call sub_putc
+    pop  rdx
+    pop  rcx
+    inc  edx
+    jmp  .l
+.e: mov  al, 10
+    jmp  sub_putc
+
+tv_m0:   db "[cold] the hatch's wait, the three vantages (1072): ",0
+tv_m1:   db " candidates, ",0
+tv_m2:   db " collapses that were prime, ",0
+tv_m3:   db " that were composite (the prize); next n ",0
+tv_m4:   db 10,"  prizes (the last 16): ",0
+align 8
+tv_np:   dd 0, 0
+tv_last: times 16 dq 0
 
 ob_m0:   db "[overlord] at boot: ",0
 ob_m_off: db "closed (only `overlord` here opens it)",0

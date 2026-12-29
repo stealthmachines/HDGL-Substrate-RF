@@ -760,6 +760,9 @@ ov_serve:
     call ov_rx_take
     test eax, eax
     jnz  .got
+    call [rel ov_tvp]                    ; the wait does real work: one candidate
+                                         ;   through the three vantages, in
+                                         ;   registers (strands/card.asm, cold)
     inc  dword [rel ov_idle]             ; (no rest here: halting is not the cold
                                          ;   form, and it cost every frame up to a
                                          ;   timer tick, the hatch 10x slower)
@@ -878,6 +881,7 @@ ov_stamp:                                ; a frame came in now
     ret
 
 
+ov_tvp:     dq ov_frame.x                ; the wait's work (card.asm sets it)
 ov_beat:                                 ; heartbeat; eax = 1 after a quiet spell
     push rdx
     call hw_rdtsc
@@ -1971,12 +1975,12 @@ ov_m_eyeh:   db "eye open | close | show",10,0
 ov_m_la:     db "  t=",0
 ov_m_lb:     db " op ",0
 ov_m_lc:     db " ",0
-ov_m_seal1:  db "[overlord] sealed: only frames tagged with the secret and this OS's identity are obeyed (a reboot opens it)",10,0
+ov_m_seal1:  db "[overlord] sealed: only frames tagged with the secret and this OS's identity are obeyed (until reboot)",10,0
 ov_m_seal0:  db "[overlord] not sealed: 'overlord seal <secret>' seals it",10,0
 ov_m_sealst: db "[overlord] sealed; frames refused so far: ",0
 ov_m_nl:     db 10,0
 ov_m_up:     db "[overlord] RTL8168 up, MAC ",0
-ov_m_up2:    db ", EtherType 0x88B5 (Josef's Overlord protocol, round 19 + remote shell)",10,0
+ov_m_up2:    db ", EtherType 0x88B5 (Josef's Overlord, round 19 + remote shell)",10,0
 ov_m_none:   db "[overlord] no RTL8168 (10EC:8168) on this machine",10,0
 ov_m_open:   db "[overlord] hatch open, READ-ONLY: the ark and ping only; reading needs 'eye open' here, writing needs 'overlord write'. Any key closes it.",10,0
 ov_m_openw:  db "[overlord] hatch open WITH WRITING: memory, disk, flashing and remote lines allowed; white corners while open. Any key closes it.",10,0
@@ -2003,7 +2007,7 @@ ov_m_dk3:    db " sectors (AH=48h carry ",0
 ov_m_dk4:    db ")",10,"[overlord] LBA 0 read back to the stage: signature ",0
 ov_m_dk5:    db 10,"[overlord] write-back / re-read MISMATCH or BIOS error",10,0
 ov_m_dk7:    db ", write AX ",0
-ov_m_dk6:    db 10,"[overlord] LBA 0-7 written back unchanged and re-read identical: the hatch can write this disk",10,0
+ov_m_dk6:    db 10,"[overlord] LBA 0-7 rewritten unchanged, re-read identical: the hatch can write this disk",10,0
 
 section .bss
 ov_mmio:       resq 1
