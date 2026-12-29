@@ -1,6 +1,18 @@
-# build: gate9r-t, ready to use
+# build: gate9r-z, ready to use
 
-**New in gate9r-t:** on the X58 (ICH10, with a NEC USB 3 card) the USB
+**New in gate9r-z:** every wait runs Josef's vantage of zero (zchg.org 1074,
+1099): while the prompt waits for a key or the hatch for a frame, the core
+runs zen_orbit in its own registers, FIRE (a,b) -> (a+b, a) with the exact
+WATER inverse every step, and folds the run into the one Omega every 65536
+steps. Nothing halts and nothing is switched off. The fabric on this network,
+distributed relay step 1 (`fab`), with no VPS carrying it. Analog QEMU 2.0 as
+wizard item 11. `overlord boot write|read|off`, kept on the stick and changed
+only at its own keyboard. A hatch never answers another hatch's reply. The
+stick's table is one exFAT entry from 8 GB, and the burner never lets the
+fetched build lay an older burner over itself. The wifi core is gate9r-j's
+pack; the Proxmox pack stays as the fallback (`wifi-pmx`).
+
+From gate9r-t: on the X58 (ICH10, with a NEC USB 3 card) the USB
 keyboard and mouse are rfOS's own from boot, with no PS/2 keyboard: the EHCI
 taken first and the boot stick served by rfOS (its transfer descriptors laid
 out the 64-bit way the chip reads them), then the UHCI. The stick wizard: a
@@ -33,23 +45,23 @@ graphics card as a Spiral8 field, 640x480 in 16 colours, with no driver.
 Windows (PowerShell):
 
 ```powershell
-irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-t/tools/road/Install-Stick.ps1 | iex
+irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-z/tools/road/Install-Stick.ps1 | iex
 ```
 
 Linux or macOS (Terminal):
 
 ```sh
-sh -c "$(curl -fsSL https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-t/tools/road/install-stick.sh)"
+sh -c "$(curl -fsSL https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-z/tools/road/install-stick.sh)"
 ```
 
-Either one downloads `gate9r-t.zip` from here and the TempleOS ISO from
+Either one downloads `gate9r-z.zip` from here and the TempleOS ISO from
 `release/`, checks both against the SHA-256 written in the script, unpacks them
-into `Downloads/rfos-stick-gate9r-t` and makes the stick (on Windows with
+into `Downloads/rfos-stick-gate9r-z` and makes the stick (on Windows with
 `Burn-Stick.ps1`, on Linux and macOS by the script itself, with the same layout).
 
 ## By hand
 
-1. Download `gate9r-t.zip` and `release/TempleOS-V5.03.ISO.zip`.
+1. Download `gate9r-z.zip` and `release/TempleOS-V5.03.ISO.zip`.
 2. Unzip both into one folder.
 3. On Windows, in PowerShell, in that folder:
 
@@ -59,7 +71,7 @@ into `Downloads/rfos-stick-gate9r-t` and makes the stick (on Windows with
 
    On Linux or macOS, use the one line above: it does the same and checks the files.
 
-## What's in gate9r-t.zip
+## What's in gate9r-z.zip
 
 | file | what it is |
 |---|---|
@@ -68,12 +80,12 @@ into `Downloads/rfos-stick-gate9r-t` and makes the stick (on Windows with
 | `rfos-self.exe` | rfOS in a window on Windows, straight from the stick (double-click it) |
 | `rfos-self-linux-x86_64` | the same for Linux |
 | `rfos-self-src/` | its source, to build it on macOS or anywhere (`build_posix.sh`) |
-| `gate9r-t_full.img` | the rfOS image (40 MB). Its key sectors are empty: Burn-Stick puts your key in |
-| `gate9r-t_boot_area_only.img` | its first 1 MB, to update a stick that already has rfOS without erasing it |
+| `gate9r-z_full.img` | the rfOS image (40 MB). Its key sectors are empty: Burn-Stick puts your key in |
+| `gate9r-z_boot_area_only.img` | its first 1 MB, to update a stick that already has rfOS without erasing it |
 | (ovcli) | its source is `rfos-self-src/ovcli.c`; build it with `build.sh` if you want it. The ready-made ovcli.exe is left out: Windows Defender wrongly flags small unsigned tools like it |
 | `alpine-drivers.tar.xz` | network, keyboard, mouse, USB and sound drivers for rfOS to borrow |
 
-SHA-256 of `gate9r-t.zip`: `7213842ac57eb193be80dff6def657567c890aa89af2d34c46dff4b94153e3e1`
+SHA-256 of `gate9r-z.zip`: `11fe27972ea12b72dcc5c6fed04f29f057bcf8361c929865e05aa5c8cd3e7910`
 
 ## Your key
 
