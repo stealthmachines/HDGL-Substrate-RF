@@ -14,8 +14,8 @@ INNER_LBA   := 1024
 INNER_SECTORS := 128
 WORLD_LBA   := 1152
 WORLD_SECTORS := 64
-WORM_LBA    := 1216
-WORM_SECTORS := 32
+WORM_LBA    := 1392
+WORM_SECTORS := 64
 LEND_LBA    := 1248
 LEND_SECTORS := 64
 IMG_SECTORS := 81920
@@ -116,7 +116,7 @@ $(B)/BOOTX64.EFI: boot/hdgl_uefi_stub.asm | $(B)
 
 # disk: LBA0 MBR | LBA1 stage2 | LBA2-65 runtime | LBA66.. firmware glyphs
 #       | LBA256.. substrate payload | LBA1024.. inner OS (runs inside TempleOS)
-#       | LBA1216.. wormhole (online, the ark's terminal)
+#       | LBA1392..1455 wormhole (online, the ark's terminal; 1216..1247 left empty)
 #       | LBA1248.. lend (`wifi`) | LBA1312.. card (`card`) | LBA524288.. its Linux face (tools/adapter-pack)
 #       | LBA2048.. HDGL-SQL module
 #       | LBA4096..77831 HDGL-SQL strands + signs.hdgl | 40 MB total

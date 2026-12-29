@@ -974,6 +974,10 @@ sub_dispatch:
     call sub_word
     test eax, eax
     jnz  .nwm
+    lea  rdi, [rel c_overlord]           ;   and `overlord`: the hatch in the ark
+    call sub_word
+    test eax, eax
+    jnz  .nwm
     call [WM_BASE + 16]
     mov  eax, 1
     jmp  .done
