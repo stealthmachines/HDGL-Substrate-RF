@@ -17,4 +17,4 @@ templeos  release/TempleOS-V5.03.ISO.zip  3bd8e0ba743c10a7d299f6a24f8cd687b887f5
 wifi      release/wifi/wifi.pack          c5d14bed49a38584dc102d0272680299d1258fbd214d7a78c8597f0656946b54  wifi.pack        rider the wifi face's core: kernel, 76 drivers, firmware (97 MB)
 wifi-aux  release/wifi/wifi-aux.tar.xz    a152971f9d861213a4d8fa30528cae12ead7a868766581af15fc375cf40fa71a  wifi-aux.tar.xz  more  every other adapter's driver and firmware, for later (49 MB)
 pbs       -                               2fb299deac3929253712c9c3dfc9237edbe70af83c8848467616b771a1d5453e  proxmox-backup-server_4.2-1.iso  ISOs  Proxmox Backup Server 4.2-1, bring your own (1.48 GB); pbs.save is made on your own stick
-analog-qemu release/fw/analog-qemu.rider    d98cc641e3317eab73d203b26c45da7d00ceca458d871ac0ef8f2c33065b38fd  analog-qemu.zip  rider Analog QEMU 2.0: rfOS as the machine's own firmware, run.cmd starts it in QEMU (QEMU only, no flash)
+analog-qemu release/fw/analog-qemu.rider    4de697d9ddd040b4bd2991bb706a1a9cbae57e44409c9f2fb2d48dd3236527aa  analog-qemu.zip  rider Analog QEMU 2.0: rfOS as the machine's own firmware, run.cmd starts it in QEMU (QEMU only, no flash)
