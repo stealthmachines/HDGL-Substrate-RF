@@ -3559,3 +3559,4 @@ wf_ring:   resq 16
 wf_rn:     resd 1
 wf_tk:     resb 1
 wm_bss_end:
+wm_fit equ 1 / (wm_bss_end <= 0x0E710000)  ; the face saves' page map (face_snap sn_map) sits from 0x0E710000
