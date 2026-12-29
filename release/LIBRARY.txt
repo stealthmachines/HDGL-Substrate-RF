@@ -22,4 +22,4 @@ wifi      release/wifi/wifi.pack          08c5c93fa4a9420560c9837466c53069665d49
 wifi-pmx  release/wifi/wifi-proxmox.pack     c5d14bed49a38584dc102d0272680299d1258fbd214d7a78c8597f0656946b54  wifi-proxmox.pack  more  the Proxmox wifi pack, the fallback core (97 MB)
 wifi-aux  release/wifi/wifi-aux.tar.xz    a152971f9d861213a4d8fa30528cae12ead7a868766581af15fc375cf40fa71a  wifi-aux.tar.xz  more  every other adapter's driver and firmware, for later (49 MB)
 pbs       -                               2fb299deac3929253712c9c3dfc9237edbe70af83c8848467616b771a1d5453e  proxmox-backup-server_4.2-1.iso  ISOs  Proxmox Backup Server 4.2-1, bring your own (1.48 GB); pbs.save is made on your own stick
-analog-qemu release/fw/analog-qemu.rider    fbfd67f410d3b9e74f3dbaafd1432dcdae31b1e2bc1d70f30114a1453a43cc2c  analog-qemu.zip  rider Analog QEMU 2.0: rfOS as the machine's own firmware, run.cmd starts it in QEMU (QEMU only, no flash)
+analog-qemu release/fw/analog-qemu.rider    b53f1c5c94c5ddfba699fe21f74bd3c4f0371ca8e5ad75715df21f598a1d9fc9  analog-qemu.zip  rider Analog QEMU 2.0: rfOS as the machine's own firmware, run.cmd starts it in QEMU (QEMU only, no flash)
