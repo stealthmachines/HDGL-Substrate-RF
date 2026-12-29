@@ -22,7 +22,7 @@
 ;                          bss, the page map; each at a fixed place
 ;             CK_PG..      page i at CK_PG + 8·i, as it is (4 KB)
 CK_SECS     equ 2560000                  ; one area: 1.22 GB
-CK_A        equ SN_REND - 2 * CK_SECS    ; LBA 11,657,216: the far end of rfOS's space
+CK_A        equ SN_RIDEND                ; LBA 11,657,216: the far end of rfOS's space, past the riders
 CK_S_SNAP   equ 1                        ; 512 sectors (256 KB)
 CK_S_VX     equ 513                      ; 256 (SN_VXLEN, 128 KB)
 CK_S_GX     equ 769                      ; 16 (SN_GXLEN, 8 KB)
@@ -117,11 +117,66 @@ ck_safe:
     ja   .no
 .n: add  esi, 16
     loop .e
-.ok:clc
+.ok:call ck_riders                       ; and no rider reaches them
+    jc   .no
+    clc
     jmp  .x
 .no:stc
 .x: pop  rsi
     pop  rdi
+    pop  rcx
+    pop  rax
+    ret
+
+; ck_riders: CF = 0 when every rider in the list (LBA 4190208: "name first-LBA
+; bytes" lines) ends below CK_A (Rafael 12-29: read it before using the range)
+ck_riders:
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    mov  eax, TF_IX_LBA
+    mov  ecx, 8
+    mov  edi, SN_BUF + 0x31000
+    call disk_read
+    test eax, eax
+    jnz  .no
+    mov  byte [SN_BUF + 0x31000 + 4095], 0
+    mov  esi, SN_BUF + 0x31000
+.ln:mov  al, [rsi]                       ; past the name
+    test al, al
+    jz   .ok
+    inc  rsi
+    cmp  al, 10
+    je   .ln
+    cmp  al, ' '
+    jne  .ln
+    movzx eax, byte [rsi]
+    sub  eax, '0'
+    cmp  eax, 9
+    ja   .sk
+    call num128                          ; first LBA
+    mov  rdi, rax
+    call num128                          ; bytes
+    add  rax, 511
+    shr  rax, 9
+    add  rax, rdi
+    cmp  rax, CK_A
+    ja   .no
+.sk:mov  al, [rsi]                       ; to the next line
+    test al, al
+    jz   .ok
+    inc  rsi
+    cmp  al, 10
+    jne  .sk
+    jmp  .ln
+.ok:clc
+    jmp  .x
+.no:stc
+.x: pop  rdi
+    pop  rsi
+    pop  rdx
     pop  rcx
     pop  rax
     ret

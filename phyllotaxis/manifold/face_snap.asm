@@ -33,6 +33,7 @@
 ; block store) still restores.
 SN_IXLBA    equ TF_IX_LBA                ; the rider list (8 sectors)
 SN_R0       equ TF_ISO2_LBA              ; where riders start (2 GB)
+SN_RIDEND   equ 11657216                 ; riders end here: the face checkpoints (face_ckpt.asm) after
 SN_REND     equ 16777216                 ; rfOS's own space ends at 8 GB: past it is the
                                          ;   stick's normal drive, never written here
 sn_ix       equ 0x0E468000               ; the list as read (4 KB)
@@ -128,7 +129,7 @@ sn_flush:
     add  [rel sn_lba], ecx
     mov  esi, SN_BUF
     lea  edx, [rax + rcx]
-    cmp  edx, SN_REND                    ; never past rfOS's own space
+    cmp  edx, SN_RIDEND                  ; never past the riders' space
     ja   .full
     call disk_write
     or   [rel sn_bad], eax
@@ -641,7 +642,7 @@ sn_save:
     pop  rax
     test edx, edx
     jnz  .bad
-.at:cmp  eax, SN_REND - 2048             ; rfOS's own space full: no save
+.at:cmp  eax, SN_RIDEND - 2048           ; the riders' space full: no save
     jb   .in
     lea  rsi, [rel sn_m_space]
     call sub_puts
