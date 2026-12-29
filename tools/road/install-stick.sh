@@ -96,7 +96,7 @@ DN=$(( (TOTAL - REND) / 2048 * 2048 ))
 ESP="$D/esp.img"; [ -f "$ESP" ] || ESP=
 { printf '\200\376\377\377\007\376\377\377'; le32 $REND; le32 $DN
   if [ -n "$ESP" ]; then printf '\000\376\377\377\357\376\377\377'; le32 131072; le32 65536; dd if=/dev/zero bs=32 count=1 2>/dev/null
-  else dd if=/dev/zero bs=48 count=1 2>/dev/null; fi; } > "$W/table""
+  else dd if=/dev/zero bs=48 count=1 2>/dev/null; fi; } > "$W/table"
 dd if="$W/table" of="$W/img" bs=1 seek=446 conv=notrunc 2>/dev/null
 dd if=/dev/zero of="$W/list" bs=4096 count=1 2>/dev/null
 printf 'ISOS on this stick: name, first LBA, bytes\n' | dd of="$W/list" conv=notrunc 2>/dev/null
