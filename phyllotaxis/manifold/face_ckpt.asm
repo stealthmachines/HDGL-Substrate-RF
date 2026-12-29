@@ -54,6 +54,7 @@ HIRES ck_bh, 512                         ; the run's folds
 HIRES ck_wrote, 4                        ; pages written last time (read by the hatch)
 HIRES ck_kq, 4                           ; the typed line at boot: where in it
 HIRES ck_kold, 8                         ;   and the key source before it
+HIRES ck_lim, 8                          ; keep steps N: the face stops at step N (a work piece's end)
 
 section .text
 
@@ -333,7 +334,21 @@ ck_tick:
     je   .x
     cmp  byte [rel ck_off], 0
     jne  .x
-    rdtsc
+    mov  rax, [rel ck_lim]               ; a piece's end: the last checkpoint, then stop
+    test rax, rax
+    jz   .t0
+    cmp  [rel gx_count], rax
+    jb   .t0
+    mov  qword [rel ck_lim], 0
+    call ck_save
+    mov  byte [rel gx_stop], 5
+    lea  rsi, [rel ck_m_lim]
+    call sub_puts
+    mov  rax, [rel ck_gen]
+    call sub_putdec
+    mov  al, 10
+    jmp  sub_putc
+.t0:    rdtsc
     shl  rdx, 32
     or   rax, rdx
     mov  rcx, [rel ck_next]
@@ -771,7 +786,24 @@ ck_cmd:
     cmp  byte [rsi], ' '
     jne  .s
     inc  rsi
-.s: cmp  word [rsi], 'of'
+.s: cmp  dword [rsi], 'step'             ; keep steps N: stop at step N, kept
+    jne  .s1
+    add  rsi, 4                          ; "steps N" or "step N"
+    cmp  byte [rsi], 's'
+    jne  .s2
+    inc  rsi
+.s2:cmp  byte [rsi], ' '
+    jne  .s3
+    inc  rsi
+.s3:call num128
+    mov  [rel ck_lim], rax
+    lea  rsi, [rel ck_m_lim2]
+    call sub_puts
+    mov  rax, [rel ck_lim]
+    call sub_putdec
+    mov  al, 10
+    jmp  sub_putc
+.s1:cmp  word [rsi], 'of'
     jne  .on
     mov  byte [rel ck_off], 1
     mov  byte [rel ck_hok], 0
@@ -813,6 +845,8 @@ ck_m_go2:   db ", checkpoint ",0
 ck_m_go3:   db ", comes back",10,0
 ck_m_ok:    db "[keep] back as it was; it runs on (Scroll Lock stops it; moire templeos keep off forgets it)",10,0
 ck_m_part:  db "[keep] another partition reaches the checkpoint areas on this stick: no checkpoints",10,0
+ck_m_lim:   db "[keep] the piece's last step: kept and stopped, checkpoint ",0
+ck_m_lim2:  db "[keep] the face stops, kept, at step ",0
 ck_m_torn:  db "[keep] the checkpoint could not be read whole: not run",10,0
 ck_m_off:   db "[keep] off: no checkpoints, and the kept ones forgotten (keep on starts them again)",10,0
 ck_m_on:    db "[keep] on: a checkpoint a minute while a stepped face runs; the last whole one: ",0
