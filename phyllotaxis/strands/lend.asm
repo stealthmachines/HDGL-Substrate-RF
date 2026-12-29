@@ -1208,6 +1208,8 @@ ld_boot:
     mov  dword [fs_body + FB_BACK], FB_GX
     mov  byte [gx_on], 0
     mov  byte [vx_alive], 0
+    and  qword [gx_hi], 0                ; a kept face's RAM above 4 GB is not this
+    and  qword [gx_hi + 8], 0            ;   face's (it comes back with keep resume)
     ; page tables: the first GB, 2 MB pages
     mov  qword [TF_GRAM + LG_PML4], LG_PDPT + 7
     mov  qword [TF_GRAM + LG_PDPT], LG_PD + 7
