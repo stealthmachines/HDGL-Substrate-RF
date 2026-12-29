@@ -86,12 +86,13 @@ fi
 cp "$IMG" "$W/img"
 { printf RFOSKEY1; cat "$KEY"; dd if=/dev/zero bs=472 count=1 2>/dev/null; } > "$W/ks"
 dd if="$W/ks" of="$W/img" bs=512 seek=81900 conv=notrunc 2>/dev/null
-# the table: entry 1 the normal drive (exFAT, 0x07) from 8 GB to the end, entry 2
-# rfOS's own space (0xDA, active: the BIOS boots it), as boot/mbr.asm has it
+# the table: one entry, the normal drive (exFAT, 0x07) from 8 GB to the end,
+# active (the BIOS boots the stick as a hard disk; boot/mbr.asm loads rfOS by
+# fixed LBA). rfOS's own space is in no entry: Windows gave the 0xDA entry a
+# letter and offered to format it (Josef 2026-12-28), as Burn-Stick.ps1
 DN=$(( (TOTAL - REND) / 2048 * 2048 ))
-{ printf '\000\376\377\377\007\376\377\377'; le32 $REND; le32 $DN
-  printf '\200\000\002\000\332\376\377\377'; le32 1; le32 $((REND - 1))
-  dd if=/dev/zero bs=32 count=1 2>/dev/null; } > "$W/table"
+{ printf '\200\376\377\377\007\376\377\377'; le32 $REND; le32 $DN
+  dd if=/dev/zero bs=48 count=1 2>/dev/null; } > "$W/table""
 dd if="$W/table" of="$W/img" bs=1 seek=446 conv=notrunc 2>/dev/null
 dd if=/dev/zero of="$W/list" bs=4096 count=1 2>/dev/null
 printf 'ISOS on this stick: name, first LBA, bytes\n' | dd of="$W/list" conv=notrunc 2>/dev/null

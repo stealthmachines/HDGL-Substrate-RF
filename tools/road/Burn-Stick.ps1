@@ -61,7 +61,14 @@ function Get-Lib($e) {                                # fetch one library entry 
     Invoke-WebRequest -UseBasicParsing -Uri "$base/$($e.Path)" -OutFile $tmp
     $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmp).Hash.ToLower()
     if ($got -ne $e.Sha) { Remove-Item -LiteralPath $tmp; throw "$($e.Path) is not this version's file (SHA-256 $got). Nothing was written to any stick." }
-    if ($tmp -like '*.zip' -and $e.File -notlike '*.zip') { Expand-Archive -LiteralPath $tmp -DestinationPath $here -Force; Remove-Item -LiteralPath $tmp }
+    if ($tmp -like '*.zip' -and $e.File -notlike '*.zip') {                            # unpacked beside this script, all but
+        $x = Join-Path $here 'fetch-unpack'               #   the script itself: the burner that
+        Expand-Archive -LiteralPath $tmp -DestinationPath $x -Force   # runs is the one used (the
+        Remove-Item -LiteralPath $tmp                     #   build's older copy put the 0xDA table
+        Get-ChildItem -LiteralPath $x | Where-Object Name -ne (Split-Path -Leaf $PSCommandPath) |   # back, 12-28)
+            Copy-Item -Destination $here -Recurse -Force
+        Remove-Item -LiteralPath $x -Recurse -Force
+    }
     else { Move-Item -Force -LiteralPath $tmp -Destination (Join-Path $here $e.File) }
 }
 # what can go onto the drive: the build's own files, then the library's, then the isos folder's
@@ -150,14 +157,18 @@ if ($Target) {
     $s = New-Object IO.FileStream($h, [IO.FileAccess]3, 512)
     $total = [long]($k.Size / 512); $what = "$($k.FriendlyName) (disk $($k.Number))"
 }
-# the table: entry 1 the normal drive (exFAT, type 0x07) from 8 GB to the end,
-# entry 2 rfOS's own space (type 0xDA, active: the BIOS boots it), as boot/mbr.asm has it
+# the table: one entry, the normal drive (exFAT, type 0x07) from 8 GB to the
+# end, marked active so the BIOS takes the stick for a hard disk and runs
+# sector 0 (boot/mbr.asm loads rfOS by fixed LBA: no entry is read). rfOS's
+# own space (LBA 0 .. 8 GB) is listed in no entry: an entry for it (0xDA)
+# was one Windows gave a letter and offered to format, every time the stick
+# went in (Josef 2026-12-28). Its sectors are where they always were; the
+# identity reads sector 0's table as boot/mbr.asm's own (emerge.asm), so it
+# is unchanged.
 $dn = [long]([math]::Floor(($total - $REND) / 2048) * 2048)
 $t = New-Object byte[] 64
-$e1 = [byte[]](0x00, 0xFE, 0xFF, 0xFF, 0x07, 0xFE, 0xFF, 0xFF); $e1.CopyTo($t, 0)
+$e1 = [byte[]](0x80, 0xFE, 0xFF, 0xFF, 0x07, 0xFE, 0xFF, 0xFF); $e1.CopyTo($t, 0)
 [BitConverter]::GetBytes([uint32]$REND).CopyTo($t, 8); [BitConverter]::GetBytes([uint32]$dn).CopyTo($t, 12)
-$e2 = [byte[]](0x80, 0x00, 0x02, 0x00, 0xDA, 0xFE, 0xFF, 0xFF); $e2.CopyTo($t, 16)
-[BitConverter]::GetBytes([uint32]1).CopyTo($t, 24); [BitConverter]::GetBytes([uint32]($REND - 1)).CopyTo($t, 28)
 [Array]::Copy($t, 0, $imgB, 446, 64)
 
 function Put($at, [byte[]]$b, $name) {
