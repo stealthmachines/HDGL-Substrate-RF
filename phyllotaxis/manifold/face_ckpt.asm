@@ -41,20 +41,6 @@ ck_fit3     equ 1 / (SN_MAPB <= 80 * 512)
 ck_fit4     equ 1 / (CK_PG + 8 * (SN_PAGES + SN_HIPG) <= CK_SECS)
 ck_fit5     equ 1 / (CK_HB + 8 * (SN_PAGES + SN_HIPG) <= CK_HEND)
 
-HIRES ck_gen, 8                          ; the last whole checkpoint's generation
-HIRES ck_next, 8                         ; TSC of the next one
-HIRES ck_hok, 2                          ; the area's folds are known (A, B)
-HIRES ck_off, 1                          ; keep off
-HIRES ck_bad, 1
-HIRES ck_bs, 4                           ; a run of pages to write: first, count
-HIRES ck_bn, 4
-HIRES ck_base, 4                         ; the area's first LBA
-HIRES ck_ht, 8                           ; its folds
-HIRES ck_bh, 512                         ; the run's folds
-HIRES ck_wrote, 4                        ; pages written last time (read by the hatch)
-HIRES ck_kq, 4                           ; the typed line at boot: where in it
-HIRES ck_kold, 8                         ;   and the key source before it
-HIRES ck_lim, 8                          ; keep steps N: the face stops at step N (a work piece's end)
 
 section .text
 

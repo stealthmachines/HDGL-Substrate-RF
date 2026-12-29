@@ -5,7 +5,7 @@ NASM ?= nasm
 PH   := phyllotaxis
 INC  := -I $(PH)/ -I $(PH)/core/ -I $(PH)/basin/ -I $(PH)/strands/ -I $(PH)/manifold/ -I $(PH)/manifold/dialects/
 SRC  := $(wildcard $(PH)/*.asm $(PH)/*/*.asm $(PH)/manifold/dialects/*.asm)
-SRC  := $(filter-out $(PH)/strands/wormhole.asm $(PH)/strands/lend.asm $(PH)/strands/card.asm,$(SRC)) $(wildcard $(PH)/*/*.inc)
+SRC  := $(filter-out $(PH)/strands/wormhole.asm $(PH)/strands/lend.asm $(PH)/strands/card.asm $(PH)/strands/keep.asm,$(SRC)) $(wildcard $(PH)/*/*.inc)
 B    := build
 SUB_LBA     := 256
 SUB_SECTORS := 448
@@ -74,6 +74,14 @@ $(B)/card.bin: $(PH)/strands/card.asm $(B)/substrate.bin tools/module_syms.awk |
 	$(NASM) -f bin -I $(B)/card/ $(INC) $< -o $@
 	@sz=$$(stat -c %s $@); max=$$(( $(CARD_SECTORS) * 512 )); echo "  card $$sz bytes (room $$max)"; test $$sz -le $$max
 
+# the face saves and checkpoints (manifold/face_snap.asm, face_ckpt.asm), a module as above
+KEEP_LBA    := 1328
+KEEP_SECTORS := 32
+$(B)/keep.bin: $(PH)/strands/keep.asm $(PH)/manifold/face_snap.asm $(PH)/manifold/face_ckpt.asm $(B)/substrate.bin tools/module_syms.awk | $(B)
+	mkdir -p $(B)/keep && cat $(PH)/strands/keep.asm $(PH)/manifold/face_snap.asm $(PH)/manifold/face_ckpt.asm > $(B)/keep/all.asm && awk -f tools/module_syms.awk $(B)/keep/all.asm $(B)/substrate.map > $(B)/keep/payload_syms.inc
+	$(NASM) -f bin -I $(B)/keep/ $(INC) $< -o $@
+	@sz=$$(stat -c %s $@); max=$$(( $(KEEP_SECTORS) * 512 )); echo "  keep $$sz bytes (room $$max)"; test $$sz -le $$max
+
 # ── hosted proofs (no libc: ld only) ─────────────────────────────────────
 $(B)/substrate_standalone: $(PH)/omega.asm $(PH)/core/hdgl.asm | $(B)
 	$(NASM) -f elf64 $(INC) $< -o $(B)/standalone.o
@@ -104,7 +112,7 @@ $(B)/BOOTX64.EFI: boot/hdgl_uefi_stub.asm | $(B)
 #       | LBA1248.. lend (`wifi`) | LBA1312.. card (`card`) | LBA524288.. its Linux face (tools/adapter-pack)
 #       | LBA2048.. HDGL-SQL module
 #       | LBA4096..77831 HDGL-SQL strands + signs.hdgl | 40 MB total
-$(B)/hdgl_substrate_rf.img: $(B)/mbr.bin $(B)/stage2.bin $(B)/runtime64.bin $(B)/substrate.bin $(B)/hdgl_store.bin $(B)/BOOTX64.EFI $(B)/inner.bin $(B)/world.bin $(B)/wormhole.bin $(B)/lend.bin $(B)/card.bin glyphs/hdgl_firmware.hdgl
+$(B)/hdgl_substrate_rf.img: $(B)/mbr.bin $(B)/stage2.bin $(B)/runtime64.bin $(B)/substrate.bin $(B)/hdgl_store.bin $(B)/BOOTX64.EFI $(B)/inner.bin $(B)/world.bin $(B)/wormhole.bin $(B)/lend.bin $(B)/card.bin $(B)/keep.bin glyphs/hdgl_firmware.hdgl
 	dd if=/dev/zero bs=512 count=$(IMG_SECTORS) of=$@ 2>/dev/null
 	dd if=$(B)/mbr.bin       bs=512 seek=0  conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/stage2.bin    bs=512 seek=1  conv=notrunc of=$@ 2>/dev/null
@@ -116,6 +124,7 @@ $(B)/hdgl_substrate_rf.img: $(B)/mbr.bin $(B)/stage2.bin $(B)/runtime64.bin $(B)
 	dd if=$(B)/wormhole.bin  bs=512 seek=$(WORM_LBA) conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/lend.bin      bs=512 seek=$(LEND_LBA) conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/card.bin      bs=512 seek=$(CARD_LBA) conv=notrunc of=$@ 2>/dev/null
+	dd if=$(B)/keep.bin      bs=512 seek=$(KEEP_LBA) conv=notrunc of=$@ 2>/dev/null
 	dd if=$(B)/hdgl_store.bin bs=512 seek=$(SQL_LBA) conv=notrunc of=$@ 2>/dev/null
 	@echo "  image: $@"
 
