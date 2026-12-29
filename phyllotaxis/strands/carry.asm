@@ -484,8 +484,11 @@ cy_run_in:
 ; cy_done: every part is in → the header last (a generation past both of
 ; this member's own), and keep's page folds for that area forgotten
 cy_done:
-    mov  rax, [rel cy_gmax]
-    mov  [rel cy_hdr + 24], rax          ; (cy_g counted from 1: max + 1 - 1)
+    mov  rax, [rel cy_gmax]              ; its newest + 1: keep saves generation g to
+    test rax, rax                        ;   area g & 1, and this is the other area
+    jnz  .g                              ;   (none here: area A, generation 2, so the
+    mov  eax, 2                          ;   piece is never generation 0)
+.g: mov  [rel cy_hdr + 24], rax
     lea  rsi, [rel cy_hdr]
     mov  eax, [rel cy_wb]
     mov  ecx, 1
