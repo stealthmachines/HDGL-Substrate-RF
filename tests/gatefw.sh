@@ -26,6 +26,7 @@ RR="-object memory-backend-file,id=m0,size=1G,mem-path=$L/rand1g.bin,share=off -
 timeout 150 python3 tests/qemu_drive.py $B/hdgl_substrate_rf.img $L/pc.log "hw" "audio" -- \
   -bios $B/rfos.rom -m 1024 $RR -device intel-hda -device hda-duplex >/dev/null 2>&1
 grep -q "rfOS firmware: reset vector" $L/pc.log && ok "reset vector is ours (no BIOS)" || bad "no ROM banner"
+grep -aq "touches from reset, each one step of the ROM" $L/pc.log && ok "every ROM touch from reset steps the ROM's own Omega (no vectors, no real mode)" || bad "ROM touches"
 grep -q "6/6 layer checks pass" $L/pc.log && ok "6/6 layer checks" || bad "layer checks"
 grep -q "census genome_fp" $L/pc.log && ok "census folds the ROM-placed PCI" || bad "census"
 grep -q "codec 0 vendor" $L/pc.log && ok "HDA codec answers at a ROM-placed BAR" || bad "HDA"

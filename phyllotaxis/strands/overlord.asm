@@ -1806,6 +1806,12 @@ ov_con_putc:                             ; al → OV_CONOUT and the local consol
 ; ── BIOS INT 13h from long mode: long → real → long ──────────────────────────
 ; in: [ov_ah], [ov_drive], [ov_si] (DS:SI with DS = 0) → [ov_ax], [ov_cf]
 ov_bios13:
+    cmp  dword [0x7BFC], 'RFFW'          ; started from rfOS firmware: there is no
+    jne  .bios                           ;   firmware to call, so say so plainly
+    mov  byte [rel ov_cf], 1             ;   (carry, AH = 1) instead of real mode
+    mov  word [rel ov_ax], 0x0100
+    ret
+.bios:
     push rbx
     push rbp
     push r12

@@ -22,14 +22,14 @@ firmware's jobs for rfOS, and only those:
 | job | how |
 |---|---|
 | A20, 8259s masked | port 0x92, 0x21/0xA1 (rfOS is polled) |
-| RAM map | E820 at 0x500 from the CMOS bytes the board leaves (0x30/31, 0x34/35) |
+| RAM | found by touch (fw0.1, below): a word written at every MiB and read back, up to the first MiB that doesn't answer, kept at 0x500 in the layout rfOS's memory node and the faces read |
 | PCI | every function on bus 0: BARs sized and placed (memory from 0xC0000000, I/O from 0xC000), decoding and bus master on |
 | display (the GPU's option-ROM job) | the VGA registers every PC display answers, set to 80x25 text. TempleOS's own font (Kernel/FontStd.HC, taken from the release ISO by tools/fw/font_from_iso.py) goes into the card's plane 2, the 16 colours go into its DAC, and the screen is cleared |
 | COM1, stage2 hand-off | the same bytes stage2 leaves (0x7FEC, 0x7FD7, 0x7BF9), plus 'RFFW' at 0x7BFC: "no BIOS under us" |
 | images | runtime64 (built with -DRFOS_FIRMWARE: no INT 13 load) and the payload copied from the ROM to 0x8000 and 0x60000 |
 | keyboard controller | the 8042 set as a BIOS leaves it: scan codes translated to set 1, both ports clocked, the keyboard scanning (without it, `help` typed as `,,jj`) |
 | CPU check | no long mode (a 32-bit x86, or no CPUID): it says so on the screen and COM1 and stops, with nothing written |
-| interrupt vectors | all 256 answer "no firmware here" (carry set, AH=1), so a stray BIOS call fails plainly |
+| interrupt vectors | none (fw0.1): no IVT, no IDT, no BIOS data area, no real mode after reset |
 
 Checked by `make gatefw` (tests/gatefw.sh, 8/8; QEMU 8.2, -m 1024, i440fx
 and q35, RAM filled with random bytes first):
@@ -55,6 +55,50 @@ BIOS:
 Gate 1 under the BIOS build: 21 passed, 2 failed. The 2 failures are the
 hosted ELF (`substrate_linked`), which segfaults the same way on the
 untouched gate9r-u (an old failure, already on the list).
+
+### fw0.1: the lattice from reset, no BIOS shape left
+
+hdgl-zero and router64 say what this firmware is: "No IDT. No PIC. No
+rings. The lattice IS the kernel. Consensus is permission." fw0 still
+dressed the machine as a BIOS leaves it (256 interrupt vectors that answer
+"no firmware", a BIOS data area, a drop back to real mode, a RAM map read
+from CMOS bytes that are QEMU's and Bochs' convention). fw0.1 takes that
+out:
+
+- **The one transform from reset.** hw_gate.asm's hw_T is the one transform
+  on Ω, `(a, b) -> (a + b + value + key, a)`. Ω is born at the census, so
+  from the reset vector on the ROM steps its own pair with the same
+  transform and the gate's keys (port p: `1<<40 | p`, memory: its
+  address). Every port touch, every RAM probe and every byte written into
+  the display's memory window is one step: about 7,300 on QEMU i440fx. The
+  pair sits at 0x4C0/0x4C8, the count at 0x4D0, and the ROM says the count
+  on COM1. With 'RFFW' set, hw_census adds the pair into Ω, so the lattice
+  carries on from the firmware's own touches. genome_fp, the machine's
+  identity, is left as it was, because the count moves with timing (each
+  wait on a port is a touch).
+- **RAM by touch.** A word (PHI32 xor its address) is written at every MiB
+  from 1 MiB up, read back and put back. The first MiB that doesn't answer,
+  or that moves the word at 1 MiB (the same RAM seen twice), is the top.
+  It stops below the PCI window. Checked: i440fx 1 GiB and 3 GiB, q35
+  512 MiB, q35 3 GiB (2 GiB below 4 GiB, as q35 maps it), i440fx 4 GiB (3
+  GiB below the window). RAM above 4 GiB isn't probed yet: that needs
+  paging, plainly later.
+- **No vectors, no real mode.** The ROM enters runtime64 at 0x8000 in
+  32-bit protected mode; runtime64 built with -DRFOS_FIRMWARE starts there.
+  rfOS's own firmware-disk thunk (overlord.asm ov_bios13) answers "no
+  firmware" (carry, AH=1) itself when 'RFFW' is set, instead of going to
+  real mode. So under the ROM an IDE-only disk isn't reachable (AHCI and
+  USB disks are, by rfOS itself).
+- One small move for room: the waterfall's symbol scratch (rf_wf.asm
+  wf_scr, built before it is read) went to high memory, like its
+  neighbours, since the payload's low memory was full.
+
+Checked: gatefw 9/9 with random RAM (one new check: the touch line). Gate 1
+22/23 (the old `substrate_linked` segfault). `rf carrier waterfall` +
+`rf loop` on metal 4/4 bit-exact. `moire templeos self` reaches Loading
+Compiler with the bottom-shell glyph line running, under the ROM as under
+a BIOS, at about the same step count (176,262 vs 179,986 at 150 s); the
+bottom-shell code itself isn't touched.
 
 Plainly, what fw0 is not: real hardware. QEMU's RAM works at reset. A real
 board's memory controller has to be trained first. On the H81 that's

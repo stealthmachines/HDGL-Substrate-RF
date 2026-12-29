@@ -11,27 +11,43 @@
 ; at 0xFFFFFFF0. No BIOS runs before it, none runs beside it. It does the
 ; jobs the board firmware used to do for rfOS, and only those:
 ;   * A20 on, the 8259s masked (rfOS is polled; nothing rings)
-;   * the RAM map (E820 at 0x500, count at 0x4F8), read from the CMOS bytes
-;     the board leaves for the firmware (0x30/0x31, 0x34/0x35)
+;   * RAM found by touch: a word written at every MiB from 1 MiB up and read
+;     back, up to the first MiB that doesn't answer (nothing a board leaves
+;     for a firmware is read, so no CMOS convention). What answered is kept
+;     at 0x500 in the layout rfOS's memory node and the faces read today
+;     (runtime64 T_E820, face_field ft_map, tf_himap), count at 0x4F8.
+;     RAM above 4 GiB isn't probed yet (it needs paging; plainly, later).
 ;   * every PCI function on bus 0 gets its BARs placed and decoding on
 ;     (what SeaBIOS / a vendor BIOS did): the census rfOS folds into Ω
 ;     then finds the same devices it finds under a BIOS
 ;   * the keyboard controller (8042) set as a BIOS leaves it: scan codes
 ;     translated to set 1 (what runtime64 reads), both ports clocked, no
 ;     interrupts, the keyboard scanning
-;   * COM1 programmed, and the stage2 hand-off bytes rfOS reads
-; Plainly: these touches happen before Ω exists (rfOS starts it), so they
-; are plain port and memory writes; rfOS's census then folds every device
-; the ROM placed into Ω the same way it does under a BIOS.
+;   * COM1 programmed, and the hand-off words rfOS reads (COM base, drive)
+; Ω itself is born at rfOS's census, so these touches step the ROM's own Ω
+; pair (below); the census then folds every device the ROM placed into Ω
+; as it does under a BIOS, and adds the ROM's pair into Ω.
 ;   * the display brought up with no VGA BIOS (what a card's option ROM
 ;     did): the VGA registers every PC display answers, set to 80x25 text,
 ;     and TempleOS's own font (Kernel/FontStd.HC from the release ISO, by
 ;     tools/fw/font_from_iso.py) put in the card's plane 2
 ;   * runtime64 and the payload copied from this ROM into RAM
-;   * every interrupt vector answers "no firmware here" (carry set, AH=1),
-;     so a stray BIOS call fails plainly instead of jumping to nowhere
-; then it drops to real mode and enters runtime64 at 0x8000 exactly as
-; stage2 does. runtime64 built with -DRFOS_FIRMWARE skips its INT 13 load.
+;   * no interrupt vectors (no IVT, no IDT: there is nothing to call) and
+;     no BIOS data area; no real mode after reset either: it enters
+;     runtime64 at 0x8000 in 32-bit protected mode (runtime64 built with
+;     -DRFOS_FIRMWARE starts there). rfOS's firmware-disk thunk
+;     (overlord.asm ov_bios13) answers "no firmware" itself when 'RFFW' is set.
+;
+; The one transform from reset. hw_gate.asm's hw_T is the one transform on Ω;
+; Ω isn't born until the census, so from the reset vector on the ROM steps
+; its own pair with the same transform and the gate's keys:
+;     (a, b) -> (a + b + value + key, a)    port p: key 1<<40 | p, memory: its address
+; Every port touch here, every RAM probe and every write into the display's
+; memory window is one step. The pair sits at 0x4C0 (a), 0x4C8 (b), the
+; count at 0x4D0; it starts as (0, 1). When 'RFFW' is set, hw_census adds
+; the pair into Ω, so the lattice carries on from the firmware's own touches
+; (genome_fp, the machine's identity, is left as it was). Under a BIOS
+; nothing changes.
 ;
 ; Plainly, what is NOT here yet: DRAM training. QEMU's RAM works at reset;
 ; a real board's memory controller has to be trained first (on the H81 that
@@ -51,8 +67,41 @@
 %define RT_SRC      (ROM_BASE + 0x00000)
 %define SUB_SRC     (ROM_BASE + 0x10000)
 %define SEG_LIN     0xFFFF0000          ; linear base of CS=F000 at reset
-%define TRAMP       0x7000              ; low trampoline back to real mode
-%define NOFW        0x7E00              ; the "no firmware" interrupt answer
+%define ROM_A       0x4C0               ; the ROM's Ω pair (a, b) and its touch count
+%define ROM_B       0x4C8
+%define ROM_N       0x4D0
+%define RAM_TOP     0x4D4               ; top of the RAM found by touch
+%define PROBE       0x9E3779B9          ; the probe word (PHI32), xor its address
+
+; ROUT port, reg / RIN reg, port: the touch, then one step of the ROM's Ω.
+; Keeps every register and the flags.
+%macro ROM_STEP 2                       ; port (dx|imm), value reg (al|ax|eax)
+    pushfd
+    push eax
+    push ecx
+  %ifidni %1, dx
+    movzx ecx, dx
+  %else
+    mov  ecx, %1
+  %endif
+  %ifidni %2, al
+    movzx eax, al
+  %elifidni %2, ax
+    movzx eax, ax
+  %endif
+    call rom_Tport
+    pop  ecx
+    pop  eax
+    popfd
+%endmacro
+%macro ROUT 2
+    out  %1, %2
+    ROM_STEP %1, %2
+%endmacro
+%macro RIN 2
+    in   %1, %2
+    ROM_STEP %2, %1
+%endmacro
 %define MMIO_START  0xC0000000          ; PCI memory window (above QEMU RAM, below MMCONFIG/APICs)
 %define IO_START    0xC000              ; PCI I/O window
 
@@ -66,6 +115,7 @@ start16:
     out  0x21, al
     out  0xA1, al
     in   al, 0x92                       ; fast A20 on, no reset
+    movzx ebp, al                       ; what 0x92 said: stepped into Ω once RAM is clean
     or   al, 2
     and  al, 0xFE
     out  0x92, al
@@ -99,42 +149,64 @@ pm32:
     mov  ecx, FW_PAYLOAD / 4
     rep  movsd
 
-    ; ── interrupt vectors: all 256 -> 0000:NOFW (stc; mov ah,1; retf 2) ──
-    mov  dword [NOFW], 0x01B4F9 | (0xCA << 24)   ; F9 stc, B4 01 mov ah,1, CA retf
-    mov  word  [NOFW + 4], 2                     ;   imm16 = 2 (drop the flags)
-    xor  edi, edi
-    mov  ecx, 256
-    mov  eax, NOFW                               ; offset NOFW, segment 0
-    rep  stosd
-    mov  word [0x413], 639                       ; BDA: base memory in KiB
+    ; ── the ROM's Ω from reset: (0, 1), then the four touches made before
+    ;    RAM was clean (both 8259 masks, 0x92 read, 0x92 written)
+    mov  dword [ROM_B], 1
+    mov  eax, 0xFF
+    mov  ecx, 0x21
+    call rom_Tport
+    mov  ecx, 0xA1
+    call rom_Tport
+    mov  eax, ebp
+    mov  ecx, 0x92
+    call rom_Tport
+    or   al, 2
+    and  al, 0xFE
+    call rom_Tport
 
-    ; ── RAM map from CMOS ──
-    mov  al, 0x35
-    out  0x70, al
-    in   al, 0x71
-    mov  ah, al
-    mov  al, 0x34
-    out  0x70, al
-    in   al, 0x71                                ; ax = 64 KiB units above 16 MiB
-    movzx ebx, ax
-    test ebx, ebx
-    jz   .small
-    shl  ebx, 16
-    add  ebx, 0x1000000                          ; ebx = top of RAM below 4 GiB
-    jmp  .map
-.small:
-    mov  al, 0x31
-    out  0x70, al
-    in   al, 0x71
-    mov  ah, al
-    mov  al, 0x30
-    out  0x70, al
-    in   al, 0x71
-    movzx ebx, ax
-    shl  ebx, 10
+    ; ── RAM by touch: the probe word at 1 MiB stays while every MiB above is
+    ;    written, read back and put back; the first MiB that doesn't give its
+    ;    word back (or that changes the one at 1 MiB: the same RAM seen twice)
+    ;    is the top. Stops below the PCI window.
+    mov  esi, 0x100000
+    mov  ebp, [esi]                              ; what 1 MiB held
+    mov  eax, esi
+    xor  eax, PROBE
+    mov  [esi], eax
+    mov  eax, [esi]
+    mov  ecx, esi
+    xor  edx, edx
+    call rom_T
+    mov  ebx, esi
+    xor  eax, esi
+    cmp  eax, PROBE
+    jne  .top                                    ; not even 1 MiB: top = 1 MiB
+    mov  ebx, 0x200000
+.probe:
+    cmp  ebx, MMIO_START
+    jae  .top
+    mov  edi, [ebx]                              ; what was there
+    mov  eax, ebx
+    xor  eax, PROBE
+    mov  [ebx], eax
+    mov  eax, [ebx]                              ; does it answer?
+    mov  ecx, ebx
+    call rom_T
+    xor  eax, ebx
+    cmp  eax, PROBE
+    jne  .back
+    mov  eax, [esi]
+    xor  eax, esi
+    cmp  eax, PROBE
+    jne  .back                                   ; 1 MiB moved: an alias, not new RAM
+    mov  [ebx], edi
     add  ebx, 0x100000
-.map:
-    mov  [ram_top_lin], ebx
+    jmp  .probe
+.back:
+    mov  [ebx], edi
+.top:
+    mov  [esi], ebp
+    mov  [RAM_TOP], ebx                          ; ebx = top of RAM below the PCI window
     mov  edi, 0x500
     mov  esi, SEG_LIN + e820_fixed
     mov  ecx, 5 * 24 / 4
@@ -229,33 +301,31 @@ pm32:
     add  ebx, 0x100
     cmp  ebx, 0x10000
     jb   .fn
-    mov  [0x4F0], ebp                            ; where the windows ended
-    mov  [0x4F4], edi
 
     call vga_text                                ; the display, no VGA BIOS
     call kbc_init                                ; the keyboard as rfOS reads it
     mov  al, 0x34                                ; the timer as a BIOS leaves it: PIT
-    out  0x43, al                                ;   channel 0, rate generator, count
+    ROUT 0x43, al                                ;   channel 0, rate generator, count
     xor  eax, eax                                ;   65536 (18.2 Hz). rfOS's own delays
-    out  0x40, al                                ;   and the faces' clock read this
-    out  0x40, al                                ;   channel counting down
+    ROUT 0x40, al                                ;   and the faces' clock read this
+    ROUT 0x40, al                                ;   channel counting down
 
     ; ── COM1 38400 8N1, FIFO on (stage2's own settings) ──
     mov  dx, 0x3FB
     mov  al, 0x80
-    out  dx, al
+    ROUT dx, al
     mov  dx, 0x3F8
     mov  al, 12
-    out  dx, al
+    ROUT dx, al
     mov  dx, 0x3F9
     xor  al, al
-    out  dx, al
+    ROUT dx, al
     mov  dx, 0x3FB
     mov  al, 3
-    out  dx, al
+    ROUT dx, al
     mov  dx, 0x3FA
     mov  al, 0xC7
-    out  dx, al
+    ROUT dx, al
     mov  esi, SEG_LIN + banner
 .ban:
     lodsb
@@ -264,12 +334,12 @@ pm32:
     mov  ah, al
     mov  dx, 0x3FD
 .thr:
-    in   al, dx
+    RIN  al, dx
     test al, 0x20
     jz   .thr
     mov  dx, 0x3F8
     mov  al, ah
-    out  dx, al
+    ROUT dx, al
     jmp  .ban
 .band:
 
@@ -308,12 +378,12 @@ pm32:
     add  edi, 2
     mov  bl, al
     mov  dx, 0x3FD
-.nt:in   al, dx
+.nt:RIN  al, dx
     test al, 0x20
     jz   .nt
     mov  dx, 0x3F8
     mov  al, bl
-    out  dx, al
+    ROUT dx, al
     jmp  .nm
 .nmd:
     cli
@@ -329,21 +399,106 @@ pm32:
     mov  byte [0x7BF9], 1                        ; payload is in place
     mov  dword [0x7BFC], 'RFFW'                  ; marker: started from rfOS firmware (no BIOS)
 
-    ; ── back to real mode through a low trampoline, then runtime64 ──
-    mov  esi, SEG_LIN + tramp16
-    mov  edi, TRAMP
-    mov  ecx, tramp16_end - tramp16
-    rep  movsb
-    jmp  0x18:TRAMP
+    ; ── how many touches the firmware made from reset, on COM1; then
+    ;    runtime64, still in protected mode (no real mode, no vectors) ──
+    mov  esi, SEG_LIN + touch_msg
+    call com_puts
+    mov  eax, [ROM_N]
+    call com_dec
+    mov  esi, SEG_LIN + touch_msg2
+    call com_puts
+    mov  esp, 0x7BF0
+    jmp  0x08:0x8000
+
+; rom_T: one step of the ROM's Ω. eax = value, edx:ecx = key.
+; Keeps every register and the flags.
+rom_T:
+    pushfd
+    pushad
+    mov  esi, [ROM_A]
+    mov  edi, [ROM_A + 4]
+    mov  ebx, esi
+    mov  ebp, edi
+    add  ebx, [ROM_B]
+    adc  ebp, [ROM_B + 4]
+    add  ebx, eax
+    adc  ebp, 0
+    add  ebx, ecx
+    adc  ebp, edx
+    mov  [ROM_B], esi                            ; b <- a
+    mov  [ROM_B + 4], edi
+    mov  [ROM_A], ebx                            ; a <- a + b + value + key
+    mov  [ROM_A + 4], ebp
+    inc  dword [ROM_N]
+    popad
+    popfd
+    ret
+rom_Tport:                                       ; ecx = port, eax = value
+    push edx
+    mov  edx, 1 << (40 - 32)                     ; HWK_PORT
+    call rom_T
+    pop  edx
+    ret
+rom_Tmem8:                                       ; edi = address, al = byte written
+    push eax
+    movzx eax, al
+    call rom_Tmem
+    pop  eax
+    ret
+rom_Tmem:                                        ; edi = address, eax = value written
+    push ecx
+    push edx
+    mov  ecx, edi
+    xor  edx, edx
+    call rom_T
+    pop  edx
+    pop  ecx
+    ret
+; com_puts: esi = text, 0 ends (each byte and each wait is a touch)
+com_puts:
+    push eax
+    push edx
+.l: lodsb
+    test al, al
+    jz   .x
+    mov  ah, al
+    mov  dx, 0x3FD
+.w: RIN  al, dx
+    test al, 0x20
+    jz   .w
+    mov  dx, 0x3F8
+    mov  al, ah
+    ROUT dx, al
+    jmp  .l
+.x: pop  edx
+    pop  eax
+    ret
+; com_dec: eax in decimal
+com_dec:
+    pushad
+    mov  edi, 0x6F20                             ; digits built down (scratch, ROM time only)
+    mov  byte [edi], 0
+    mov  ebx, 10
+.d: xor  edx, edx
+    div  ebx
+    add  dl, '0'
+    dec  edi
+    mov  [edi], dl
+    test eax, eax
+    jnz  .d
+    mov  esi, edi
+    call com_puts
+    popad
+    ret
 
 ; cfg_rd: eax = bus0 address (dev<<11|fn<<8|reg) -> eax = dword
 cfg_rd:
     push edx
     or   eax, 0x80000000
     mov  dx, 0xCF8
-    out  dx, eax
+    ROUT dx, eax
     mov  dx, 0xCFC
-    in   eax, dx
+    RIN  eax, dx
     pop  edx
     ret
 ; cfg_wr: eax = address, edx = value
@@ -353,10 +508,10 @@ cfg_wr:
     or   eax, 0x80000000
     push edx
     mov  dx, 0xCF8
-    out  dx, eax
+    ROUT dx, eax
     pop  eax
     mov  dx, 0xCFC
-    out  dx, eax
+    ROUT dx, eax
     pop  edx
     pop  eax
     ret
@@ -394,7 +549,7 @@ kbc_init:
 kbc_wait_in:                                     ; input buffer empty, or give up
     push ecx
     mov  ecx, 0x100000
-.l: in   al, 0x64
+.l: RIN  al, 0x64
     test al, 2
     jz   .o
     dec  ecx
@@ -405,18 +560,18 @@ kbc_cmd:                                         ; al = controller command
     push eax
     call kbc_wait_in
     pop  eax
-    out  0x64, al
+    ROUT 0x64, al
     ret
 kbc_wr:                                          ; al = data byte
     push eax
     call kbc_wait_in
     pop  eax
-    out  0x60, al
+    ROUT 0x60, al
     ret
 kbc_rd:                                          ; -> al, CF = 1 when nothing came
     push ecx
     mov  ecx, 0x100000
-.l: in   al, 0x64
+.l: RIN  al, 0x64
     test al, 1
     jnz  .r
     dec  ecx
@@ -424,17 +579,17 @@ kbc_rd:                                          ; -> al, CF = 1 when nothing ca
     pop  ecx
     stc
     ret
-.r: in   al, 0x60
+.r: RIN  al, 0x60
     pop  ecx
     clc
     ret
 kbc_flush:
     push ecx
     mov  ecx, 64
-.l: in   al, 0x64
+.l: RIN  al, 0x64
     test al, 1
     jz   .x
-    in   al, 0x60
+    RIN  al, 0x60
     dec  ecx
     jnz  .l
 .x: pop  ecx
@@ -448,52 +603,52 @@ vga_text:
     mov  esi, SEG_LIN + vga_m03
     mov  dx, 0x3C2
     lodsb
-    out  dx, al
+    ROUT dx, al
     xor  ecx, ecx                                ; sequencer
 .s: mov  dx, 0x3C4
     mov  al, cl
-    out  dx, al
+    ROUT dx, al
     inc  dx
     lodsb
-    out  dx, al
+    ROUT dx, al
     inc  ecx
     cmp  ecx, 5
     jb   .s
     mov  dx, 0x3D4                               ; CRT registers unlocked
     mov  al, 0x11
-    out  dx, al
+    ROUT dx, al
     inc  dx
-    in   al, dx
+    RIN  al, dx
     and  al, 0x7F
-    out  dx, al
+    ROUT dx, al
     xor  ecx, ecx
 .c: mov  dx, 0x3D4
     mov  al, cl
-    out  dx, al
+    ROUT dx, al
     inc  dx
     lodsb
-    out  dx, al
+    ROUT dx, al
     inc  ecx
     cmp  ecx, 25
     jb   .c
     xor  ecx, ecx                                ; graphics controller
 .g: mov  dx, 0x3CE
     mov  al, cl
-    out  dx, al
+    ROUT dx, al
     inc  dx
     lodsb
-    out  dx, al
+    ROUT dx, al
     inc  ecx
     cmp  ecx, 9
     jb   .g
     xor  ecx, ecx                                ; attribute controller
 .a: mov  dx, 0x3DA
-    in   al, dx
+    RIN  al, dx
     mov  dx, 0x3C0
     mov  al, cl
-    out  dx, al
+    ROUT dx, al
     lodsb
-    out  dx, al
+    ROUT dx, al
     inc  ecx
     cmp  ecx, 21
     jb   .a
@@ -514,8 +669,11 @@ vga_text:
     dec  ebx
     jnz  .rv
     mov  [edi], al
-    mov  [edi + 1], al
-    add  edi, 2
+    call rom_Tmem8
+    inc  edi
+    mov  [edi], al
+    call rom_Tmem8
+    inc  edi
     dec  ecx
     jnz  .fr
     add  edi, 16                                 ; 32-byte cells
@@ -528,26 +686,30 @@ vga_text:
     xor  ecx, ecx
 .d: movzx eax, byte [SEG_LIN + vga_m03 + 1 + 5 + 25 + 9 + ecx]
     mov  dx, 0x3C8
-    out  dx, al
+    ROUT dx, al
     inc  dx
     mov  al, [SEG_LIN + vga_ega + ecx*4]
-    out  dx, al
+    ROUT dx, al
     mov  al, [SEG_LIN + vga_ega + ecx*4 + 1]
-    out  dx, al
+    ROUT dx, al
     mov  al, [SEG_LIN + vga_ega + ecx*4 + 2]
-    out  dx, al
+    ROUT dx, al
     inc  ecx
     cmp  ecx, 16
     jb   .d
     mov  edi, 0xB8000                            ; the screen clear
     mov  eax, 0x07200720
     mov  ecx, 80 * 25 / 2
-    rep  stosd
+.sc:mov  [edi], eax
+    call rom_Tmem
+    add  edi, 4
+    dec  ecx
+    jnz  .sc
     mov  dx, 0x3DA                               ; the picture on
-    in   al, dx
+    RIN  al, dx
     mov  dx, 0x3C0
     mov  al, 0x20
-    out  dx, al
+    ROUT dx, al
     ret
 ; vga_pairs: esi = (port low byte 0xC4/0xCE, index, value) triples, 0 ends
 vga_pairs:
@@ -557,10 +719,10 @@ vga_pairs:
     movzx edx, al
     or   dx, 0x300
     lodsb
-    out  dx, al
+    ROUT dx, al
     inc  dx
     lodsb
-    out  dx, al
+    ROUT dx, al
     jmp  vga_pairs
 .x: ret
 
@@ -579,37 +741,12 @@ vga_ega:                                         ; the 16 text colours, 6-bit
     db 63,21,21,0,  63,21,63,0, 63,63,21,0, 63,63,63,0
 %include "fw_font.inc"
 
-[bits 16]
-tramp16:                                         ; runs at TRAMP, 16-bit PM, base 0
-    mov  ax, 0x20
-    mov  ds, ax
-    mov  es, ax
-    mov  ss, ax
-    mov  fs, ax
-    mov  gs, ax
-    mov  eax, cr0
-    and  al, 0xFE
-    mov  cr0, eax
-    jmp  0x0000:(TRAMP + (.rm - tramp16))
-.rm:
-    xor  ax, ax
-    mov  ds, ax
-    mov  es, ax
-    mov  ss, ax
-    mov  fs, ax
-    mov  gs, ax
-    mov  sp, 0x7BF0
-    mov  dl, 0x80
-    jmp  0x0000:0x8000
-tramp16_end:
 
 align 8
 gdt:
     dq 0
     dq 0x00CF9A000000FFFF                        ; 0x08 code32 flat
     dq 0x00CF92000000FFFF                        ; 0x10 data32 flat
-    dq 0x00009A000000FFFF                        ; 0x18 code16 base 0
-    dq 0x000092000000FFFF                        ; 0x20 data16 base 0
 gdt_end:
 gdtr:
     dw gdt_end - gdt - 1
@@ -627,12 +764,14 @@ e820_fixed:                                      ; base, length, type, ext
     dd 1, 1
     dq ROM_BASE,   0x00100000
     dd 2, 1
-ram_top_lin equ 0x4EC                            ; scratch in the BDA's free tail
 
 no64_msg db 'rfOS needs a 64-bit x86 CPU (long mode). This one has none: stopped, nothing written.',0
-banner db 13,10,'rfOS firmware: reset vector -> RAM map, PCI placed, no BIOS',13,10,0
+banner db 13,10,'rfOS firmware: reset vector -> RAM by touch, PCI placed, no BIOS, no vectors, no real mode',13,10,0
+touch_msg  db 'rfOS firmware: ',0
+touch_msg2 db " touches from reset, each one step of the ROM's own ",0xCE,0xA9,' (added into ',0xCE,0xA9,' at the census)',13,10,0
 
     times 0x1FF0 - ($ - $$) db 0xF4
+[bits 16]
 reset_vector:                                    ; 0xFFFFFFF0
     jmp  start16
     times 0x2000 - ($ - $$) db 0xF4

@@ -44,6 +44,13 @@
 [ORG 0x8000]
 
 runtime_entry:
+%ifdef RFOS_FIRMWARE                    ; rfOS firmware (boot/rfos_rom.asm) enters here in 32-bit
+[BITS 32]                               ;   protected mode, flat (its GDT: 0x08 code, 0x10 data):
+    cli                                 ;   no real mode after reset, nothing to load
+    lgdt [gdt32_ptr]
+    jmp  0x08:.pm32_transit
+[BITS 16]
+%endif
     cli
     mov ax, 0
     mov ds, ax
