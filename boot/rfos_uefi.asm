@@ -15,7 +15,7 @@
 ; same 'RFFW' word at 0x7BFC (no BIOS under us: AHCI serves every disk),
 ; the same hand-off bytes, the same entry at 0x8000 in 32-bit protected mode
 ; (fw0.1: no vectors, no real mode). The ROM's Ω pair at 0x4C0 starts at
-; zero, the forced origin, when UEFI has gone; from there every port touch of
+; (0, 1), as the ROM's does from reset, when UEFI has gone; from there every port touch of
 ; the door is one step of it, as every touch of the ROM is.
 ;
 ; What it takes from the firmware, and only this, as the machine reports it:
@@ -60,7 +60,7 @@ ORG 0
 
 ; DOUT port, reg / DIN reg, port: the touch, then one step of the ROM's own Ω
 ; (boot/rfos_rom.asm's ROUT/RIN, the same pair at 0x4C0/0x4C8, the same count
-; at 0x4D0, the same key). The pair starts at zero when UEFI has gone: every
+; at 0x4D0, the same key). The pair starts at (0, 1) when UEFI has gone: every
 ; touch from there on is a step. Keeps every register and the flags.
 %macro D_STEP 2
     pushfq
@@ -305,6 +305,7 @@ efi_main:
     xor  edi, edi
     mov  ecx, 0x8000 / 4
     rep  stosd
+    mov  qword [0x4C8], 1              ; the ROM's Ω pair from (0, 1), as from reset
     ; runtime and payload, out of the carried ROM
     lea  rsi, [rel rom + 0x00000]
     mov  edi, 0x8000
