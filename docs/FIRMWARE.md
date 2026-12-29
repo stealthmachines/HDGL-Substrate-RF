@@ -250,6 +250,12 @@ zip to release/fw/analog-qemu.rider (named .rider so the wizard keeps it
 whole) and puts its SHA-256 in that line; run it after any ROM change. In
 rfOS: `drop analog-qemu`.
 
+OS-agnostic (Josef 12-29): the same rfos.rom on any OS QEMU runs on, with no
+VT-x, KVM or HVF needed (so x86 and ARM hosts alike). run.cmd (Windows: QEMU on
+PATH, in Program Files or scoop), run.command (macOS, double-click), run.sh
+(Linux, macOS, BSD, WSL, any POSIX sh; WSL also finds Windows' own QEMU). If
+QEMU is missing, each says how to install it on that OS.
+
 ## Licensing
 
 LICENSING - ALL LICENSING, AS APPLICABLE, for original authors retain their original licensing. All other files at time of publication of this repo remain property of ZCHG.org persuant but not limited to - https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440 This repo does not have the authority to usurp its parent licensing, that of https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440

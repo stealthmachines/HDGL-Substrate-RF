@@ -43,12 +43,15 @@ LICENSE = (
 
 RUN_CMD = r"""@echo off
 rem Analog QEMU 2.0: rfOS as the machine's own firmware, started in QEMU.
-rem Nothing is written to any disk or flash chip. Close the window to stop.
-set "Q=qemu-system-x86_64.exe"
-where %Q% >nul 2>nul || set "Q=C:\Program Files\qemu\qemu-system-x86_64.exe"
-if not exist "%Q%" if not "%Q%"=="qemu-system-x86_64.exe" (
+rem Windows. Nothing is written to any disk or flash chip. Close the window to stop.
+set "Q="
+for %%p in (qemu-system-x86_64.exe) do if not "%%~$PATH:p"=="" set "Q=%%~$PATH:p"
+if not defined Q if exist "%ProgramFiles%\qemu\qemu-system-x86_64.exe" set "Q=%ProgramFiles%\qemu\qemu-system-x86_64.exe"
+if not defined Q if exist "%ProgramFiles(x86)%\qemu\qemu-system-x86_64.exe" set "Q=%ProgramFiles(x86)%\qemu\qemu-system-x86_64.exe"
+if not defined Q if exist "%USERPROFILE%\scoop\shims\qemu-system-x86_64.exe" set "Q=%USERPROFILE%\scoop\shims\qemu-system-x86_64.exe"
+if not defined Q (
   echo QEMU was not found. Install it from https://www.qemu.org/download/
-  echo or add its folder to PATH, then run this again.
+  echo ^(or: winget install SoftwareFreedomConservancy.QEMU^), then run this again.
   pause
   exit /b 1
 )
@@ -57,13 +60,34 @@ if not exist "%Q%" if not "%Q%"=="qemu-system-x86_64.exe" (
 
 RUN_SH = """#!/bin/sh
 # Analog QEMU 2.0: rfOS as the machine's own firmware, started in QEMU.
+# Linux, macOS (Intel or Apple silicon), BSDs, WSL: any POSIX sh.
 # Nothing is written to any disk or flash chip. Close the window to stop.
 here=$(cd "$(dirname "$0")" && pwd)
-command -v qemu-system-x86_64 >/dev/null 2>&1 || {
-  echo "QEMU was not found: install qemu-system-x86 (or qemu on macOS) first."
+q=
+for c in qemu-system-x86_64 /opt/homebrew/bin/qemu-system-x86_64 \
+         /usr/local/bin/qemu-system-x86_64 /opt/local/bin/qemu-system-x86_64 \
+         /usr/bin/qemu-system-x86_64 /usr/libexec/qemu-kvm \
+         qemu-system-x86_64.exe "/mnt/c/Program Files/qemu/qemu-system-x86_64.exe"; do
+  if command -v "$c" >/dev/null 2>&1; then q=$(command -v "$c"); break; fi
+  if [ -x "$c" ]; then q=$c; break; fi
+done
+if [ -z "$q" ]; then
+  echo "QEMU was not found. Install it, then run this again:"
+  echo "  Debian/Ubuntu: sudo apt install qemu-system-x86"
+  echo "  Fedora:        sudo dnf install qemu-system-x86"
+  echo "  Arch:          sudo pacman -S qemu-system-x86"
+  echo "  macOS:         brew install qemu   (or MacPorts: sudo port install qemu)"
+  echo "  FreeBSD:       pkg install qemu"
   exit 1
-}
-exec qemu-system-x86_64 -bios "$here/rfos.rom" -m 1024 -name "Analog QEMU 2.0 (rfOS fw0)" "$@"
+fi
+rom=$here/rfos.rom
+case "$q" in *.exe) command -v wslpath >/dev/null 2>&1 && rom=$(wslpath -w "$rom");; esac
+exec "$q" -bios "$rom" -m 1024 -name "Analog QEMU 2.0 (rfOS fw0)" "$@"
+"""
+
+RUN_COMMAND = """#!/bin/sh
+# Analog QEMU 2.0 on macOS: double-click this in Finder (it runs run.sh).
+cd "$(dirname "$0")" && exec sh ./run.sh "$@"
 """
 
 README = """Analog QEMU 2.0 (rfOS gate fw0), a rider
@@ -75,9 +99,12 @@ rfOS's own. rfOS then sets up the RAM map, the PCI devices, the text screen
 (with TempleOS's font) and the keyboard itself, and comes up at its
 prompt. There's no SeaBIOS and no VGA BIOS under it.
 
-Start it:
-  Windows:        run.cmd            (finds QEMU on PATH or in C:\\Program Files\\qemu)
-  Linux / macOS:  sh run.sh
+Start it, on any OS that runs QEMU (the same rfos.rom everywhere; QEMU
+runs it with no VT-x/KVM/HVF needed, so x86 and ARM hosts alike):
+  Windows:            double-click run.cmd   (QEMU on PATH, in Program Files, or scoop)
+  macOS:              double-click run.command, or: sh run.sh   (Homebrew or MacPorts QEMU)
+  Linux, BSD, WSL:    sh run.sh              (WSL also finds Windows' own QEMU)
+  Anything else:      qemu-system-x86_64 -bios rfos.rom -m 1024
   Anything after run.cmd / run.sh goes to QEMU, e.g. with a disk (q35, AHCI):
     run.cmd -M q35 -drive file=hdgl_substrate_rf.img,format=raw,if=none,id=d0 -device ide-hd,drive=d0,bus=ide.0
 
@@ -106,6 +133,7 @@ def main():
         ("README.txt", README.replace("\n", "\r\n").encode()),
         ("rfos.rom", rom),
         ("run.cmd", RUN_CMD.encode()),
+        ("run.command", RUN_COMMAND.encode()),
         ("run.sh", RUN_SH.encode()),
     ]
     sums = "".join("%s  %s\n" % (hashlib.sha256(b).hexdigest(), n) for n, b in files)
@@ -114,7 +142,7 @@ def main():
         for name, data in files:
             zi = zipfile.ZipInfo("analog-qemu/" + name, date_time=(2026, 12, 28, 0, 0, 0))
             zi.compress_type = zipfile.ZIP_DEFLATED
-            zi.external_attr = (0o755 if name.endswith(".sh") else 0o644) << 16
+            zi.external_attr = (0o755 if name.endswith((".sh", ".command")) else 0o644) << 16
             z.writestr(zi, data)
     blob = open(out, "rb").read()
     sha = hashlib.sha256(blob).hexdigest()
