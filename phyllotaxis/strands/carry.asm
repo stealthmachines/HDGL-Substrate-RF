@@ -121,6 +121,10 @@ cy_give:
     call sub_puthex32
     mov  al, 10
     call sub_putc
+    call cy_ann
+    clc
+    ret
+cy_ann:                                  ; the offer: id, Sigma_Omega (again when asked)
     mov  byte [rel cy_pt], 'A'
     mov  eax, [rel cy_sid]
     mov  [rel cy_pt + 1], eax
@@ -129,10 +133,8 @@ cy_give:
     mov  rax, [ph_sigma + 8]
     mov  [rel cy_pt + CY_HD + 8], rax
     mov  ecx, CY_HD + 16
-    call cy_send
-    clc
-    ret
-.none:
+    jmp  cy_send
+cy_give.none:
     lea  rsi, [rel cy_m_none]
     call sub_puts
     clc
@@ -142,6 +144,9 @@ cy_take:
     mov  byte [rel cy_want], 1
     lea  rsi, [rel cy_m_wait]
     call sub_puts
+    mov  byte [rel cy_pt], 'Q'           ; a piece already offered is offered again
+    mov  ecx, CY_HD
+    call cy_send
     clc
     ret
 
@@ -244,7 +249,13 @@ cy_rx:
     je   .r
     cmp  al, 'D'
     je   .dd
-    cmp  al, 'A'
+    cmp  al, 'Q'                         ; someone takes: offered again if giving
+    jne  .a
+    cmp  dword [rel cy_sid], 0
+    je   .x
+    pop  rbx
+    jmp  cy_ann
+.a: cmp  al, 'A'
     jne  .x
     cmp  byte [rel cy_want], 1           ; a piece offered: taken if asked for
     jne  .x
