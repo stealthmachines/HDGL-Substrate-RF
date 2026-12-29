@@ -169,6 +169,17 @@ $dn = [long]([math]::Floor(($total - $REND) / 2048) * 2048)
 $t = New-Object byte[] 64
 $e1 = [byte[]](0x80, 0xFE, 0xFF, 0xFF, 0x07, 0xFE, 0xFF, 0xFF); $e1.CopyTo($t, 0)
 [BitConverter]::GetBytes([uint32]$REND).CopyTo($t, 8); [BitConverter]::GetBytes([uint32]$dn).CopyTo($t, 12)
+# the UEFI door (rfOS's BOOTX64.EFI): entry 2, type 0xEF, a FAT16 volume of
+# 65536 sectors at LBA 131072, in rfOS's own space where nothing else lives
+# (TempleOS ends near 115808, Leonardo's pack starts at 524288), made by
+# tools/road/mkesp.c as esp.img: with no esp.img beside this script, no entry
+$espF = Join-Path $here 'esp.img'; $espB = $null
+if (Test-Path -LiteralPath $espF) {
+    $espB = [IO.File]::ReadAllBytes($espF)
+    if ($espB.Length % 512 -or $espB.Length -gt 65536 * 512) { throw 'esp.img is not a whole-sector UEFI volume of at most 32 MB. Nothing written.' }
+    $e2 = [byte[]](0x00, 0xFE, 0xFF, 0xFF, 0xEF, 0xFE, 0xFF, 0xFF); $e2.CopyTo($t, 16)
+    [BitConverter]::GetBytes([uint32]131072).CopyTo($t, 24); [BitConverter]::GetBytes([uint32]65536).CopyTo($t, 28)
+}
 [Array]::Copy($t, 0, $imgB, 446, 64)
 
 function Put($at, [byte[]]$b, $name) {
@@ -190,6 +201,7 @@ try {
     # and refuses writes there (the clean start first, the image last)
     Put ($REND * 512) (New-Object byte[] 1MB) 'a clean start for the drive'
     Put (81920L * 512) $isoB 'TempleOS V5.03 (LBA 81920)'
+    if ($espB) { Put (131072L * 512) $espB 'the UEFI door, EFI\BOOT\BOOTX64.EFI (LBA 131072)' }
     $text = "ISOS on this stick: name, first LBA, bytes`n"
     $at = 4194304L                                  # riders in rfOS's own space, past 2 GB,
     foreach ($e in $pick | Where-Object { $on[$_.Key] -and $_.To -eq 'rider' }) {   # as drop-iso puts them

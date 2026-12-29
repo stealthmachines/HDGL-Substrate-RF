@@ -91,8 +91,12 @@ dd if="$W/ks" of="$W/img" bs=512 seek=81900 conv=notrunc 2>/dev/null
 # fixed LBA). rfOS's own space is in no entry: Windows gave the 0xDA entry a
 # letter and offered to format it (Josef 2026-12-28), as Burn-Stick.ps1
 DN=$(( (TOTAL - REND) / 2048 * 2048 ))
+# the UEFI door: entry 2, type 0xEF, a FAT16 volume of 65536 sectors at LBA
+# 131072 (rfOS's own space, nothing else there), esp.img from tools/road/mkesp.c
+ESP="$D/esp.img"; [ -f "$ESP" ] || ESP=
 { printf '\200\376\377\377\007\376\377\377'; le32 $REND; le32 $DN
-  dd if=/dev/zero bs=48 count=1 2>/dev/null; } > "$W/table""
+  if [ -n "$ESP" ]; then printf '\000\376\377\377\357\376\377\377'; le32 131072; le32 65536; dd if=/dev/zero bs=32 count=1 2>/dev/null
+  else dd if=/dev/zero bs=48 count=1 2>/dev/null; fi; } > "$W/table"
 dd if="$W/table" of="$W/img" bs=1 seek=446 conv=notrunc 2>/dev/null
 dd if=/dev/zero of="$W/list" bs=4096 count=1 2>/dev/null
 printf 'ISOS on this stick: name, first LBA, bytes\n' | dd of="$W/list" conv=notrunc 2>/dev/null
@@ -107,6 +111,7 @@ put() {  # put <file> <MiB> <name>: written in whole MiB, then read back and com
 }
 put "$W/img" 0 "rfOS (the image, with the table)"          # LBA 0
 put "$ISO" 40 "TempleOS V5.03 (LBA 81920)"                # 81920 sectors = 40 MiB
+[ -n "$ESP" ] && put "$ESP" 64 "the UEFI door, EFI/BOOT/BOOTX64.EFI (LBA 131072)"   # 131072 sectors = 64 MiB
 put "$W/list" 2046 "the empty rider list (LBA 4190208)"   # 4190208 sectors = 2046 MiB
 put "$W/clean" 8192 "a clean start for the drive"         # REND = 8 GiB
 if [ -n "$TARGET" ]; then
