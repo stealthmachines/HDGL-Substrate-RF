@@ -440,6 +440,12 @@ runtime_entry:
 .kbd_ctrl   db 0             ; Ctrl held (either one)
 .kbd_poll:
     push rbx
+%ifdef RFOS_UEFI
+    cmp  dword [0x7BFC], 'RFFW'  ; the UEFI door's screen: changed cells drawn
+    jne  .kp_nfb
+    call scr_poll
+.kp_nfb:
+%endif
     cmp  qword [SUB_BASE+72], 0  ; the payload reads USB keyboards itself:
     je   .kp_8042               ;   their set-1 bytes come from it
     call [SUB_BASE+72]
@@ -621,6 +627,12 @@ runtime_entry:
     cmp  byte [.vga_used], 0     ; first character: carry on below the
     jne  .vg_go                  ;   BIOS/boot lines (cursor from the BDA)
     mov  byte [.vga_used], 1
+%ifdef RFOS_UEFI
+    cmp  dword [0x7BFC], 'RFFW'  ; the UEFI door's screen (boot/fb_screen.asm): set up once
+    jne  .vg_nfb
+    call scr_first
+.vg_nfb:
+%endif
     cmp  byte [0x4F1], 0xC5
     je   .vg_pk
     mov  byte [0x4F1], 0xC5
@@ -5127,5 +5139,10 @@ gdt64_end:
 gdt64_ptr:
     dw gdt64_end - gdt64_start - 1
     dq gdt64_start
+
+%ifdef RFOS_UEFI
+[BITS 64]
+%include "boot/fb_screen.asm"
+%endif
 
 times 32768-($-$$) db 0          ; pad to 32KB (64 sectors)

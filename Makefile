@@ -169,6 +169,22 @@ $(B)/rfos_rom_top.bin: boot/rfos_rom.asm $(B)/fw_font.inc Makefile | $(B)
 $(B)/rfos.rom: $(B)/runtime64_fw.bin $(B)/substrate.bin $(B)/rfos_rom_top.bin tools/fw/pack_rom.py
 	python3 -I tools/fw/pack_rom.py $@ $(B)/runtime64_fw.bin $(B)/substrate.bin $(B)/rfos_rom_top.bin $(FW_PAYLOAD)
 rom: $(B)/rfos.rom
+# fw1, the UEFI door: rfos.rom whole inside one EFI program, written by hand
+# (boot/rfos_uefi.asm, no library). On a FAT stick or partition as
+# EFI\BOOT\BOOTX64.EFI, any UEFI firmware starts it; it takes the machine's
+# memory map and framebuffer, leaves UEFI and enters rfOS as the ROM does.
+# Its runtime and payload are built with -DRFOS_UEFI (the framebuffer screen,
+# boot/fb_screen.asm); rfos.rom and the BIOS build never carry those bytes.
+$(B)/runtime64_uefi.bin: boot/runtime64.asm boot/fb_screen.asm Makefile | $(B)
+	$(NASM) -f bin -DRFOS_FIRMWARE -DRFOS_UEFI -DSUB_LBA=$(SUB_LBA) -DSUB_SECTORS=$(SUB_SECTORS) $< -o $@
+$(B)/substrate_uefi.bin: $(PH)/omega.asm $(SRC) | $(B)
+	$(NASM) -f bin -w-other -DHDGL_METAL -DRFOS_UEFI $(if $(NO_OVERLORD),-DNO_OVERLORD -DSTRAND_MASK=0x37,-DSTRAND_MASK=0x3F) $(INC) $< -o $@
+	@sz=$$(stat -c %s $@); echo "  UEFI payload $$sz bytes (room $(FW_PAYLOAD))"; test $$sz -le $(FW_PAYLOAD)
+$(B)/rfos_uefi.rom: $(B)/runtime64_uefi.bin $(B)/substrate_uefi.bin $(B)/rfos_rom_top.bin tools/fw/pack_rom.py
+	python3 -I tools/fw/pack_rom.py $@ $(B)/runtime64_uefi.bin $(B)/substrate_uefi.bin $(B)/rfos_rom_top.bin $(FW_PAYLOAD)
+$(B)/RFOSX64.EFI: boot/rfos_uefi.asm $(B)/rfos_uefi.rom $(B)/fw_font.inc Makefile | $(B)
+	$(NASM) -f bin -I $(B)/ -DFW_PAYLOAD=$(FW_PAYLOAD) $< -o $@
+uefi: $(B)/RFOSX64.EFI
 # Analog QEMU 2.0 as one rider (ROM + run.cmd/run.sh + README): drop-iso puts it on the stick
 $(B)/analog-qemu.zip: $(B)/rfos.rom tools/fw/make_rider.py
 	python3 -I tools/fw/make_rider.py $@ $(B)/rfos.rom
