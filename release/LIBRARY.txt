@@ -17,7 +17,7 @@
 # (c) ZCHG.org: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
 base      https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9s-c
 mirror    https://josefkulovany.com/distro/rfOS%20net%20packs  https://web.archive.org/web/20261229022930id_/https://josefkulovany.com/distro/rfOS%20net%20packs
-build     build/gate9r-z.zip              90a51705d6ce706d273f9a0ed46f4871cf25e66ad8c7801179986f26d30d17f3  -                -     rfOS, Burn-Stick, rfos-self (Windows, Linux, source), ovcli, the Alpine drivers
+build     build/gate9s-c.zip              9395f0e36f6554ac9f635197a6b419904ac39c1c61ca96d41053071194d08de8  -                -     rfOS, Burn-Stick, rfos-self (Windows, Linux, source), ovcli, the Alpine drivers
 templeos  release/TempleOS-V5.03.ISO.zip  3bd8e0ba743c10a7d299f6a24f8cd687b887f5ef6be04aecbd246e3c89b5373a  TempleOS.ISO     ISOs  TempleOS V5.03, the immutable face
 wifi      https://josefkulovany.com/distro/rfOS%20net%20packs/packs/core-gate9r-j-clevo.recipe  08c5c93fa4a9420560c9837466c53069665d4918613c9447916c992769ea74a8  wifi.pack  rider  the wifi face's core: gate9r-j's pack, proven on the Clevo (87 MB), from the net-packs shelf
 wifi-pmx  release/wifi/wifi-proxmox.pack     c5d14bed49a38584dc102d0272680299d1258fbd214d7a78c8597f0656946b54  wifi-proxmox.pack  more  the Proxmox wifi pack, the fallback core (97 MB)

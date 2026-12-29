@@ -1,4 +1,15 @@
-# build: gate9r-z, ready to use
+# build: gate9s-c, ready to use
+
+**New in gate9s-c:** the team's work in one version. gate9s-b (gate9s-a,
+Donatello's minute checkpoints, Leonardo's carry and HDA), Rafael's ark hatch
+(`overlord` in the ark; the wormhole at LBA 1392, 64 sectors), and the fw0.1
+line: rfOS as the machine's own firmware (rfos.rom, Analog QEMU 2.0) and the
+UEFI door (BOOTX64.EFI on the stick's 0xEF partition at LBA 131072), whose
+payload keeps every symbol where the BIOS payload has it, so the modules on
+the stick serve both. The burner fetches the wifi pack from the net-packs
+shelf on josefkulovany.com by its recipe, with archive.org as the mirror.
+
+From gate9r-z:
 
 **New in gate9r-z:** every wait runs Josef's vantage of zero (zchg.org 1074,
 1099): while the prompt waits for a key or the hatch for a frame, the core

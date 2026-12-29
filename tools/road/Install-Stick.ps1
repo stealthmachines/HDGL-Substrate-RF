@@ -1,15 +1,15 @@
 # Install-Stick.ps1: one command makes your own rfOS stick, from GitHub, on Windows.
 #
-#   irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-z/tools/road/Install-Stick.ps1 | iex
+#   irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9s-c/tools/road/Install-Stick.ps1 | iex
 #
 # Everything is fetched by default; to choose, give the names after it:
 #
-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-z/tools/road/Install-Stick.ps1))) -Skip wifi,wifi-aux
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9s-c/tools/road/Install-Stick.ps1))) -Skip wifi,wifi-aux
 #   ... -Only exe,templeos      ... -Yes (no questions)
 #
 # It fetches this version's library list (release/LIBRARY.txt) and its build
-# (build/gate9r-z.zip) from this same branch, checks the build against the
-# SHA-256 in the list, unpacks it into Downloads\rfos-stick-gate9r-z and runs
+# (build/gate9s-c.zip) from this same branch, checks the build against the
+# SHA-256 in the list, unpacks it into Downloads\rfos-stick-gate9s-c and runs
 # Burn-Stick.ps1 there. Burn-Stick lists what can go onto the stick, all
 # ticked (the programs, TempleOS, the wifi pack, every ISO in the library);
 # what you leave ticked and is not in the folder yet it fetches and checks,
@@ -24,8 +24,8 @@ param([string[]]$Skip, [string[]]$Only, [switch]$Yes)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$base = 'https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-z'
-$dir = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\rfos-stick-gate9r-z'
+$base = 'https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9s-c'
+$dir = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\rfos-stick-gate9s-c'
 New-Item -ItemType Directory -Force $dir | Out-Null
 "Fetching release/LIBRARY.txt"
 Invoke-WebRequest -UseBasicParsing -Uri "$base/release/LIBRARY.txt" -OutFile (Join-Path $dir 'LIBRARY.txt')
