@@ -20,8 +20,10 @@ as_card:
     call hda_init
     test eax, eax
     jnz  .ok
-    inc  dword [rel au_hda_n]            ; the next HDA (a laptop's speakers sit on
-    call au_probe                        ;   the chipset's, after the display's)
+    mov  eax, [rel au_hda_bdf]           ; the next HDA, from the function after this
+    add  eax, 0x100                      ;   one (a laptop's speakers sit on the
+    mov  [rel au_hda_n], eax             ;   chipset's, after the display's)
+    call au_probe
     cmp  dword [rel au_hda_bdf], -1
     jne  .hda
     call as_hda_why

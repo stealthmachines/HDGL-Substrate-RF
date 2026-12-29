@@ -98,7 +98,7 @@ au_probe:
     mov  dword [rel au_ac97_bdf], -1
     mov  eax, 0x0403
     mov  ecx, 16
-    mov  edx, [rel au_hda_n]             ; the nth (a display's own HDA comes first on some)
+    mov  edx, [rel au_hda_n]             ; from this bdf (a display's own HDA comes first on some)
     call hw_find
     mov  ebx, eax
     cmp  eax, -1
@@ -1924,7 +1924,7 @@ au_inc0:       resq 1
 au_lad_i:      resq 1
 au_lad_i0:     resq 1
 au_hda_bdf:    resd 1
-au_hda_n:      resd 1                ; which HDA (0 = the first), as_card tries each
+au_hda_n:      resd 1                ; the bdf to look for an HDA from (0 = all), as_card tries each
 au_hda_id:     resd 1
 au_ac97_bdf:   resd 1
 au_ac97_id:    resd 1
