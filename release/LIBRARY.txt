@@ -10,6 +10,10 @@
 # listed by its name (the wifi pack as `wifi`, the name rfOS's wifi looks for).
 # A name is also what -Skip / -Only take. The ISO library grows here: a
 # precompiled ISO goes into release/isos and gets a line, nothing else.
+# analog-qemu (Analog QEMU 2.0, rfOS as the machine's own firmware in QEMU) is a
+# standing item from gate9r-x on: every later version keeps its line, so the
+# list always has it (e.g. 1-11, not 1-10). `make rider-library` refreshes it.
+# A rider's repo path doesn't end in .zip: a fetched .zip is unpacked.
 # (c) ZCHG.org: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
 base      https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-z
 build     build/gate9r-z.zip              90a51705d6ce706d273f9a0ed46f4871cf25e66ad8c7801179986f26d30d17f3  -                -     rfOS, Burn-Stick, rfos-self (Windows, Linux, source), ovcli, the Alpine drivers

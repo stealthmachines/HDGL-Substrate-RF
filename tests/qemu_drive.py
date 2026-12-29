@@ -14,7 +14,7 @@ def main():
         k = args.index("--"); extra = args[k+1:]; args = args[:k]
     img, log, lines = args[0], args[1], args[2:]
     cmd = ["qemu-system-x86_64", "-display", "none", "-no-reboot", "-monitor", "none",
-           "-drive", f"file={img},format=raw,if=ide", "-serial", "stdio"]
+           "-drive", f"file={img},format=raw,if=" + os.environ.get("QD_IF","ide"), "-serial", "stdio"]
     if not os.environ.get("QD_PERSIST"):      # QD_PERSIST=1: writes reach the image
         cmd.insert(cmd.index("-drive"), "-snapshot")
     cmd += extra if extra else ["-m", "128"]

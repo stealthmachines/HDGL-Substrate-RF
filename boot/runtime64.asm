@@ -44,6 +44,13 @@
 [ORG 0x8000]
 
 runtime_entry:
+%ifdef RFOS_FIRMWARE                    ; rfOS firmware (boot/rfos_rom.asm) enters here in 32-bit
+[BITS 32]                               ;   protected mode, flat (its GDT: 0x08 code, 0x10 data):
+    cli                                 ;   no real mode after reset, nothing to load
+    lgdt [gdt32_ptr]
+    jmp  0x08:.pm32_transit
+[BITS 16]
+%endif
     cli
     mov ax, 0
     mov ds, ax
@@ -53,7 +60,9 @@ runtime_entry:
     ; ── HDGL-Substrate-RF: load the substrate payload ───────────────────
     ; LBA SUB_LBA.. (SUB_SECTORS) → 0x60000, BIOS INT 13h extended read,
     ; 32 sectors per read. 0x7BF9 = 1 when loaded. Drive = stage2's own .drive byte (STAGE2_DRIVE).
+%ifndef RFOS_FIRMWARE                   ; rfOS firmware (boot/rfos_rom.asm) already put the payload in place
     mov byte [0x7BF9], 0
+    mov dword [0x7BFC], 0                ; not the rfOS firmware's 'RFFW': a BIOS is under us
     sti
     mov dl, [STAGE2_DRIVE]
     mov ah, 0x41
@@ -86,6 +95,7 @@ runtime_entry:
     mov si, .rm_miss
 .rm_p:
     call .rm_puts
+%endif
     cli
     xor ax, ax
     mov ds, ax
@@ -430,6 +440,12 @@ runtime_entry:
 .kbd_ctrl   db 0             ; Ctrl held (either one)
 .kbd_poll:
     push rbx
+%ifdef RFOS_UEFI
+    cmp  dword [0x7BFC], 'RFFW'  ; the UEFI door's screen: changed cells drawn
+    jne  .kp_nfb
+    call scr_poll
+.kp_nfb:
+%endif
     cmp  qword [SUB_BASE+72], 0  ; the payload reads USB keyboards itself:
     je   .kp_8042               ;   their set-1 bytes come from it
     call [SUB_BASE+72]
@@ -611,6 +627,12 @@ runtime_entry:
     cmp  byte [.vga_used], 0     ; first character: carry on below the
     jne  .vg_go                  ;   BIOS/boot lines (cursor from the BDA)
     mov  byte [.vga_used], 1
+%ifdef RFOS_UEFI
+    cmp  dword [0x7BFC], 'RFFW'  ; the UEFI door's screen (boot/fb_screen.asm): set up once
+    jne  .vg_nfb
+    call scr_first
+.vg_nfb:
+%endif
     cmp  byte [0x4F1], 0xC5
     je   .vg_pk
     mov  byte [0x4F1], 0xC5
@@ -5117,5 +5139,10 @@ gdt64_end:
 gdt64_ptr:
     dw gdt64_end - gdt64_start - 1
     dq gdt64_start
+
+%ifdef RFOS_UEFI
+[BITS 64]
+%include "boot/fb_screen.asm"
+%endif
 
 times 32768-($-$$) db 0          ; pad to 32KB (64 sectors)

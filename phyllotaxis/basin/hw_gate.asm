@@ -358,6 +358,13 @@ hw_census:
     mov  eax, [rel hw_gfp]
     mov  [rel hw_a], rax
     mov  qword [rel hw_b], 1
+    cmp  dword [0x7BFC], 'RFFW'          ; started from rfOS firmware: Ω carries on
+    jne  .bios                           ;   from the ROM's own touches since reset
+    mov  rax, [0x4C0]                    ;   (its pair (a, b) at 0x4C0/0x4C8, boot/rfos_rom.asm)
+    add  [rel hw_a], rax
+    mov  rax, [0x4C8]
+    add  [rel hw_b], rax
+.bios:
     pop  r12
     pop  rdi
     pop  rdx
