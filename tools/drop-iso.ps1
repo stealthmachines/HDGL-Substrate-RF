@@ -127,6 +127,7 @@ try {
         $bytes = $item.Length
         $sectors = [math]::Ceiling($bytes / 512)
         if (($next + $sectors) * 512 -gt $stick.Size) { throw "$($item.Name) doesn't fit on the stick" }
+        if (($next + $sectors) -gt 11657216) { throw "$($item.Name) doesn't fit in the riders' space (it ends at LBA 11657216, 5.6 GB: the face checkpoints follow it, then the drive at 8 GB)" }
         if ((($lines.Count + 2) * 40) -gt 4000) { throw "The ISO list is full" }
 
         Write-Host "$($item.Name) -> '$name' at LBA $next ($([math]::Round($bytes / 1MB)) MB)"

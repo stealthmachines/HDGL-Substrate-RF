@@ -33,6 +33,7 @@
 ; block store) still restores.
 SN_IXLBA    equ TF_IX_LBA                ; the rider list (8 sectors)
 SN_R0       equ TF_ISO2_LBA              ; where riders start (2 GB)
+SN_RIDEND   equ 11657216                 ; riders end here: the face checkpoints (face_ckpt.asm) after
 SN_REND     equ 16777216                 ; rfOS's own space ends at 8 GB: past it is the
                                          ;   stick's normal drive, never written here
 sn_ix       equ 0x0E468000               ; the list as read (4 KB)
@@ -55,7 +56,8 @@ sn_name     equ sn_rv + 128
 sn_fhd      equ sn_rv + 144              ; fold26: a page's dword (bytes, way)
 SN_LBA      equ 115808
 SN_PAGES    equ TF_GSIZE >> 12            ; 151,552 pages of 4 KB
-SN_MAPB     equ SN_PAGES >> 3             ; 18,944 bytes
+SN_HIPG     equ GX_HISZ >> 12             ; and 163,840 above 4 GB (gx_hi)
+SN_MAPB     equ (SN_PAGES + SN_HIPG) >> 3 ; 39,424 bytes
 SN_BUF      equ 0x0D00000                 ; staging, 256 KB (the rf capture area)
 SN_BUFSEC   equ 512
 SN_VXB      equ 0x0CB0000                 ; face window, EPT, VMXON, VMCS, TSS, GDT, x87, APIC, HPET pages
@@ -127,7 +129,7 @@ sn_flush:
     add  [rel sn_lba], ecx
     mov  esi, SN_BUF
     lea  edx, [rax + rcx]
-    cmp  edx, SN_REND                    ; never past rfOS's own space
+    cmp  edx, SN_RIDEND                  ; never past the riders' space
     ja   .full
     call disk_write
     or   [rel sn_bad], eax
@@ -236,7 +238,10 @@ sn_rfind:
     cmp  byte [rsi], 0
     je   .x
     mov  rdi, rsi                        ; a line: name lba bytes
-    lea  rbx, [rel sn_rname]
+    push rsi
+    call sn_nm
+    mov  rbx, rsi
+    pop  rsi
 .nm:mov  al, [rbx]
     test al, al
     jz   .ne
@@ -344,7 +349,7 @@ sn_rput:
     mov  al, 10
     stosb
 .add:
-    lea  rsi, [rel sn_rname]
+    call sn_nm
 .n: lodsb
     test al, al
     jz   .n1
@@ -637,13 +642,17 @@ sn_save:
     pop  rax
     test edx, edx
     jnz  .bad
-.at:cmp  eax, SN_REND - 2048             ; rfOS's own space full: no save
+.at:cmp  eax, SN_RIDEND - 2048           ; the riders' space full: no save
     jb   .in
     lea  rsi, [rel sn_m_space]
     call sub_puts
     jmp  .x
 .in:mov  [rel sn_lba0], eax
     lea  rsi, [rel sn_m_go]
+    call sub_puts
+    call sn_nm
+    call sub_puts
+    lea  rsi, [rel sn_m_go1]
     call sub_puts
     mov  eax, [rel sn_lba0]
     call sub_putdec
@@ -680,11 +689,9 @@ sn_save:
     rep  stosd
     xor  ebx, ebx                        ; page
     xor  r12d, r12d                      ; pages kept
-.m: cmp  ebx, SN_PAGES
+.m: call sn_np
     jae  .md
-    mov  esi, ebx
-    shl  rsi, 12
-    add  rsi, TF_GRAM
+    call sn_pa
     mov  ecx, 512
 .z: cmp  qword [rsi], 0
     jne  .nz
@@ -700,13 +707,11 @@ sn_save:
     mov  ecx, SN_MAPB
     call sn_w
     xor  ebx, ebx
-.p: cmp  ebx, SN_PAGES
+.p: call sn_np
     jae  .pd
     bt   [rel sn_map], ebx
     jnc  .pn
-    mov  esi, ebx                        ; the page itself, folded, in the rider
-    shl  rsi, 12
-    add  rsi, TF_GRAM
+    call sn_pa                           ; the page itself, folded, in the rider
     call sn_fold
     OVTICK
 .pn:inc  ebx
@@ -858,12 +863,14 @@ sn_restore:
     lea  rdi, [rel sn_map]
     mov  ecx, SN_MAPB
     call sn_r
-    xor  ebx, ebx
-.p: cmp  ebx, SN_PAGES
+    cmp  byte [rel gx_hi], 0             ; RAM above 4 GB: the second GB mapped
+    je   .nh
+    call ft_map
+.nh:xor  ebx, ebx
+.p: call sn_np
     jae  .pd
-    mov  edi, ebx
-    shl  rdi, 12
-    add  rdi, TF_GRAM
+    call sn_pa
+    mov  rdi, rsi
     bt   [rel sn_map], ebx
     jc   .rd
     mov  ecx, 512                        ; a zero page
@@ -961,11 +968,41 @@ sn_restore:
     pop  rbx
     ret
 
+; sn_np: CF (jb) while page ebx is the face's: its 528 MB, and the 640 MB
+; above 4 GB when it has them. sn_pa: rsi = page ebx's host address
+sn_np:
+    cmp  ebx, SN_PAGES
+    jb   .x
+    cmp  byte [rel gx_hi], 0
+    je   .n
+    cmp  ebx, SN_PAGES + SN_HIPG
+    ret
+.n: cmp  ebx, ebx                        ; (CF = 0)
+.x: ret
+sn_pa:
+    mov  esi, ebx
+    shl  rsi, 12
+    add  rsi, TF_GRAM
+    cmp  ebx, SN_PAGES
+    jb   .x
+    add  rsi, GX_HIH - TF_GRAM - (SN_PAGES << 12)
+.x: ret
+
+; sn_nm: rsi = the save's rider name: the face's ISO's own (iso <name>:
+; <name>.save, iso2: iso2.save), so each ISO keeps its own, else templeos.save
+sn_nm:
+    lea  rsi, [rel sn_rnm]
+    cmp  byte [rsi], 0
+    jne  .x
+    lea  rsi, [rel sn_rname]
+.x: ret
+
 SN_HOLD     equ 0x0E800000               ; 256 KB + 64 KB holding place (above the inner OS's copy)
 
 section .rodata
 sn_m_none:   db "[temple] no session to save: start one (moire templeos) first",10,0
-sn_m_go:     db "[temple] saving the whole session as the rider templeos.save (LBA ",0
+sn_m_go:     db "[temple] saving the whole session as the rider ",0
+sn_m_go1:    db " (LBA ",0
 sn_m_go2:    db " on) ...",10,0
 sn_m_ok:     db "[temple] saved: ",0
 sn_m_ok2:    db " pages of its RAM, ",0
@@ -984,7 +1021,7 @@ sn_m_test:   db "[temple] test: both pattern pages came back",10,0
 sn_m_nosnap: db "[temple] no saved session on this stick",10,0
 sn_m_noiso:  db "[temple] restored, but the TempleOS volume could not be read: not run",10,0
 
-sn_map      equ 0x0E460000               ; the page map, out of low memory
+sn_map      equ 0x0E700000               ; the page map (39 KB), out of low memory, below lend
                                          ;   (cleared or read before each use)
 section .bss
 alignb 8

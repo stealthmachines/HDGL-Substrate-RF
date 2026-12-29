@@ -584,8 +584,8 @@ wm_fetch:
     shr  rax, 12
     shl  rax, 3
     add  rax, r13
-    lea  rcx, [rax + 8]                  ; never past rfOS's own space
-    cmp  rcx, WD_REND
+    lea  rcx, [rax + 8]                  ; never past the riders' space (the face
+    cmp  rcx, 11657216                   ;   checkpoints follow it: face_ckpt.asm)
     ja   .rfull
     mov  ecx, 8
     lea  rsi, [rel w_blk]

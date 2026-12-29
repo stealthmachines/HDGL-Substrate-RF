@@ -834,6 +834,8 @@ sub_boot:
                                          ;   (Josef 2026-12-24, item 12),
     lea  rsi, [rel c_overlord]           ;   unless this keyboard kept it open
     call cs_load                         ;   (`overlord boot`, 2026-12-28)
+    call ck_boot                         ; a stepped face that kept itself comes
+                                         ;   back and runs on (face_ckpt.asm)
 %endif
 %endif
     mov  eax, ebx
@@ -1731,7 +1733,7 @@ ln_buf:           resb 72
 %endif
 HIRES cell_a, CELL_WORDS * 8
 %ifdef HDGL_METAL
-%assign HI_NEXT (HI_NEXT + 63) & ~63    ; (high bss, 64-aligned: low memory is full)
+%assign HI_NEXT (HI_NEXT + 63) & ~63
 %endif
 HIRES cell_b, CELL_WORDS * 8
 %ifdef HDGL_METAL

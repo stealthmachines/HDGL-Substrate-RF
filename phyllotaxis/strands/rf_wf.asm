@@ -663,9 +663,9 @@ HIRES wf_pi, WF_NB * 8
 wf_q:      resd 1
 wf_got:    resd 1
 wf_msg:    resb 8
-wf_cos:    resw WF_N
-wf_tpl:    resw WF_N
-wf_scr:    resw WF_SYM
+HIRES wf_cos, WF_N * 2                    ; (high bss: room for the face checkpoints)
+HIRES wf_tpl, WF_N * 2                    ; (high bss: room for the face checkpoints)
+HIRES wf_scr, WF_SYM * 2                  ; (high bss: room for the face checkpoints)
 %ifdef HDGL_METAL
 wf_tx      equ 0x0E5A0000               ; out of low memory (it reached the firmware's EBDA)
 %else

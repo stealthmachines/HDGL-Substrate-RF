@@ -451,7 +451,13 @@ tf_prepare:
     jb   .iv
     mov  word [TF_GRAM + 0x413], 639     ; BDA: base memory in KB
     mov  word [TF_GRAM + 0x400], 0x3F8   ; BDA: its first serial port (face_nodes)
+    mov  word [rel tf_vbm], 0            ; text, until it asks for the picture
     call fc_face                         ; this face's own colours
+    mov  byte [rel gx_hi], 0             ; RAM above 4 GB: stepped faces only
+    cmp  byte [rel tf_gxreq], 0          ;   (VT-x's EPT does not carry it)
+    je   .nh
+    call tf_himap
+.nh:
     mov  byte [TF_GRAM + 0x4F1], 0xC5
     mov  [TF_GRAM + 0x4F2], al
     mov  [TF_GRAM + 0x4F3], ah
@@ -759,18 +765,36 @@ tf_cmd:
 .w1l:cmp dword [rsi], 'iso '             ; "iso <name>": that ISO from the list
     jne  .w1i
     add  rsi, 4
+    lea  rdi, [rel sn_rnm]               ; its save's rider: <name>.save
+    mov  ecx, 10
+.nm:mov  dl, [rsi]
+    cmp  dl, ' '
+    jbe  .nm1
+    mov  [rdi], dl
+    inc  rsi
+    inc  rdi
+    loop .nm
+.nm1:sub rsi, 10
+    add  rsi, rcx
+    mov  dword [rdi], '.sav'
+    mov  word [rdi + 4], 'e'
     call tf_ixfind
     jc   .x
     sub  rsi, 4                          ;   rsi is past the name already
-    jmp  .i1
+    jmp  .i3
 .w1i:cmp dword [rsi], 'iso2'             ; "iso2" / "iso1": which ISO the next
     je   .i2                             ;   fresh face boots (read anew)
     cmp  dword [rsi], 'iso1'
     jne  .w1x
     xor  eax, eax
     jmp  .i1
-.i2:mov  eax, TF_ISO2_LBA
-.i1:mov  [rel tf_isolba], eax
+.i2:mov  dword [rel sn_rnm], 'iso2'
+    mov  dword [rel sn_rnm + 4], '.sav'
+    mov  word [rel sn_rnm + 8], 'e'
+    mov  eax, TF_ISO2_LBA
+    jmp  .i3
+.i1:mov  byte [rel sn_rnm], 0            ; TempleOS's own: templeos.save
+.i3:mov  [rel tf_isolba], eax
     mov  byte [rel tf_iso_ok], 0
     mov  r13d, 1
     add  rsi, 4
@@ -836,6 +860,12 @@ tf_cmd:
     call td_cmd
     jmp  .x
 .w4l:
+    cmp  dword [rsi], 'keep'             ; "keep on|off": a checkpoint a minute
+    jne  .w4k
+    add  rsi, 4
+    call ck_cmd
+    jmp  .x
+.w4k:
     cmp  dword [rsi], 'save'             ; "save": the whole session to the stick
     jne  .w4s
     call sn_save
@@ -1109,6 +1139,7 @@ tf_cmd:
     test eax, eax
     jz   .done
 .nf:
+    call ck_tick                         ; a checkpoint a minute (face_ckpt.asm)
     inc  r12d
     mov  [BB_RAM + BB_ROUND], r12d       ; black box: where the line is
     test r12d, 63
@@ -1979,6 +2010,136 @@ tf_kbin:
     pop  rcx
     ret
 
+; tf_himap: the face's RAM above 4 GB (GX_HIG, 640 MB at GX_HIH in the second
+; GB) when the machine's E820 map says that is RAM: gx_hi = 1, cleared.
+tf_himap:
+    push rcx
+    push rsi
+    push rdi
+    mov  esi, 0x500
+    mov  ecx, 32
+.e: cmp  dword [rsi + 16], 1
+    jne  .n
+    mov  rax, [rsi]
+    cmp  rax, GX_HIH
+    ja   .n
+    add  rax, [rsi + 8]
+    mov  edi, GX_HIH + GX_HISZ           ; (2 GB: past a signed dword)
+    cmp  rax, rdi
+    jae  .y
+.n: add  esi, 24
+    loop .e
+    jmp  .x
+.y: call ft_map
+    test eax, eax
+    jz   .x
+    mov  byte [rel gx_hi], 1
+    mov  edi, GX_HIH
+    mov  ecx, GX_HISZ / 8
+    xor  eax, eax
+    rep  stosq
+.x: pop  rdi
+    pop  rsi
+    pop  rcx
+    ret
+
+; tf_vbe: INT 10h AH=4F, VESA, so a loader draws straight into memory (with
+; none, GRUB falls back to planar VGA and recopies the whole screen for every
+; glyph). One mode, 0x112: 640x480, 32 bits a pixel, linear, at TF_LFB in the
+; face's reserved top memory. AL: 00 controller (mode list and name in its
+; reserved bytes), 01 the mode, 02 set it (or a VGA mode: text again), 03 which
+; is set. Anything else: AX = 014F, not given. r13 = its stacked AX.
+TF_LFB      equ TF_INNER + TF_INNSZ - 0x200000
+TF_VBEM     equ 0x112
+tf_vbe:
+    mov  word [r13], 0x014F
+    mov  edx, 0x6806                     ; ES:DI
+    GVR  rax
+    movzx edx, word [rel vx_g + 56]
+    add  eax, edx
+    mov  edi, eax                        ; guest linear
+    add  rdi, TF_GRAM
+    mov  edx, r14d
+    cmp  dl, 3
+    ja   .no
+    mov  word [r13], 0x004F
+    cmp  dl, 1
+    jb   .ci
+    je   .mi
+    cmp  dl, 2
+    je   .sm
+    mov  ax, [rel tf_vbm]                ; 03
+    test ax, ax
+    jnz  .g1
+    mov  al, 3
+.g1:mov  [rel vx_g + 24], ax
+.no:ret
+.ci:mov  ecx, 256                        ; 00
+    cmp  dword [rdi], 'VBE2'
+    jne  .c1
+    add  ecx, ecx
+.c1:push rax
+    push rdi
+    xor  eax, eax
+    rep  stosb
+    pop  rdi
+    pop  rax
+    mov  dword [rdi], 'VESA'
+    mov  word [rdi + 4], 0x0300
+    mov  word [rdi + 18], 32             ; 2 MB
+    mov  dword [rdi + 0xE0], 0xFFFF0000 + TF_VBEM
+    mov  dword [rdi + 0xE4], 'rfOS'
+    mov  dword [rdi + 0xE8], ' fac'
+    mov  byte [rdi + 0xEC], 'e'
+    lea  edx, [eax + 0xE0]
+    call .far
+    mov  [rdi + 14], edx                 ; its modes
+    lea  edx, [eax + 0xE4]
+    call .far
+    mov  [rdi + 6], edx                  ; its name, vendor, product, revision
+    mov  [rdi + 22], edx
+    mov  [rdi + 26], edx
+    mov  [rdi + 30], edx
+    ret
+.far:mov ecx, edx                        ; linear → segment:offset
+    shr  ecx, 4
+    and  edx, 15
+    shl  ecx, 16
+    or   edx, ecx
+    ret
+.mi:movzx eax, word [rel vx_g + 8]       ; 01: CX
+    and  eax, 0x3FFF
+    cmp  eax, TF_VBEM
+    jne  .bad
+    mov  ecx, 256
+    xor  eax, eax
+    push rdi
+    rep  stosb
+    pop  rdi
+    lea  rsi, [rel tf_vbemi]
+    mov  ecx, tf_vbemin
+    rep  movsb
+    ret
+.sm:movzx eax, word [rel vx_g + 24]      ; 02: BX
+    mov  ecx, eax
+    and  eax, 0x3FFF
+    cmp  eax, 0x100
+    jb   .vg
+    cmp  eax, TF_VBEM
+    jne  .bad
+    mov  [rel tf_vbm], cx
+    test ecx, 0x8000                     ; kept as it is, or cleared
+    jnz  .no
+    mov  edi, TF_GRAM + TF_LFB
+    mov  ecx, 640 * 480
+    xor  eax, eax
+    rep  stosd
+    ret
+.vg:mov  word [rel tf_vbm], 0
+    ret
+.bad:mov word [r13], 0x014F
+    ret
+
 ; tf_v10: INT 10h on the face's text screen. AH: 02 cursor to DH,DL; 03 the
 ; cursor → DX (CX = 0607); 06/07 scroll (AL = 0: clear the window); 08 the
 ; character and colour at the cursor; 09/0A character (and colour) CX times
@@ -2016,6 +2177,13 @@ tf_v10:
     je   .rc
     cmp  al, 0x0F
     je   .md
+    cmp  al, 0x4F                        ; VESA: one linear picture
+    je   .vb
+    test al, al                          ; 00: a VGA mode: the text screen again
+    jnz  .x
+    mov  word [rel tf_vbm], 0
+    jmp  .x
+.vb:call tf_vbe
     jmp  .x
 .sc:mov  ax, [rel vx_g + 16]             ; DH row, DL column
     mov  [TF_GRAM + 0x450], al
@@ -2318,7 +2486,9 @@ tf_fw:
     add  rdi, rax
     add  rdi, TF_GRAM
     mov  ebx, [rel vx_g + 24]
-    cmp  ebx, 3
+    movzx r8d, byte [rel gx_hi]          ; 3 entries, 4 with RAM above 4 GB
+    add  r8d, 3
+    cmp  ebx, r8d
     jae  .cf
     lea  rsi, [rel tf_e820]
     imul eax, ebx, 20
@@ -2326,7 +2496,7 @@ tf_fw:
     mov  ecx, 20
     rep  movsb
     inc  ebx
-    cmp  ebx, 3
+    cmp  ebx, r8d
     jb   .e2
     xor  ebx, ebx
 .e2:mov  [rel vx_g + 24], rbx
@@ -2573,6 +2743,17 @@ tf_fw:
     mov  eax, 1
     ret
 
+tf_vbemi:                                ; VESA mode 0x112's information
+    dw 0x00FB                            ; supported, colour, graphics, linear
+    dw 0, 0, 0, 0, 0
+    dd 0
+    dw 640 * 4, 640, 480
+    db 8, 16, 1, 32, 1, 6, 0, 0, 1       ; one plane, 32 bits, direct colour
+    db 8, 16, 8, 8, 8, 0, 8, 24, 0       ; red 16, green 8, blue 0
+    dd TF_LFB, 0
+    dw 0, 640 * 4
+    db 0, 0, 8, 16, 8, 8, 8, 0, 8, 24
+tf_vbemin   equ $ - tf_vbemi
 tf_e820:
     dq 0, 0x9FC00
     dd 1
@@ -2580,6 +2761,8 @@ tf_e820:
     dd 1
     dq TF_INNER, TF_INNSZ                ; reserved: our OS lives here inside it
     dd 2
+    dq GX_HIG, GX_HISZ                   ; stepped, with the second GB: above 4 GB
+    dd 1
 
 tf_fpkey:   db "TempleOS face release"
 tf_fpkeyn   equ $ - tf_fpkey
@@ -2683,5 +2866,8 @@ HIRES tf_msrs, 64 * 8                    ; 32 x (MSR, value)
 %include "face_field.asm"
 %include "world.asm"
 section .text
+HIRES gx_hi, 16                           ; 1: the face has RAM above 4 GB
+HIRES sn_rnm, 16                          ; the save's rider name (0: templeos.save)
+HIRES tf_vbm, 16                          ; the VESA mode set (0: text)
 HIRES tf_why, 64 * 4                      ; (high bss: low memory is full)
 HIRES tf_cmos, 128                         ; (high bss: low memory is full)

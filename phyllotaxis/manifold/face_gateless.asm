@@ -41,6 +41,9 @@ gx_trc      equ GX_AREA + 0xC00          ; 512: its last 64 steps
 gx_tro      equ GX_AREA + 0xE00          ; 64
 gx_wk       equ GX_AREA + 0xE40          ; 64: the last page walk (debug)
 GX_RAM      equ 0x25000000               ; guest physical RAM (TF_GSIZE)
+GX_HIG      equ 0x100000000              ; and more above 4 GB, for a stepped face whose
+GX_HIH      equ 0x58000000               ;   ISO needs it (PBS's installer unpacks 360 MB):
+GX_HISZ     equ 0x28000000               ;   640 MB of the second GB, past the field
 GX_TLB      equ 0x0E7F0000               ; 16 KB: pages it walked to lately (2 × 512:
                                          ;   key, host page), reads and writes apart
 ;!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
@@ -339,6 +342,7 @@ gx_one:
     mov  byte [rel gx_m64], 1
     mov  byte [rel gx_osz], 4
     mov  byte [rel gx_asz], 8
+    call gx_spin
     jmp  .pfx
 .w32:
     bt   ecx, 14
@@ -491,6 +495,35 @@ gx_fb:
     mov  r12, [rel gx_r12s]              ;   the instruction is done, its #PF first
     mov  r15d, [rel gx_r15s]             ;   (gx_step's own registers back)
     jmp  gx_mfail
+; gx_spin: a kernel's wait loop, `dec rax; jnz` back to itself (Linux's
+; delay_loop: udelay while it probes), cut to its last turn: rax = 1, so the
+; dec and the jnz that follow end it exactly as all its turns would (rax 0,
+; the same flags). Only its wall time is gone. Only on the code page the
+; stepper already holds, so nothing new is read.
+gx_spin:
+    push rax
+    push rdx
+    mov  rax, [rel gx_rip]
+    add  rax, [rel gx_base + 8]
+    mov  rdx, rax
+    and  rdx, -4096
+    cmp  rdx, [rel gx_cpl]
+    jne  .x
+    and  eax, 0xFFF
+    cmp  eax, 0xFFB
+    ja   .x
+    or   rax, [rel gx_cph]
+    cmp  dword [rax], 0x75C8FF48         ; 48 FF C8 75 FB
+    jne  .x
+    cmp  byte [rax + 4], 0xFB
+    jne  .x
+    cmp  qword [rel vx_g], 1
+    jbe  .x
+    mov  qword [rel vx_g], 1
+.x: pop  rdx
+    pop  rax
+    ret
+
 gx_fw:                                   ; ax = next code word
     push rcx
     call gx_fb
@@ -575,9 +608,24 @@ gx_pm:
     cmp  byte [rel ld_on], 0
     jne  .l
     cmp  rax, GX_RAM
-    jae  .n
+    jae  .hi
 .a: add  rax, TF_GRAM
     ret                                  ; (no carry: CF = 0)
+.hi:cmp  byte [rel gx_hi], 0             ; its RAM above 4 GB (tf_himap)
+    je   .n
+    push rcx
+    mov  rcx, GX_HIG
+    sub  rax, rcx
+    cmp  rax, GX_HISZ
+    jae  .h1
+    add  rax, GX_HIH
+    pop  rcx
+    clc
+    ret
+.h1:add  rax, rcx
+    pop  rcx
+    stc
+    ret
 .l: cmp  rax, 0x100000
     jb   .a
     cmp  rax, TF_GRAM + 0x100000
@@ -4130,6 +4178,9 @@ gx_ssep:
 gx_i_sysc:
     cmp  byte [rel gx_op2], 0x07
     je   .ret
+    mov  dword [rel gx_nfault], 0        ; a program that calls its kernel moved on:
+                                         ;   the same fault after it (PBS's malloc:
+                                         ;   mmap, touch, munmap, again) is no loop
     mov  ecx, 0xC0000081                 ; STAR
     call tf_msr_slot
     test rsi, rsi
