@@ -17,6 +17,7 @@ HIRES ck_wrote, 4                        ; pages written last time (read by the 
 HIRES ck_kq, 4                           ; the typed line at boot: where in it
 HIRES ck_kold, 8                         ;   and the key source before it
 HIRES ck_lim, 8                          ; keep steps N: the face stops at step N (a work piece's end)
+HIRES ck_done, 8                         ; a piece done (keep steps N): its last generation
 HIRES kp_mem, KP_SECTORS * 512           ; the module, here once read
 HIRES kp_in, 1                           ; 1 read, 2 not on this stick
 

@@ -327,6 +327,8 @@ ck_tick:
     jb   .t0
     mov  qword [rel ck_lim], 0
     call ck_save
+    mov  rax, [rel ck_gen]               ; the piece is done: its generation, for the
+    mov  [rel ck_done], rax              ;   carrier to give back
     mov  byte [rel gx_stop], 5
     lea  rsi, [rel ck_m_lim]
     call sub_puts
@@ -490,6 +492,8 @@ ck_save:
     mov  dword [SN_BUF + 40], SN_PAGES + SN_HIPG
     mov  eax, [rel ck_wrote]
     mov  [SN_BUF + 44], eax
+    mov  rax, [rel ck_lim]               ; a piece's goal (keep steps N): it travels
+    mov  [SN_BUF + 48], rax              ;   with the checkpoint (fab give / take)
     call sn_nm
     mov  edi, SN_BUF + 64
     mov  ecx, 31
@@ -703,6 +707,15 @@ ck_boot:
     jmp  .p
 .pd:cmp  byte [rel ck_bad], 0
     jne  .torn
+    mov  eax, [rel ck_base]              ; its goal, if it is a piece (keep steps N):
+    mov  ecx, 1                          ;   from its header again (the state just
+    mov  edi, SN_BUF                     ;   read put back the variables it had)
+    call disk_read
+    test eax, eax
+    jnz  .torn
+    mov  rax, [SN_BUF + 48]
+    mov  [rel ck_lim], rax
+    mov  qword [rel ck_done], 0
     mov  eax, [rel ck_base]              ; this area's folds known, the other's not
     cmp  eax, CK_A
     sete al
@@ -772,7 +785,9 @@ ck_cmd:
     cmp  byte [rsi], ' '
     jne  .s
     inc  rsi
-.s: cmp  dword [rsi], 'step'             ; keep steps N: stop at step N, kept
+.s: cmp  dword [rsi], 'resu'             ; keep resume: the newest whole checkpoint
+    je   ck_boot                         ;   back now, no restart (one fab take)
+    cmp  dword [rsi], 'step'             ; keep steps N: stop at step N, kept
     jne  .s1
     add  rsi, 4                          ; "steps N" or "step N"
     cmp  byte [rsi], 's'
