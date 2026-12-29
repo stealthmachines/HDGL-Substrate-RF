@@ -1152,6 +1152,7 @@ wm_sum:                                  ; rsi, ecx bytes, eax = so far → ax =
 
 ; ── what comes in: one frame, if there is one ───────────────────────────────
 wm_poll:
+    call zen_rest                        ; the wormhole's waits run the vantage of zero too
     call wf_fold                         ; this machine's folds out, about once a second
     cmp  byte [rel w_via], 0
     je   .w

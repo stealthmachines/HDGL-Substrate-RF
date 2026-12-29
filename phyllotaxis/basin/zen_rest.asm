@@ -68,8 +68,8 @@ zen_rest:
     imul rcx, rax
     sub  rsi, rcx
     inc  rsi
-    cmp  rsi, 2
-    ja   .re
+    and  rsi, -3                         ; norm+1 is 0 or 2 (the norm is -1 or +1), nothing else
+    jnz  .re
     call zr_give                         ; the collapse: into what fab carries,
     call zr_fold                         ;   then into Omega
 .re:
@@ -183,8 +183,8 @@ zr_peer:
     sub  rsi, rax
     pop  rax
     inc  rsi
-    cmp  rsi, 2
-    ja   .bad
+    and  rsi, -3                         ; norm+1 is 0 or 2 (the norm is -1 or +1), nothing else
+    jnz  .bad
     call zr_fold
     sub  rcx, CR_FOLD                    ; zr_fold counted 65536 of them
     lock add qword [rel cr_steps], rcx
