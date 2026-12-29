@@ -196,8 +196,10 @@ try {
         $src = Join-Path $here $e.File
         if (-not (Test-Path -LiteralPath $src)) { continue }
         $b = [IO.File]::ReadAllBytes($src)
+        $len = $b.Length                             # the stick takes whole sectors only: a rider
+        if ($len % 512) { [Array]::Resize([ref]$b, $len + 512 - $len % 512) }   #   is padded with zeros, its list keeps its bytes
         Put ($at * 512) $b "$($e.Key) (a rider at LBA $at, named $($e.Key))"
-        $text += "$($e.Key) $at $($b.Length)`n"
+        $text += "$($e.Key) $at $len`n"
         $at += [long][math]::Ceiling($b.Length / 1MB) * 2048
     }
     $list = New-Object byte[] 4096
