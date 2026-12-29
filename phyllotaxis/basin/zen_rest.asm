@@ -40,8 +40,12 @@ zen_rest:
     mov  rcx, rax
     or   rcx, rdx
     jnz  .go
-    mov  eax, 1                          ; (0, 0) only before the first run:
-    xor  edi, edi                        ;   seed (1, 0), the unit
+    mov  eax, 0x400                      ; (0, 0) only before the first run:
+    mov  dr7, rax                        ;   DR7 to its reset value, every
+                                         ;   breakpoint off (a firmware may
+                                         ;   leave it armed), before DR0-DR2
+    mov  eax, 1                          ;   ever hold the run; then seed
+    xor  edi, edi                        ;   (1, 0), the unit
 .go:mov  ecx, ZR_RUN
 .o: lea  rsi, [rax + rdx]                ; FIRE
     sub  rsi, rax                        ; WATER

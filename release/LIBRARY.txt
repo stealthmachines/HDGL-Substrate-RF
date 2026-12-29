@@ -12,7 +12,7 @@
 # precompiled ISO goes into release/isos and gets a line, nothing else.
 # (c) ZCHG.org: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
 base      https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-z
-build     build/gate9r-z.zip              f938fa53ed4762b85564b64eec70c3ac56ccd8b2066b5e7e198a9ad0197caab0  -                -     rfOS, Burn-Stick, rfos-self (Windows, Linux, source), ovcli, the Alpine drivers
+build     build/gate9r-z.zip              38470a469147debaebb56c2a984ed656a02c2431210b0c8fea23adac1126b111  -                -     rfOS, Burn-Stick, rfos-self (Windows, Linux, source), ovcli, the Alpine drivers
 templeos  release/TempleOS-V5.03.ISO.zip  3bd8e0ba743c10a7d299f6a24f8cd687b887f5ef6be04aecbd246e3c89b5373a  TempleOS.ISO     ISOs  TempleOS V5.03, the immutable face
 wifi      release/wifi/wifi.pack          08c5c93fa4a9420560c9837466c53069665d4918613c9447916c992769ea74a8  wifi.pack        rider the wifi face's core, gate9r-j's pack (87 MB)
 wifi-pmx  release/wifi/wifi-proxmox.pack     c5d14bed49a38584dc102d0272680299d1258fbd214d7a78c8597f0656946b54  wifi-proxmox.pack  more  the Proxmox wifi pack, the fallback core (97 MB)
