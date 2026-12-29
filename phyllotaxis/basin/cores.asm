@@ -418,7 +418,7 @@ section .rodata
 cr_m0:   db "[cores] ",0
 cr_m0b:  db " of the lattice, all stepping the one Omega; steps they added: ",0
 cr_m0d:  db "; checks that failed: ",0
-cr_m0c:  db 10,"        FIRE, WATER, EARTH and WIND in their own 768-bit cells, folded into Omega every 65536 steps",10,"        (no core owns, hosts or names anything; faces and the world never see them)",10,0
+cr_m0c:  db 10,"        FIRE, WATER, EARTH, WIND: own 768-bit cells, into Omega per 65536 steps",10,0
 
 section .bss
 alignb 8

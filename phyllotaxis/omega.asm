@@ -115,6 +115,9 @@ sub_shbuf:   dq 0                       ; +112 runtime writes where its typed li
     db 'ZENREST1'                       ; +120 this payload can rest the waiting core:
     dq zen_rest                         ; +128 the runtime's prompt calls it when no key came:
                                         ;     a run of the vantage of zero (zen_rest.asm)
+    db 'FOLDHK01'                       ; +136 the fold over the fabric (zen_rest.asm):
+    dq zr_peer                          ; +144 fab calls it with a peer's 'F' frame (p, q, n)
+    dq zr_out                           ; +152 what fab may send: this machine's folds
 %else
 section .data
 sub_capture: dq 0

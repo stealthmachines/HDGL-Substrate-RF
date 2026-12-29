@@ -70,7 +70,8 @@ zen_rest:
     inc  rsi
     cmp  rsi, 2
     ja   .re
-    call zr_fold                         ; the collapse: into Omega
+    call zr_give                         ; the collapse: into what fab carries,
+    call zr_fold                         ;   then into Omega
 .re:
     mov  eax, 1
     xor  edx, edx
@@ -123,4 +124,76 @@ zr_fold:
     pop  rdi
     pop  rcx
     pop  rbx
+    ret
+
+; ── the fold over the fabric (gate9s-a: one fabric, fab carries kind 'F') ───
+; What leaves: zr_out = every local collapse since fab last took it, composed
+; into one jump of the orbit (they commute: (P,Q)(p,q) = (Pp + Qq, Pq + Qp - Qq))
+; and its steps n: 24 bytes, no state, nothing that names the machine. fab
+; sends it when n is not 0, then sets n to 0 and (P,Q) to (1,0) (+152).
+; What comes in: zr_peer (+144), rsi = a peer's p, q, n. Folded into Omega
+; only if it is the orbit: n a nonzero multiple of 65536, b^2 + ab - a^2 = +-1.
+; It is never given on, so no fold comes back as one's own. eax = 1 if folded.
+            align 8
+zr_out:     dq 1, 0, 0
+zr_give:                                 ; rax = p, rdx = q, both kept
+    push rbx
+    push rcx
+    push rsi
+    push rdi
+    mov  rdi, [rel zr_out]               ; P
+    mov  rsi, [rel zr_out + 8]           ; Q
+    mov  rbx, rdi
+    imul rbx, rax                        ; Pp
+    mov  rcx, rsi
+    imul rcx, rdx                        ; Qq
+    add  rbx, rcx
+    imul rdi, rdx                        ; Pq
+    imul rsi, rax                        ; Qp
+    add  rdi, rsi
+    sub  rdi, rcx                        ; Pq + Qp - Qq
+    mov  [rel zr_out], rbx
+    mov  [rel zr_out + 8], rdi
+    add  qword [rel zr_out + 16], CR_FOLD
+    pop  rdi
+    pop  rsi
+    pop  rcx
+    pop  rbx
+    ret
+zr_peer:
+    push rcx
+    push rdx
+    push rsi
+    xor  eax, eax
+    mov  rcx, [rsi + 16]                 ; n
+    test rcx, rcx
+    jz   .no
+    test ecx, CR_FOLD - 1
+    jnz  .no
+    mov  rdx, [rsi + 8]                  ; q
+    mov  rax, [rsi]                      ; p
+    mov  rsi, rdx                        ; the norm q^2 + pq - p^2
+    imul rsi, rdx
+    push rax
+    imul rax, rdx
+    add  rsi, rax
+    pop  rax
+    push rax
+    imul rax, rax
+    sub  rsi, rax
+    pop  rax
+    inc  rsi
+    cmp  rsi, 2
+    ja   .bad
+    call zr_fold
+    sub  rcx, CR_FOLD                    ; zr_fold counted 65536 of them
+    lock add qword [rel cr_steps], rcx
+    mov  eax, 1
+    jmp  .no
+.bad:
+    xor  eax, eax
+.no:
+    pop  rsi
+    pop  rdx
+    pop  rcx
     ret
