@@ -826,6 +826,8 @@ sub_boot:
                                          ;   boot, the hatch left CLOSED: only
                                          ;   'overlord' at this keyboard opens it
                                          ;   (Josef 2026-12-24, item 12)
+    call ck_boot                         ; a stepped face that kept itself comes
+                                         ;   back and runs on (face_ckpt.asm)
 %endif
 %endif
     mov  eax, ebx
@@ -1686,10 +1688,12 @@ inner_outn:       resd 1
 ln_code:          resd 1
 ln_buf:           resb 72
 %endif
-                  alignb 64
-cell_a:           resq CELL_WORDS
 %ifdef HDGL_METAL
-%assign HI_NEXT (HI_NEXT + 63) & ~63    ; (high bss, 64-aligned: low memory is full)
+%assign HI_NEXT (HI_NEXT + 63) & ~63    ; (high bss, 64-aligned: low memory is full;
+%endif                                   ;   cell_a too, for the face's checkpoints)
+HIRES cell_a, CELL_WORDS * 8
+%ifdef HDGL_METAL
+%assign HI_NEXT (HI_NEXT + 63) & ~63
 %endif
 HIRES cell_b, CELL_WORDS * 8
 %ifdef HDGL_METAL

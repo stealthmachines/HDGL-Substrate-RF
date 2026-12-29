@@ -860,6 +860,12 @@ tf_cmd:
     call td_cmd
     jmp  .x
 .w4l:
+    cmp  dword [rsi], 'keep'             ; "keep on|off": a checkpoint a minute
+    jne  .w4k
+    add  rsi, 4
+    call ck_cmd
+    jmp  .x
+.w4k:
     cmp  dword [rsi], 'save'             ; "save": the whole session to the stick
     jne  .w4s
     call sn_save
@@ -1133,6 +1139,7 @@ tf_cmd:
     test eax, eax
     jz   .done
 .nf:
+    call ck_tick                         ; a checkpoint a minute (face_ckpt.asm)
     inc  r12d
     mov  [BB_RAM + BB_ROUND], r12d       ; black box: where the line is
     test r12d, 63

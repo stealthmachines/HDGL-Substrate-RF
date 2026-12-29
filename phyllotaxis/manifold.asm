@@ -37,6 +37,7 @@ MF_HIL      equ HI_NEXT - MF_HI0         ;   memory had no room for): saved with
 %ifndef NO_OVERLORD
 section .text
 %include "face_snap.asm"
+%include "face_ckpt.asm"
 %include "face_pages.asm"
 %define FP_PAGES
 %include "game_nik.asm"                ; games: Ninja Nik
