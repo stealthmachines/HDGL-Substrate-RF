@@ -16,7 +16,9 @@
 ;     2 MB, the rest of the identity map kept), the framebuffer is mapped
 ;     (2 MB pages, uncached, as au_map_mmio does), the 16 colours are made
 ;     in the framebuffer's own pixel layout, the screen cleared;
-;   scr_poll (from the keyboard poll): every cell that changed since it was
+;   scr_poll (from the console's keyboard poll, and from usb_poll, which
+;     every long loop of the payload calls, the faces' rounds among them,
+;     through the address left at 0x36604038): every cell that changed since it was
 ;     last drawn is drawn again, TempleOS's 8x8 font with each row shown
 ;     twice (8x16 cells), scaled by a whole number to fill the screen and
 ;     centred.
@@ -181,6 +183,10 @@ scr_first:
     mov  ecx, 4000 / 4
     rep  stosd
     mov  byte [rel scr_on], 1
+    lea  rax, [rel scr_poll]             ; for the long loops of the payload
+    mov  [SCR_FBI + 56], rax             ;   (usb_poll: the faces' rounds too)
+    not  rax
+    mov  [SCR_FBI + 64], rax
 .x:
     pop  r8
     pop  rdi
