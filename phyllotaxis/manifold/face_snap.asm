@@ -1021,7 +1021,7 @@ sn_m_test:   db "[temple] test: both pattern pages came back",10,0
 sn_m_nosnap: db "[temple] no saved session on this stick",10,0
 sn_m_noiso:  db "[temple] restored, but the TempleOS volume could not be read: not run",10,0
 
-sn_map      equ 0x0E700000               ; the page map (39 KB), out of low memory, below lend
+sn_map      equ 0x0E708000               ; the page map (39 KB), out of low memory, past the wormhole (16 KB at 0x0E700000), below lend
                                          ;   (cleared or read before each use)
 section .bss
 alignb 8
