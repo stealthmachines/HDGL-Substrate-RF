@@ -562,6 +562,8 @@ ck_boot:
     push rdi
     push r8
     push r12
+    push qword [rel ck_lim]              ; a goal typed before (keep steps N, then
+                                         ;   keep resume): kept if the piece has none
     call ck_ram
     jc   .x
     cmp  byte [rel ph_have], 0
@@ -714,7 +716,10 @@ ck_boot:
     test eax, eax
     jnz  .torn
     mov  rax, [SN_BUF + 48]
-    mov  [rel ck_lim], rax
+    test rax, rax
+    jnz  .gl
+    mov  rax, [rsp]
+.gl:mov  [rel ck_lim], rax
     mov  qword [rel ck_done], 0
     mov  eax, [rel ck_base]              ; this area's folds known, the other's not
     cmp  eax, CK_A
@@ -753,7 +758,8 @@ ck_boot:
     mov  byte [rel vx_alive], 0
     lea  rsi, [rel ck_m_torn]
     call sub_puts
-.x: pop  r12
+.x: pop  rax
+    pop  r12
     pop  r8
     pop  rdi
     pop  rsi
