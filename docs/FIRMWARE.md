@@ -242,6 +242,14 @@ drop-iso.cmd. In rfOS, `drop` lists it as analog-qemu.zip, and
 drop-iso.cmd -Take analog-qemu.zip copies it back off. The core stick image
 doesn't change, and no flash chip is written.
 
+Josef (12-29): every version from here on carries it in the stick wizard's
+numbered list (Burn-Stick.ps1, from release/LIBRARY.txt), one more item, e.g.
+1-11 instead of 1-10. Its line is `analog-qemu`, a rider written into rfOS's
+own space at burn time, as the wifi pack is. `make rider-library` copies the
+zip to release/fw/analog-qemu.rider (named .rider so the wizard keeps it
+whole) and puts its SHA-256 in that line; run it after any ROM change. In
+rfOS: `drop analog-qemu`.
+
 ## Licensing
 
 LICENSING - ALL LICENSING, AS APPLICABLE, for original authors retain their original licensing. All other files at time of publication of this repo remain property of ZCHG.org persuant but not limited to - https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440 This repo does not have the authority to usurp its parent licensing, that of https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440

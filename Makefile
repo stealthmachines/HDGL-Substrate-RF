@@ -173,6 +173,10 @@ rom: $(B)/rfos.rom
 $(B)/analog-qemu.zip: $(B)/rfos.rom tools/fw/make_rider.py
 	python3 -I tools/fw/make_rider.py $@ $(B)/rfos.rom
 rider: $(B)/analog-qemu.zip
+# the same rider in the stick library (release/fw/analog-qemu.rider + its SHA-256 line):
+# Burn-Stick's list then offers it as one more numbered item. Run after any ROM change.
+rider-library: $(B)/analog-qemu.zip
+	python3 -I tools/fw/make_rider.py $(B)/analog-qemu.zip $(B)/rfos.rom release/LIBRARY.txt
 gatefw: all rom
 	sh tests/gatefw.sh
-.PHONY: rom rider gatefw
+.PHONY: rom rider rider-library gatefw

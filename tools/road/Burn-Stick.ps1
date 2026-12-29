@@ -24,7 +24,8 @@
 #   What goes onto the drive is asked as a list, everything ticked; type the
 #   numbers to untick or tick again, Enter when it is right. -Skip / -Only
 #   choose by name instead (exe, readme, linux, source, ovcli, drivers,
-#   templeos, wifi, wifi-aux, an ISO's file name), -Yes takes it without asking.
+#   templeos, wifi, wifi-aux, analog-qemu, an ISO's file name), -Yes takes it
+#   without asking. analog-qemu (Analog QEMU 2.0) is in the list from gate9r-x on.
 #   Whatever is ticked and not in this folder (never fetched, or quarantined
 #   by Windows Defender as Wacatac.B!ml, a false positive on small unsigned
 #   programs) is fetched again from the library (LIBRARY.txt beside this
@@ -61,7 +62,7 @@ function Get-Lib($e) {                                # fetch one library entry 
     Invoke-WebRequest -UseBasicParsing -Uri "$base/$($e.Path)" -OutFile $tmp
     $got = (Get-FileHash -Algorithm SHA256 -LiteralPath $tmp).Hash.ToLower()
     if ($got -ne $e.Sha) { Remove-Item -LiteralPath $tmp; throw "$($e.Path) is not this version's file (SHA-256 $got). Nothing was written to any stick." }
-    if ($tmp -like '*.zip') { Expand-Archive -LiteralPath $tmp -DestinationPath $here -Force; Remove-Item -LiteralPath $tmp }
+    if ($tmp -like '*.zip' -and $e.File -notlike '*.zip') { Expand-Archive -LiteralPath $tmp -DestinationPath $here -Force; Remove-Item -LiteralPath $tmp }
     else { Move-Item -Force -LiteralPath $tmp -Destination (Join-Path $here $e.File) }
 }
 # what can go onto the drive: the build's own files, then the library's, then the isos folder's

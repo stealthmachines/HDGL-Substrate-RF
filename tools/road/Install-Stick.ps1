@@ -1,10 +1,10 @@
 # Install-Stick.ps1: one command makes your own rfOS stick, from GitHub, on Windows.
 #
-#   irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-t/tools/road/Install-Stick.ps1 | iex
+#   irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-x/tools/road/Install-Stick.ps1 | iex
 #
 # Everything is fetched by default; to choose, give the names after it:
 #
-#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-t/tools/road/Install-Stick.ps1))) -Skip wifi,wifi-aux
+#   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-x/tools/road/Install-Stick.ps1))) -Skip wifi,wifi-aux
 #   ... -Only exe,templeos      ... -Yes (no questions)
 #
 # It fetches this version's library list (release/LIBRARY.txt) and its build
@@ -24,7 +24,7 @@ param([string[]]$Skip, [string[]]$Only, [switch]$Yes)
 $ErrorActionPreference = 'Stop'
 $ProgressPreference = 'SilentlyContinue'
 [Net.ServicePointManager]::SecurityProtocol = [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
-$base = 'https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-t'
+$base = 'https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-x'   # the library list from gate9r-x on (it lists Analog QEMU 2.0); the build is still gate9r-t's
 $dir = Join-Path ([Environment]::GetFolderPath('UserProfile')) 'Downloads\rfos-stick-gate9r-t'
 New-Item -ItemType Directory -Force $dir | Out-Null
 "Fetching release/LIBRARY.txt"

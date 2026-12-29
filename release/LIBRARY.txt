@@ -10,10 +10,15 @@
 # listed by its name (the wifi pack as `wifi`, the name rfOS's wifi looks for).
 # A name is also what -Skip / -Only take. The ISO library grows here: a
 # precompiled ISO goes into release/isos and gets a line, nothing else.
+# analog-qemu (Analog QEMU 2.0, rfOS as the machine's own firmware in QEMU) is a
+# standing item from gate9r-x on: every later version keeps its line, so the
+# list always has it (e.g. 1-11, not 1-10). `make rider-library` refreshes it.
+# A rider's repo path doesn't end in .zip: a fetched .zip is unpacked.
 # (c) ZCHG.org: https://zchg.org/t/legal-notice-copyright-applicable-ip-and-licensing-read-me/440
-base      https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-t
+base      https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-x
 build     build/gate9r-t.zip              0bd0b18451285a0703b2c33146f5747ce42c5accda4a6fe2e4f246f3f5385da5  -                -     rfOS, Burn-Stick, rfos-self (Windows, Linux, source), ovcli, the Alpine drivers
 templeos  release/TempleOS-V5.03.ISO.zip  3bd8e0ba743c10a7d299f6a24f8cd687b887f5ef6be04aecbd246e3c89b5373a  TempleOS.ISO     ISOs  TempleOS V5.03, the immutable face
 wifi      release/wifi/wifi.pack          c5d14bed49a38584dc102d0272680299d1258fbd214d7a78c8597f0656946b54  wifi.pack        rider the wifi face's core: kernel, 76 drivers, firmware (97 MB)
 wifi-aux  release/wifi/wifi-aux.tar.xz    a152971f9d861213a4d8fa30528cae12ead7a868766581af15fc375cf40fa71a  wifi-aux.tar.xz  more  every other adapter's driver and firmware, for later (49 MB)
 pbs       -                               2fb299deac3929253712c9c3dfc9237edbe70af83c8848467616b771a1d5453e  proxmox-backup-server_4.2-1.iso  ISOs  Proxmox Backup Server 4.2-1, bring your own (1.48 GB); pbs.save is made on your own stick
+analog-qemu release/fw/analog-qemu.rider    d98cc641e3317eab73d203b26c45da7d00ceca458d871ac0ef8f2c33065b38fd  analog-qemu.zip  rider Analog QEMU 2.0: rfOS as the machine's own firmware, run.cmd starts it in QEMU (QEMU only, no flash)

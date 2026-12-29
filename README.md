@@ -15,7 +15,7 @@ You need a computer (Windows, Linux or macOS) and a USB stick of 16 GB or more.
    **Windows** (PowerShell):
 
    ```powershell
-   irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-t/tools/road/Install-Stick.ps1 | iex
+   irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-x/tools/road/Install-Stick.ps1 | iex
    ```
 
    **Linux or macOS** (Terminal):
@@ -25,13 +25,14 @@ You need a computer (Windows, Linux or macOS) and a USB stick of 16 GB or more.
    ```
 
 3. Windows: a list shows what goes onto the stick, everything ticked (rfos-self for
-   Windows and Linux, its source, the drivers, TempleOS, the wifi pack and its aux, every
+   Windows and Linux, its source, the drivers, TempleOS, the wifi pack and its aux,
+   Analog QEMU 2.0 (rfOS as the firmware, a rider: `drop analog-qemu` in rfOS), every
    ISO in the library). Type numbers to untick, Enter when it is right. Whatever is
    ticked and not downloaded yet is fetched and checked first; run the line again any
    time to bring the folder to a new choice. The same names work as flags:
 
    ```powershell
-   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-t/tools/road/Install-Stick.ps1))) -Skip wifi,wifi-aux
+   & ([scriptblock]::Create((irm https://raw.githubusercontent.com/stealthmachines/HDGL-Substrate-RF/gate9r-x/tools/road/Install-Stick.ps1))) -Skip wifi,wifi-aux
    ```
 
    (`-Only exe,templeos` takes just those, `-Yes` asks nothing.) The ISO library is

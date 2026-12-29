@@ -19,7 +19,14 @@ The core image doesn't change and nothing is written to any board's flash.
 The zip is built the same byte for byte from the same ROM (fixed times,
 fixed order), so its SHA-256 can be checked against the one in the repo.
 
-    python3 -I tools/fw/make_rider.py build/analog-qemu.zip build/rfos.rom
+    python3 -I tools/fw/make_rider.py build/analog-qemu.zip build/rfos.rom [release/LIBRARY.txt]
+
+With the library list as a third argument, the rider is also copied to
+release/fw/analog-qemu.rider (the same bytes; named .rider so the stick
+wizard keeps it whole instead of unpacking it) and its line in the list,
+`analog-qemu`, gets the new SHA-256. That line is what puts Analog QEMU 2.0
+in Burn-Stick's numbered list (one item more, e.g. 1-11 instead of 1-10),
+and every version from gate9r-x on keeps it.
 """
 import hashlib
 import sys
@@ -109,7 +116,24 @@ def main():
             zi.compress_type = zipfile.ZIP_DEFLATED
             zi.external_attr = (0o755 if name.endswith(".sh") else 0o644) << 16
             z.writestr(zi, data)
-    print("%s  %s" % (hashlib.sha256(open(out, "rb").read()).hexdigest(), out))
+    blob = open(out, "rb").read()
+    sha = hashlib.sha256(blob).hexdigest()
+    print("%s  %s" % (sha, out))
+    if len(sys.argv) > 3:
+        import os
+        lib = sys.argv[3]
+        dst = os.path.join(os.path.dirname(lib), "fw", "analog-qemu.rider")
+        os.makedirs(os.path.dirname(dst), exist_ok=True)
+        open(dst, "wb").write(blob)
+        lines = open(lib).read().split("\n")
+        hit = [i for i, l in enumerate(lines) if l.split()[:1] == ["analog-qemu"]]
+        if not hit:
+            sys.exit("make_rider: release/LIBRARY.txt has no analog-qemu line")
+        f = lines[hit[0]].split(None, 5)
+        f[2] = sha
+        lines[hit[0]] = "%-9s %-31s %s  %-16s %-5s %s" % tuple(f)
+        open(lib, "w").write("\n".join(lines))
+        print("%s  %s (and its line in %s)" % (sha, dst, lib))
 
 
 if __name__ == "__main__":
