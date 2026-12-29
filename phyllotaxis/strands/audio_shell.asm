@@ -438,7 +438,7 @@ as_m_pci:   db "[pci] functions present (bus:dev.fn vendor:device class):",10,0
 as_m_cls:   db "  class ",0
 as_m_fd:    db "[pci] Intel chipset Function Disable (RCBA+0x3418) = ",0
 as_m_fd_on: db ": HD Audio not disabled by the chipset",10,0
-as_m_fd_off: db ": HD Audio DISABLED by the BIOS (bit 4). Enable 'Onboard HD Audio' in the BIOS setup.",10,0
+as_m_fd_off: db ": HD Audio off in the BIOS (bit 4): enable 'Onboard HD Audio' there.",10,0
 as_m_97:    db "[audio] AC'97 ",0
 as_m_at:    db " at ",0
 as_m_bar:   db "  BAR0 ",0

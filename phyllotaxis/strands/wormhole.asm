@@ -1152,6 +1152,7 @@ wm_sum:                                  ; rsi, ecx bytes, eax = so far → ax =
 
 ; ── what comes in: one frame, if there is one ───────────────────────────────
 wm_poll:
+    call wf_fold                         ; this machine's folds out, about once a second
     cmp  byte [rel w_via], 0
     je   .w
 .v: lea  rdi, [rel w_vbuf]
@@ -2970,7 +2971,7 @@ wf_say:
     jb   .c
 .e: test ecx, ecx
     jz   .x
-    push rcx
+.f: push rcx                             ; (wf_fold comes in here, 25 bytes)
     call wa_rand                         ; n
     lea  rsi, [rel wa_r]
     lea  rdi, [rel wf_buf + 3]
@@ -3033,13 +3034,56 @@ wf_hear:
     lea  rsi, [rel wf_buf + 3]
     lea  rdi, [rel wf_txt]
     call wf_seal
-    mov  byte [rel wf_txt + rcx], 0
+    cmp  ecx, 25                         ; kind 0xF0: a fold, to the payload's
+    jne  .w                              ;   checker (zen_rest's zr_peer), never shown
+    cmp  byte [rel wf_txt], 0xF0
+    jne  .w
+    call wf_hk
+    jne  .x
+    lea  rsi, [rel wf_txt + 1]
+    jmp  [sub_keysrc + 72]
+.w: mov  byte [rel wf_txt + rcx], 0
     lea  rsi, [rel wf_m_say]
     call sub_puts
     lea  rsi, [rel wf_txt]
     call sub_puts
     mov  al, 10
     jmp  sub_putc
+.x: ret
+
+; wf_hk: ZF set if the payload offers the fold (FOLDHK01 at +136)
+wf_hk:
+    mov  rax, 'FOLDHK01'
+    cmp  [sub_keysrc + 64], rax
+    ret
+
+; wf_fold: about once a second (the cycle counter's bit 31 turning), a member
+; sends what the payload's waits folded since the last time: kind 0xF0 + p, q, n
+; (zr_out, +152), 24 bytes with no state and nothing that names the machine
+wf_fold:
+    rdtsc
+    shr  eax, 31
+    cmp  al, [rel wf_tk]
+    je   .x
+    mov  [rel wf_tk], al
+    call wf_hk
+    jne  .x
+    call wf_on
+    jne  .x
+    mov  rsi, [sub_keysrc + 80]
+    cmp  qword [rsi + 16], 0
+    je   .x
+    lea  rdi, [rel wf_buf + 19]
+    mov  al, 0xF0
+    stosb
+    mov  ecx, 24
+    rep  movsb
+    sub  rsi, 24
+    mov  qword [rsi], 1                  ; taken: (1, 0), no steps
+    and  qword [rsi + 8], 0
+    and  qword [rsi + 16], 0
+    mov  ecx, 25
+    jmp  wf_say.f
 .x: ret
 
 ; ── X25519 (RFC 7748): numbers mod 2^255 - 19 in four 64-bit limbs ──────────
@@ -3342,27 +3386,27 @@ m_ka:      db "ARK0"
 m_look:    db "fabric",0                ; an rfOS: part of the fabric, no seat (and a look)
 m_drop:    db "exec-",0
 m_prompt:  db "ark> ",0
-m_nocard:  db "[wormhole] no network card here that this version can speak to (a Realtek 8168 on a cable)",10,0
+m_nocard:  db "[wormhole] no network card this version speaks (a Realtek 8168 on a cable)",10,0
 m_link:    db "[wormhole] waiting for the network cable (8 seconds at most)",10,0
-m_nolink:  db "[wormhole] the cable is not in, or the other end is off. Plug it into the router, then type wormhole again",10,0
+m_nolink:  db "[wormhole] no cable link: plug it into the router, then type wormhole again",10,0
 m_ask:     db "[wormhole] asking the network for an address",10,0
-m_noaddr:  db "[wormhole] no address came (15 seconds). Is the cable in the router? Type wormhole to try again",10,0
+m_noaddr:  db "[wormhole] no address in 15 s: is the cable in the router? wormhole tries again",10,0
 m_addr:    db "[wormhole] this machine is ",0
 m_gate:    db ", the way out is ",0
 m_notyet:  db "[wormhole] the lent adapter is not online yet: `wifi` first",10,0
-m_nogw:    db "[wormhole] the network gave an address but its way out doesn't answer",10,0
+m_nogw:    db "[wormhole] an address came, but its way out doesn't answer",10,0
 m_key:     db "[wormhole] a key on the stick: yours",10,0
-m_nokey:   db "[wormhole] no admin key on this stick: from outside home the relay will not answer",10,0
-m_fresh:   db "[wormhole] a key for this session only: nothing on the stick names you to the ark",10,0
+m_nokey:   db "[wormhole] no admin key on this stick: away from home the relay won't answer",10,0
+m_fresh:   db "[wormhole] a key for this session only: nothing names you to the ark",10,0
 m_open:    db "[wormhole] asking the ark. You are visitor ",0
 m_open2:   db ". Type a line: look, n, s, e, w, claude <words> ... quit to leave.",10,0
 m_through: db 13,"[wormhole] the relay answers: rfOS is online",10,0
-m_long:    db "[wormhole] that line is too long for one frame (203 characters at most)",10,0
+m_long:    db "[wormhole] too long for one frame (203 characters at most)",10,0
 m_bye:     db "[wormhole] closed. wormhole opens it again",10,0
 m_sent:    db 10,"[drop] in the ark: ",0
 m_sent2:   db " bytes, in your own drop: no one else sees it (dls lists it;",10
            db "  give <visitor> <name> hands it to one visitor)",10,0
-m_suse:    db "[drop] send <name>: one of this stick's riders (drop lists them, outside the wormhole)",10,0
+m_suse:    db "[drop] send <name>: one of this stick's riders (drop lists them)",10,0
 m_slong:   db "[drop] that name is too long to send (40 characters at most)",10,0
 m_snf:     db "[drop] no rider by that name on this stick",10,0
 m_sfail:   db "[drop] the stick did not answer",10,0
@@ -3502,4 +3546,5 @@ wf_str:    resb 208
 wf_t:      resq 1
 wf_ring:   resq 16
 wf_rn:     resd 1
+wf_tk:     resb 1
 wm_bss_end:
