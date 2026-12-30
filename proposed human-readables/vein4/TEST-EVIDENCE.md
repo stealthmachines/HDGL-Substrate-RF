@@ -6,13 +6,13 @@ Use [CANON.md](CANON.md). Source existence, build success, QEMU behavior, physic
 
 ## Firmware test entry point
 
-The Makefile defines `gatefw` as a dependency on `all rom` followed by `sh tests/gatefw.sh`. Checked-in [docs/FIRMWARE.md](../../docs/FIRMWARE.md) records fw0 8/8 checks and fw0.1 9/9 checks under QEMU 8.2, i440fx and q35, with 1-GiB configured RAM. Reported observations include runtime prompt/layer checks, PCI census, HDA codec response, q35 AHCI/SQL, keyboard input and clean stop under a Pentium III CPU model.
+The Makefile defines `gatefw` as a dependency on `all rom` followed by `sh tests/gatefw.sh`. Checked-in [docs/FIRMWARE.md](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/docs/FIRMWARE.md) records fw0 8/8 checks and fw0.1 9/9 checks under QEMU 8.2, i440fx and q35, with 1-GiB configured RAM. Reported observations include runtime prompt/layer checks, PCI census, HDA codec response, q35 AHCI/SQL, keyboard input and clean stop under a Pentium III CPU model.
 
 These are repository-recorded results; this vein4 audit did not rerun them.
 
 ## Other evidence locations
 
-[docs/WIRELESS.md](../../docs/WIRELESS.md), [docs/ANALOG-SELF.md](../../docs/ANALOG-SELF.md) and [docs/HOLYC_SCRIPTS.md](../../docs/HOLYC_SCRIPTS.md) contain their own test and limitation narratives. Preserve target machine, exact revision and setup with every result.
+[docs/WIRELESS.md](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/docs/WIRELESS.md), [docs/ANALOG-SELF.md](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/docs/ANALOG-SELF.md) and [docs/HOLYC_SCRIPTS.md](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/docs/HOLYC_SCRIPTS.md) contain their own test and limitation narratives. Preserve target machine, exact revision and setup with every result.
 
 ## Minimum test ledger
 
