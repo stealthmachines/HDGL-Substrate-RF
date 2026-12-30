@@ -1,3 +1,5 @@
+DEVELOPER - ASK FIRST BEFORE IMPLEMENTING!
+
 I'm particularly interested in a deep dive on how this project evolved, where it is now, where it's going, why it's actually quite groundbreaking
 HDGL Substrate RF: from a bootable image to a different model of computing
 The most important thing about this project is that it did not evolve by simply accumulating more operating-system features. Its development has repeatedly changed where the system's boundaries are.
