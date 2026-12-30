@@ -37,7 +37,7 @@ The precise per-command gates are tabulated in [COMMAND-REFERENCE.md](COMMAND-RE
 
 ## Version chronology — source-backed limits
 
-The repository's [docs/VERSIONS.md](../../docs/VERSIONS.md) provides a detailed historical narrative through gate9r-p and an overview of rfnet on gate9q. It records, among other milestones:
+The repository's [docs/VERSIONS.md](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/docs/VERSIONS.md) provides a detailed historical narrative through gate9r-p and an overview of rfnet on gate9q. It records, among other milestones:
 
 | Historical stage | Recorded addition | Source families to inspect at gate9s-c |
 |---|---|---|
