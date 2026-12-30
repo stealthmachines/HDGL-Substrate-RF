@@ -1,8 +1,8 @@
 # Command reference — complete dispatch surface at the audit pin
 
 **Implementation revision:** `a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf`  
-**Primary source:** [boot/runtime64.asm](../../boot/runtime64.asm) · [phyllotaxis/omega.asm](../../phyllotaxis/omega.asm)  
-**Build authority:** [Makefile](../../Makefile)
+**Primary source:** [boot/runtime64.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/boot/runtime64.asm) · [phyllotaxis/omega.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/omega.asm)  
+**Build authority:** [Makefile](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/Makefile)
 
 This page distinguishes three things that are often conflated: a token recognized by the runtime, a token routed by the payload dispatcher, and a token printed in help. A command may be advertised but shadowed by an earlier runtime handler.
 
@@ -14,7 +14,7 @@ The shell first checks the direct runtime handlers in `boot/runtime64.asm`. A ha
 
 ## 2. Direct runtime command handlers
 
-Implementation locations: [runtime command call chain, lines 1490–1618](../../boot/runtime64.asm#L1490-L1618); [handler bodies, lines 1824–2996](../../boot/runtime64.asm#L1824-L2996); [console commands, lines 4916–5009](../../boot/runtime64.asm#L4916-L5009).
+Implementation locations: [runtime command call chain, lines 1490–1618](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/boot/runtime64.asm#L1490-L1618); [handler bodies, lines 1824–2996](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/boot/runtime64.asm#L1824-L2996); [console commands, lines 4916–5009](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/boot/runtime64.asm#L4916-L5009).
 
 These are matched before payload dispatch in the audited runtime.
 
@@ -67,7 +67,7 @@ These are matched before payload dispatch in the audited runtime.
 
 ## 3. Payload dispatcher command inventory
 
-Implementation location: [sub_dispatch, lines 957–1310](../../phyllotaxis/omega.asm#L957-L1310); [command tokens and help tree, lines 1528–1685](../../phyllotaxis/omega.asm#L1528-L1685).
+Implementation location: [sub_dispatch, lines 957–1310](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/omega.asm#L957-L1310); [command tokens and help tree, lines 1528–1685](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/omega.asm#L1528-L1685).
 
 The following names are checked by `sub_dispatch` in `phyllotaxis/omega.asm`. The table records the actual dispatch target and compile-time guard. It is not a claim that every target was exercised in this audit.
 
@@ -138,18 +138,18 @@ The help tree includes useful subcommands and aliases. They are parsed inside th
 
 | Feature family | Implementation entry |
 |---|---|
-| Core dispatch/help/moire | [omega.asm](../../phyllotaxis/omega.asm) |
-| Hardware census and I/O gate | [basin/hw_gate.asm](../../phyllotaxis/basin/hw_gate.asm) |
-| USB controllers | [basin/usb_xhci.asm](../../phyllotaxis/basin/usb_xhci.asm), [usb_ehci.asm](../../phyllotaxis/basin/usb_ehci.asm), [usb_uhci.asm](../../phyllotaxis/basin/usb_uhci.asm) |
-| Storage and disk | [strands/storage.asm](../../phyllotaxis/strands/storage.asm), [strands/bios_store.asm](../../phyllotaxis/strands/bios_store.asm), [strands/blocks.asm](../../phyllotaxis/strands/blocks.asm) |
-| Overlord hatch | [strands/overlord.asm](../../phyllotaxis/strands/overlord.asm) |
-| Wi-Fi adapter lending | [strands/lend.asm](../../phyllotaxis/strands/lend.asm) |
-| Wormhole / relay | [strands/wormhole.asm](../../phyllotaxis/strands/wormhole.asm) |
-| RF modem | [strands/rf_shell.asm](../../phyllotaxis/strands/rf_shell.asm), [strands/rf_ladder_modem.asm](../../phyllotaxis/strands/rf_ladder_modem.asm), [strands/rf_wf.asm](../../phyllotaxis/strands/rf_wf.asm) |
-| Sealed say/hear | [strands/say.asm](../../phyllotaxis/strands/say.asm) |
-| zchg/hdgl tunnel | [strands/tunnel.asm](../../phyllotaxis/strands/tunnel.asm) |
-| TempleOS/HolyC face | [manifold/face_holyc.asm](../../phyllotaxis/manifold/face_holyc.asm), [manifold/face_step.asm](../../phyllotaxis/manifold/face_step.asm) |
-| TempleOS firmware face | [manifold/face_firmware.asm](../../phyllotaxis/manifold/face_firmware.asm) |
+| Core dispatch/help/moire | [omega.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/omega.asm) |
+| Hardware census and I/O gate | [basin/hw_gate.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/basin/hw_gate.asm) |
+| USB controllers | [basin/usb_xhci.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/basin/usb_xhci.asm), [usb_ehci.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/basin/usb_ehci.asm), [usb_uhci.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/basin/usb_uhci.asm) |
+| Storage and disk | [strands/storage.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/strands/storage.asm), [strands/bios_store.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/strands/bios_store.asm), [strands/blocks.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/strands/blocks.asm) |
+| Overlord hatch | [strands/overlord.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/strands/overlord.asm) |
+| Wi-Fi adapter lending | [strands/lend.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/strands/lend.asm) |
+| Wormhole / relay | [strands/wormhole.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/strands/wormhole.asm) |
+| RF modem | [strands/rf_shell.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/strands/rf_shell.asm), [strands/rf_ladder_modem.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/strands/rf_ladder_modem.asm), [strands/rf_wf.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/strands/rf_wf.asm) |
+| Sealed say/hear | [strands/say.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/strands/say.asm) |
+| zchg/hdgl tunnel | [strands/tunnel.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/strands/tunnel.asm) |
+| TempleOS/HolyC face | [manifold/face_holyc.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/manifold/face_holyc.asm), [manifold/face_step.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/manifold/face_step.asm) |
+| TempleOS firmware face | [manifold/face_firmware.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/manifold/face_firmware.asm) |
 
 ## 7. Safe discovery procedure
 
