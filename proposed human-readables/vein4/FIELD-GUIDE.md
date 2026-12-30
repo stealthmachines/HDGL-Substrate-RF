@@ -41,7 +41,7 @@ Use build/install instructions for the exact revision. Root README and `build/RE
 
 ## Get hardware online manually
 
-For Wi-Fi, follow [docs/WIRELESS.md](../../docs/WIRELESS.md): identify PCI vendor/device ID (or USB identity), then establish whether matching driver and firmware files are already on the stick. If not, transfer exact compatible files from another machine using trusted removable media.
+For Wi-Fi, follow [docs/WIRELESS.md](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/docs/WIRELESS.md): identify PCI vendor/device ID (or USB identity), then establish whether matching driver and firmware files are already on the stick. If not, transfer exact compatible files from another machine using trusted removable media.
 
 For wired Ethernet, identify controller and driver inclusion. The RTL8168 Overlord raw-Ethernet path is not a general IP networking stack. A working Overlord cable does not establish internet connectivity.
 
