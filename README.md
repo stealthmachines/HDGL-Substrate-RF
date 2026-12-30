@@ -4,7 +4,7 @@ One bare-metal x86-64 image built from the HDGL repos: the Router64 boot
 chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
 layers as one flat payload. Built with `nasm` and `ld` only.
 
-### A note before you start
+## A note before you start
 
 This is a hands-on machine, and the best way into it is still the simple one below: make the stick, boot it, and explore. The notes in this README are the project’s running story; they are worth keeping close to the machine, not replacing with a wall of formal documentation.
 
@@ -18,7 +18,7 @@ When you need the deeper field reference, there is now a **canonical-first manua
 
 The manual is a companion to this README, not a replacement for it. The README remains the front door; the manual is there when you need to go deeper.
 
-# Start here: your own rfOS stick
+## Start here: your own rfOS stick
 
 You need a computer (Windows, Linux or macOS) and a USB stick of 16 GB or more.
 **Everything on the stick is erased.**
