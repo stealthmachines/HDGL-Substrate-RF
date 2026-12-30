@@ -21,6 +21,7 @@ Vein4 is the consolidated operator/developer reference. It links claims to the i
 9. [Test and evidence register](TEST-EVIDENCE.md)
 10. [Source index](SOURCE-INDEX.md)
 11. [Proposals and unimplemented work](PROPOSALS.md)
+12. [Reconciliation of veins 0–3 and the root field manual](RECONCILIATION.md)
 
 <details>
 <summary><strong>Operator route</strong> — identify the boot path, inspect safely, recover offline</summary>
@@ -54,4 +55,4 @@ The audited source files are unchanged between the audit base and the documentat
 | [docs/WIRELESS.md](../../docs/WIRELESS.md) | `a838c33992b499ba5ffd3fdca5b0e425821ad609` |
 | [docs/VERSIONS.md](../../docs/VERSIONS.md) | `6b69e66d405b716bacda3ea58e97ddc52385bacb` |
 
-The current branch head is the vein4 publication commit above. If implementation files change in a later commit, re-audit affected claims and advance the code-audit base. Do not silently treat documentation updates as a new implementation revision.
+The initial publication commit is `b3c7a79737a75b37d53ac618a7b98ac61be2fff4`; subsequent commits have refined vein4 documentation without changing the audited implementation files. The audit remains pinned to `a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf`. If an implementation blob differs from the identities above, re-audit affected claims and advance the code-audit base. Do not silently treat documentation updates as a new implementation revision.
