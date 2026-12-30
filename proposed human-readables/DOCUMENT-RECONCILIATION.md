@@ -1,39 +1,20 @@
-# Documentation reconciliation — proposed findings
+# Document reconciliation — known drift and safe reading
 
-**Status: PROPOSED / NONCANONICAL. Recheck every finding against the branch head before editing canonical files.**
+## Confirmed drift
 
-Audit target: `gate9s-c`, commit `c19cd1af5f0cd52ca11c09507078c0a1ff88846b`.
+1. **Root README status header is stale.** It says `Status (2026-12-24, gate9m)` although the current documentation scope is gate9s-c. It also contains a RAM-crumb warning saying the issue is still active.
+2. **Release blocker status conflicts with that warning.** The prior audit found `RELEASE-BLOCKERS.md` records the RAM-crumb issue as addressed in `gate9r-r`: crumbs are bench-build-only under `-DBENCH_CRUMBS`, and the main hatch refuses the crumb region. The root README warning must not be repeated as current without rechecking the exact code/build flags.
+3. **Build README is internally stale.** Its title/intro references gate9s-c while download/archive/package names and SHA-256 material still refer to gate9r-z. Do not use it as a gate9s-c release manifest.
+4. **Version history stops short.** `docs/VERSIONS.md` provides detailed chronology through earlier gates and its overview mentions rfnet/gate9q, but it does not provide a complete detailed account of gate9r-t, gate9r-z and gate9s-c.
+5. **No root `docs/COMMANDS.md` exists in the pinned tree.** The actual compiled help strings are in `phyllotaxis/omega.asm`; the command reference here is a transcription, not an existing canonical source document.
+6. **Root FIELD-MANUAL contains a proposed agent protocol.** Its RFOS-AGENT/1, named-pipe/Unix-socket, JSONL, authentication/allowlist and operation examples are design requirements, not established gate9s-c capabilities.
+7. **Firmware notes distinguish QEMU from hardware.** fw0/fw0.1 QEMU results do not prove real-board boot because DRAM training remains unresolved.
+8. **Analog-self notes are historical.** The recorded reference is gate9r-t, commit 5606c13/tag analog-self-gate9r-t, observed on Clevo P17SM-A; it is not automatically a gate9s-c benchmark.
 
-## Root README
+## Resolution policy
 
-The root README's status heading still identifies an earlier `gate9m` status while the installer material refers to later `gate9s-c` paths. It also repeats a RAM-crumb warning as an active issue. `RELEASE-BLOCKERS.md` records that the crumb issue was addressed in the `gate9r-r` line using a bench-only build condition and a main-hatch refusal of the crumb region.
-
-**Next action:** reconcile the status section and security statement against current source and distributed build flags.
-
-## Build README
-
-`build/README.md` identifies the build as `gate9s-c` but retains install/archive/checksum material referring to `gate9r-z`.
-
-**Next action:** regenerate instructions from actual current release artifacts and calculate checksums from those files.
-
-## Version history
-
-`docs/VERSIONS.md` detailed chronology ends at `gate9r-p`, despite later branch/release documentation.
-
-**Next action:** append verified later entries, preserving exact gate boundaries and commit identities.
-
-## Field manual
-
-The root `FIELD-MANUAL.md` labels itself a canonical operational documentation candidate. It also describes a local-agent protocol and operations as proposed design, not existing capabilities. These include the `RFOS-AGENT/1` concept, named-pipe/Unix-socket paths, JSON Lines schema, authentication/allowlist, permission levels, and agent bridge operations.
-
-**Next action:** keep proposal sections explicitly proposed. Do not include them in an implemented-feature inventory. Validate every operational command and repair procedure against the actual source and build.
-
-## Command reference
-
-At the audit target, `docs/COMMANDS.md` was not found.
-
-**Next action:** build a fresh reference from runtime and payload parsers. Do not treat an uncommitted draft as repository authority.
-
-## Promotion gate
-
-Nothing in this folder becomes canonical by being committed. Each claim must be reviewed against the exact branch revision, source, build configuration, artifact, and test output. Missing evidence remains missing; it must not be supplied by interpretation.
+- Do not silently edit root files from this documentation project.
+- Retain historical statements but mark their date, gate, machine and evidence class.
+- When two documents conflict, prefer current executable source for implementation, then tests/build rules for their respective claims; preserve the conflict in this ledger until the prose owner resolves it.
+- A release archive name/checksum is not copied forward unless the exact artifact and checksum are fetched from the target ref.
+- A command is not upgraded from advertised to working without a handler path and test/run evidence.
