@@ -64,8 +64,6 @@ What the one line does, and the files it fetches: [build/README.md](build/README
 > and the hatch can read it. It is a bench aid, to be removed or narrowed to the user-only
 > eye before release. See [RELEASE-BLOCKERS.md](RELEASE-BLOCKERS.md).
 
-> **Security note:** the current build documents a RAM-resident face trace (`GX_CRUMB`, `0x36F80000`) that can survive a reset and be read by the hatch. Treat this as a development/bench limitation, not a release-hardened privacy boundary. See [RELEASE-BLOCKERS.md](RELEASE-BLOCKERS.md).
-
 
 ## What rfOS is
 
