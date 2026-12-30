@@ -1,3 +1,5 @@
+In addition to the below, please bring back the bible games and ensure the animated games menu works!
+
 HDGL Substrate RF: from a bootable image to a different model of computing
 The most important thing about this project is that it did not evolve by simply accumulating more operating-system features. Its development has repeatedly changed where the system's boundaries are.
 
