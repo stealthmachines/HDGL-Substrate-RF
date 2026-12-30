@@ -1,0 +1,38 @@
+{
+  "package": "HDGL-Substrate-RF gate9s-c source-locked documentation assembly",
+  "branch": "gate9s-c",
+  "commit": "c19cd1af5f0cd52ca11c09507078c0a1ff88846b",
+  "tree": "abffd03c1f48230bb996c642360577d3d5d56500",
+  "commit_time_utc": "2026-12-30T14:46:42Z",
+  "assembly_scope": "source-locked audit; not a complete offline field manual",
+  "files": {
+    "CANONICAL-REGISTER.md": {
+      "bytes": 4069,
+      "sha256": "0f483fcc711b007ca9b04ec12d154bdf8c631acae8ae264a9e172b92350e3057"
+    },
+    "COMMAND-SURFACE.md": {
+      "bytes": 3522,
+      "sha256": "202e2bbfd382c9aaa9d3badf1ba863fce99a3a99ac80c49f80fcc692164dc2f4"
+    },
+    "DOCUMENT-DRIFT.md": {
+      "bytes": 3920,
+      "sha256": "b6ca3f031758288eb5d5cc326e4f78b0a845059fbb007cb5e81295815d2e60dd"
+    },
+    "EVIDENCE-LEDGER.md": {
+      "bytes": 3549,
+      "sha256": "f8513382a9beaa5a76be8366aad86577e475dd3a67b5baf6741a2fc633dc92d5"
+    },
+    "FIRMWARE-STATE.md": {
+      "bytes": 3365,
+      "sha256": "0ff2810c9043aeba327fd4bf6619a68b62fc7f97aef933ba07e964624632ff7f"
+    },
+    "README.md": {
+      "bytes": 2015,
+      "sha256": "05b693bcd3f6d20582487dab3aeae9e14c9c963ca92c2c46e7ab9b478d59ba8f"
+    },
+    "VERSION-STATE.md": {
+      "bytes": 3361,
+      "sha256": "298dadc253142397d9e0ff9ad1f6c30e3a149be151f19e8a766668e304772b55"
+    }
+  }
+}
