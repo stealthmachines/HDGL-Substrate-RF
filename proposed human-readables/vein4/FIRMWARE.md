@@ -24,7 +24,7 @@ The Makefile separately assembles runtime with `-DRFOS_FIRMWARE -DRFOS_UEFI`, pa
 
 ## Firmware functions and evidence
 
-[docs/FIRMWARE.md](../../docs/FIRMWARE.md) describes A20/PIC setup, RAM probing, PCI bus-0 enumeration/BAR assignment, VGA text initialization, COM1/stage2 hand-off, runtime/payload placement, 8042 setup and CPU capability rejection. These are repository-documented implementation claims; inspect `boot/rfos_rom.asm` before relying on hardware assumptions.
+[docs/FIRMWARE.md](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/docs/FIRMWARE.md) describes A20/PIC setup, RAM probing, PCI bus-0 enumeration/BAR assignment, VGA text initialization, COM1/stage2 hand-off, runtime/payload placement, 8042 setup and CPU capability rejection. These are repository-documented implementation claims; inspect `boot/rfos_rom.asm` before relying on hardware assumptions.
 
 The repository records `make gatefw` and QEMU 8.2 results. It reports 8/8 fw0 checks and 9/9 fw0.1 checks, including i440fx and q35 configurations. These are recorded QEMU results, not physical motherboard tests. The firmware documentation explicitly says physical motherboard DRAM training is not demonstrated and that no motherboard flash chip or graphics-card ROM is written.
 
