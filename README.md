@@ -4,7 +4,21 @@ One bare-metal x86-64 image built from the HDGL repos: the Router64 boot
 chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
 layers as one flat payload. Built with `nasm` and `ld` only.
 
-## Start here: your own rfOS stick
+### A note before you start
+
+This is a hands-on machine, and the best way into it is still the simple one below: make the stick, boot it, and explore. The notes in this README are the project’s running story; they are worth keeping close to the machine, not replacing with a wall of formal documentation.
+
+When you need the deeper field reference, there is now a **canonical-first manual** alongside the project history. It follows the actual source, separates what is implemented from what is only advertised or proposed, and gives you operator, developer and firmware paths:
+
+- [Open the vein4 field library](proposed%20human-readables/vein4/README.md)
+- [Offline field and recovery guide](proposed%20human-readables/vein4/FIELD-GUIDE.md)
+- [Command reference](proposed%20human-readables/vein4/COMMAND-REFERENCE.md)
+- [Firmware-only builds and lineage](proposed%20human-readables/vein4/FIRMWARE.md)
+- [Version-to-code map](proposed%20human-readables/vein4/VERSION-TO-CODE.md)
+
+The manual is a companion to this README, not a replacement for it. The README remains the front door; the manual is there when you need to go deeper.
+
+# Start here: your own rfOS stick
 
 You need a computer (Windows, Linux or macOS) and a USB stick of 16 GB or more.
 **Everything on the stick is erased.**
