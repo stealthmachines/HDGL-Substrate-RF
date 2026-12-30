@@ -14,6 +14,8 @@ The shell first checks the direct runtime handlers in `boot/runtime64.asm`. A ha
 
 ## 2. Direct runtime command handlers
 
+Implementation locations: [runtime command call chain, lines 1490–1618](../../boot/runtime64.asm#L1490-L1618); [handler bodies, lines 1824–2996](../../boot/runtime64.asm#L1824-L2996); [console commands, lines 4916–5009](../../boot/runtime64.asm#L4916-L5009).
+
 These are matched before payload dispatch in the audited runtime.
 
 | Command | Actual handler behavior | Important boundary |
@@ -24,7 +26,7 @@ These are matched before payload dispatch in the audited runtime.
 | `aphase` | Prints phase header and reports Pluck or LOCK/Wu state based on `[0x101000]`. | Reports the runtime state field; not a general phase explorer. |
 | `ps` | Prints tick/consensus fields and fixed GOI/GUZ values. | Not a process-list implementation. |
 | `uptime` | Prints the qword at `0x101010` as phi ticks. | Runtime counter, not wall-clock uptime. |
-| `wave` | Prints eight nibbles from `[0x10100C]` and the aggregate. | Fixed eight-slot display. |
+| `wave` | Iterates eight slots from `[0x10100C]`, but overwrites the extracted nibble with the literal character `0` before printing; then prints the aggregate qword in hex. | The per-slot glyphs are currently literal zeroes, not a faithful nibble display. |
 | `info` | Prints CPUID data, memory value, PCI-child count and NIC count. | Uses census structures at fixed addresses. |
 | `phi` | Walks 16 root slots and prints populated entries. | Fixed root range. |
 | `ls` | Prints a fixed string and returns handled. | Not a directory listing. Payload cannot receive this token. |
@@ -37,7 +39,7 @@ These are matched before payload dispatch in the audited runtime.
 | `glyph N S` | Parses N and S; rejects N>63 or S>4; writes state at node offset +16 and sets transform marker at +56. | Mutates node state. |
 | `dna` | Runs CPUID leaf 0 and prints vendor string plus fixed 64-bit label. | This handler is CPUID-oriented, not a full hardware genome dump. |
 | `tree` | Walks the root node's child chain and prints each node. | Traverses the linked root children. |
-| `b4096 N` | Parses N (0–63), reads node qword and prints four 12-bit chunks using the handler's nibble-to-character conversion. | A display/encoding operation, not a generic file codec interface. |
+| `b4096 N` | Parses N (0–63), reads the node qword and emits four characters derived from successive 12-bit chunks; each emitted character is computed from the low byte of that chunk. | Do not treat this output as a complete 12-bit-per-digit representation or a generic file codec. |
 | `advance` | Calls `.lk_advance`; reports epoch ratchet and invalidation. | Mutates key/epoch state. |
 | `attest` | Calls `.lk_commit` into a 32-byte stack buffer and prints 32 bytes as hex. | Advances/commits the PCR-like chain according to the linked implementation. |
 | `cap NAME` | Calls `.lk_cap` with the remaining input and prints 32 bytes as hex. | Produces a capability token; no access-control effect should be inferred without the consumer path. |
@@ -47,7 +49,7 @@ These are matched before payload dispatch in the audited runtime.
 | `nic` | Lists detected NIC vendor/device IDs, bus/device/function field and type lookup. | Reflects the runtime NIC census. |
 | `uart` | Lists detected serial-port base values. | Reflects the runtime UART census. |
 | `xform N` | Parses N (0–63) and reports transform type from node offset +56. | Read/report operation; unknown markers are reported as ID. |
-| `sql ...` | If payload exists, routes to payload SQL. Without payload, checks/loads `HSQL` module at `0xF00000) from LBA 2048 onward and installs console/disk vectors. | Standalone module path checks for legacy IDE/ATA; storage operations are persistent. |
+| `sql ...` | If payload exists, routes to payload SQL. Without payload, checks/loads `HSQL` module at `0xF00000` from LBA 2048 onward and installs console/disk vectors. | Standalone module path checks for legacy IDE/ATA; storage operations are persistent. |
 | `reboot` | Writes back caches, pulses keyboard-controller reset, tries chipset reset, then last-resort fault reset. | Physical machine reset. |
 | `halt` | Disables interrupts and loops on `hlt`. | Stops CPU execution; power cycle to leave. |
 | `cls` / `clear` | Clears console via `.sb_top`. | Display only. |
@@ -64,6 +66,8 @@ These are matched before payload dispatch in the audited runtime.
 </details>
 
 ## 3. Payload dispatcher command inventory
+
+Implementation location: [sub_dispatch, lines 957–1310](../../phyllotaxis/omega.asm#L957-L1310); [command tokens and help tree, lines 1528–1685](../../phyllotaxis/omega.asm#L1528-L1685).
 
 The following names are checked by `sub_dispatch` in `phyllotaxis/omega.asm`. The table records the actual dispatch target and compile-time guard. It is not a claim that every target was exercised in this audit.
 
