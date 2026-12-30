@@ -1,0 +1,47 @@
+[
+  {
+    "file": "ARCHITECTURE.md",
+    "bytes": 6458,
+    "sha256": "60f3359b1637d7444f2906c1cb1e17a7b628d4f9c89716b0889f30968645c189"
+  },
+  {
+    "file": "COMMAND-HISTORY.md",
+    "bytes": 5065,
+    "sha256": "17adc43462a0506f70a7ff1e62b12d07701dde6ee988c9f3c12e6b9db28d3171"
+  },
+  {
+    "file": "COMMANDS.md",
+    "bytes": 12026,
+    "sha256": "16d1861acd4bd12cabc163249e1164c42852aa0b5ed998cb1214e341efd367b8"
+  },
+  {
+    "file": "FIELD-MANUAL.md",
+    "bytes": 9413,
+    "sha256": "886be88df4df309d93e392f3034a0c574d4d7c0890c2e153c448886a2900b581"
+  },
+  {
+    "file": "FIRMWARE-HISTORY.md",
+    "bytes": 8099,
+    "sha256": "4c6b77b28eebda1ec5c837874e05cb570b2191f314fac110ab81636224f5a801"
+  },
+  {
+    "file": "README.md",
+    "bytes": 3123,
+    "sha256": "f515942188b4ddd602280abb5502a45354fde1b1d186aa5bc9c39e75351571c4"
+  },
+  {
+    "file": "SOURCE-REGISTER.md",
+    "bytes": 3765,
+    "sha256": "b1053b9c021dcbc16cb4426f29c12ea6d3426b01bbc2ecbfe5a50d91549e31ad"
+  },
+  {
+    "file": "TEST-MATRIX.md",
+    "bytes": 4530,
+    "sha256": "16e4fc422842fa0bc23f723f3ae914168fba8fe9da0db2fb42a298b8b8ad0b60"
+  },
+  {
+    "file": "VERSION-CANON.md",
+    "bytes": 6675,
+    "sha256": "44f45fd23905c5beea9b30a0acada21c4382cc8420f943785c5a3c1423adf30e"
+  }
+]
