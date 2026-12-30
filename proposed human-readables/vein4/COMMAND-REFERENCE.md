@@ -1,50 +1,160 @@
-# Command reference — parser and handler first
+# Command reference — complete dispatch surface at the audit pin
 
-**Source pin:** `a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf` · **Primary sources:** [runtime64.asm](../../boot/runtime64.asm), [omega.asm](../../phyllotaxis/omega.asm).
+**Implementation revision:** `a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf`  
+**Primary source:** [boot/runtime64.asm](../../boot/runtime64.asm) · [phyllotaxis/omega.asm](../../phyllotaxis/omega.asm)  
+**Build authority:** [Makefile](../../Makefile)
 
-## Command planes
+This page distinguishes three things that are often conflated: a token recognized by the runtime, a token routed by the payload dispatcher, and a token printed in help. A command may be advertised but shadowed by an earlier runtime handler.
 
-The runtime checks direct handlers. If a handler does not claim a line, the runtime can offer it to the substrate payload dispatcher. Payload `help` is an advertisement layer; it does not prove every command exists in every build.
+## 1. How a line is dispatched
 
-## Direct runtime handlers confirmed at the pin
+The shell first checks the direct runtime handlers in `boot/runtime64.asm`. A handler returns `eax=1` when it claims the line. If none claims it, the runtime can pass the line to the payload hook at `SUB_BASE+16` (`sub_dispatch` in `phyllotaxis/omega.asm`). The payload's own dispatcher then checks compile-time gates and command words.
 
-| Command | Handler behavior | Side effects / caution |
+**Consequence:** payload help is not proof that a payload handler receives a command. The runtime's direct handlers take precedence. This is especially important for `strand`, `glyph`, `dna`, `tree`, `b4096`, `xform`, `cat`, `exec`, `ls` and `sectors`.
+
+## 2. Direct runtime command handlers
+
+These are matched before payload dispatch in the audited runtime.
+
+| Command | Actual handler behavior | Important boundary |
 |---|---|---|
-| `ls` | Token match; prints fixed string; returns handled | Not a directory enumeration |
-| `sectors` | Token match; prints fixed string; returns handled | Not a sector scanner |
-| `cat N` | Parses decimal; `.disk_read` count 1 to `0x20000`; prints 32 × 16-byte hex rows | Raw sector read, not a filesystem viewer |
-| `exec N` | Parses decimal; reads 16 sectors to `0x30000`; calls `0x30000` | Executes disk bytes in runtime privilege context |
-| `reset` | Clears 1024 qwords at `0x200000`, resets PCI node pointer and reruns boot sequence | Not a machine reboot; clears runtime graph state |
-| `sql ...` | Checks payload presence and delegates to substrate SQL entry or standalone module path | Persistent storage effects depend on statement/backend |
-
-## Expandable command details
+| `omega [N]` | No argument prints the Omega graph; decimal N prints node N at `0x200000 + N×128`. | The handler parses a decimal index; inspect bounds before supplying arbitrary values. |
+| `tick` | Calls `.omega_tick`, advances the epoch through `.phi_advance`, prints completion and graph. | Mutates runtime lattice/epoch state. |
+| `dn` | Calls `.analog_summary`. | Summary operation. |
+| `aphase` | Prints phase header and reports Pluck or LOCK/Wu state based on `[0x101000]`. | Reports the runtime state field; not a general phase explorer. |
+| `ps` | Prints tick/consensus fields and fixed GOI/GUZ values. | Not a process-list implementation. |
+| `uptime` | Prints the qword at `0x101010` as phi ticks. | Runtime counter, not wall-clock uptime. |
+| `wave` | Prints eight nibbles from `[0x10100C]` and the aggregate. | Fixed eight-slot display. |
+| `info` | Prints CPUID data, memory value, PCI-child count and NIC count. | Uses census structures at fixed addresses. |
+| `phi` | Walks 16 root slots and prints populated entries. | Fixed root range. |
+| `ls` | Prints a fixed string and returns handled. | Not a directory listing. Payload cannot receive this token. |
+| `sectors` | Prints a fixed string and returns handled. | Not a sector enumeration. Payload cannot receive this token. |
+| `cat N` | Parses decimal N, reads one sector to `0x20000`, prints 512 bytes as 32 rows of 16-byte hex. | Raw sector dump; no filename or filesystem lookup. |
+| `exec N` | Parses decimal N, reads 16 sectors to `0x30000`, calls `0x30000`. | Executes raw disk bytes in the runtime's privilege context; no sandbox. |
+| `reset` | Zeroes 1024 qwords from `0x200000`, resets PCI node pointer and reruns `.hdgl_boot_sequence`. | Reinitializes graph/boot sequence; not a hardware reboot. |
+| `help [topic]` | If payload is present, calls `sub_dispatch` for the help tree; otherwise prints flat runtime help. | Help text advertises names; see payload/runtime shadowing below. |
+| `strand` | Prints fixed `strand` response and returns handled. | No argument parsing or strand lookup in this handler; shadows payload's advertised `strand N`. |
+| `glyph N S` | Parses N and S; rejects N>63 or S>4; writes state at node offset +16 and sets transform marker at +56. | Mutates node state. |
+| `dna` | Runs CPUID leaf 0 and prints vendor string plus fixed 64-bit label. | This handler is CPUID-oriented, not a full hardware genome dump. |
+| `tree` | Walks the root node's child chain and prints each node. | Traverses the linked root children. |
+| `b4096 N` | Parses N (0–63), reads node qword and prints four 12-bit chunks using the handler's nibble-to-character conversion. | A display/encoding operation, not a generic file codec interface. |
+| `advance` | Calls `.lk_advance`; reports epoch ratchet and invalidation. | Mutates key/epoch state. |
+| `attest` | Calls `.lk_commit` into a 32-byte stack buffer and prints 32 bytes as hex. | Advances/commits the PCR-like chain according to the linked implementation. |
+| `cap NAME` | Calls `.lk_cap` with the remaining input and prints 32 bytes as hex. | Produces a capability token; no access-control effect should be inferred without the consumer path. |
+| `seal TEXT` | Calls `.phi_stream_seal` on the remaining line and prints the sealed bytes as hex. | Requires nonempty text; key state is runtime-defined. |
+| `unseal HEX` | Parses pairs of hex characters, calls `.phi_stream_open`, prints plaintext only on success. | Supply valid hex produced by the matching seal/key context. |
+| `boot [N]` | Builds a phi-bridge mailbox and transfers through the trampoline; default drive value is `0x81` when argument parses as zero. | Chainloads; not a harmless inspection command. |
+| `nic` | Lists detected NIC vendor/device IDs, bus/device/function field and type lookup. | Reflects the runtime NIC census. |
+| `uart` | Lists detected serial-port base values. | Reflects the runtime UART census. |
+| `xform N` | Parses N (0–63) and reports transform type from node offset +56. | Read/report operation; unknown markers are reported as ID. |
+| `sql ...` | If payload exists, routes to payload SQL. Without payload, checks/loads `HSQL` module at `0xF00000) from LBA 2048 onward and installs console/disk vectors. | Standalone module path checks for legacy IDE/ATA; storage operations are persistent. |
+| `reboot` | Writes back caches, pulses keyboard-controller reset, tries chipset reset, then last-resort fault reset. | Physical machine reset. |
+| `halt` | Disables interrupts and loops on `hlt`. | Stops CPU execution; power cycle to leave. |
+| `cls` / `clear` | Clears console via `.sb_top`. | Display only. |
+| `history` | Runtime command history is available through the shell's history path; up/down recall is implemented in the input loop. | Secret input is deliberately excluded from history. |
 
 <details>
-<summary><strong>cat N</strong> — one-sector hexadecimal reader</summary>
+<summary><strong>High-risk runtime commands</strong> — do not use as exploratory probes</summary>
 
-The handler skips the command token, parses a decimal number, calls `.disk_read` with `rcx=1` and `rdi=0x20000`, then prints 512 bytes as 32 rows of 16 bytes. It reads a raw sector; it does not resolve filenames or filesystems.
+- `exec N`: reads 16 sectors and directly calls the loaded address.
+- `boot [N]`: constructs a handoff mailbox and transfers control.
+- `glyph N S`, `tick`, `reset`, `advance`, `attest`: mutate runtime or cryptographic state.
+- `sql ...`: may write persistent storage.
+- `reboot` and `halt`: terminate the current operating session.
 </details>
 
-<details>
-<summary><strong>exec N</strong> — raw sector-code loader and call</summary>
+## 3. Payload dispatcher command inventory
 
-The handler reads 16 sectors into `0x30000` and performs `call 0x30000`. This is not a sandbox, executable-format loader or authenticated package manager. Treat it as arbitrary code execution. Never use it on unknown or untrusted sectors.
-</details>
+The following names are checked by `sub_dispatch` in `phyllotaxis/omega.asm`. The table records the actual dispatch target and compile-time guard. It is not a claim that every target was exercised in this audit.
 
-<details>
-<summary><strong>ls / sectors</strong> — recognized fixed-output handlers</summary>
+| Command / token | Dispatch target | Compile-time condition |
+|---|---|---|
+| `help [branch]` | `sub_help` | General payload |
+| `hw [claim|release kbd]` | `hw_cmd` | General payload |
+| `usb [watch|ehci|uhci|net ...]` | `usb_cmd` | General payload |
+| `disk [check N]` | `st_cmd` | `!NO_OVERLORD` |
+| `identity` | `ph_cmd` | `!NO_OVERLORD` |
+| `cores` | `cr_cmd` | General payload |
+| `card ...` | `cs_load` | `HDGL_METAL && !NO_OVERLORD` |
+| `share ...` | `cs_load` | `HDGL_METAL && !NO_OVERLORD` |
+| `overlord ...` | `ov_cmd` | `!NO_OVERLORD` |
+| `eye ...` | `eye_cmd` | `!NO_OVERLORD` |
+| `sql ...` | `bs_sql` | `!NO_OVERLORD`; `inner_sql` under `HDGL_INNER` |
+| `vmx ...` | `vmx_cmd` | `HDGL_METAL` |
+| `moire ...` | `moire_cmd` | General payload |
+| `c64` | `fs_enter(face_c64)` | General payload |
+| `alpine` | `fs_enter(face_alp)` | General payload |
+| `face [settle]` | `fs_face_cmd` | General payload |
+| `genome [h|hw]` | `fs_genome_cmd` | General payload |
+| `field` | `chk_field` | General payload |
+| `audio` | `as_audio_cmd` | `HDGL_METAL` |
+| `rf ...` | `rf_cmd` | General payload |
+| `zchg://...`, `hdgl://...` | `tn_get` | General payload |
+| `tunnel ...` | `tn_cmd` | General payload |
+| `senses ...` | `se_cmd` | `HDGL_METAL && !NO_OVERLORD` |
+| `picture ...` | `pi_cmd` | `HDGL_METAL && !NO_OVERLORD` |
+| `drop ...` | `dr_cmd` | `HDGL_METAL && !NO_OVERLORD` |
+| `say ...` | `say_cmd` | General payload |
+| `hear ...` | `hear_cmd` | `HDGL_METAL` |
+| `ring` | `chk_ring` | General payload |
+| `f4096` | `chk_f4096` | General payload |
+| `lattice` | `chk_lattice` | General payload |
+| `flash` | `chk_flash` | General payload |
+| `substrate` | `sub_boot` | General payload |
+| `world` | `wd_enter` | `HDGL_METAL && !NO_OVERLORD` |
+| `wormhole` | `wm_load` | `HDGL_METAL && !NO_OVERLORD` |
+| `wifi ...` | `ld_load` | `HDGL_METAL && !NO_OVERLORD` |
+| `view ...` | `view_cmd` | `HDGL_METAL && !NO_OVERLORD` |
+| `games` / `game` | `games_cmd` | `HDGL_METAL && !NO_OVERLORD` |
 
-Both direct runtime handlers match the word, print a fixed string, set `eax=1` and return. They do not enumerate a filesystem or disk geometry in those handlers.
-</details>
+## 4. Advertised names that are not separate top-level dispatcher branches
 
-## Payload commands
+The help tree includes useful subcommands and aliases. They are parsed inside the parent command, not as independent top-level commands:
 
-The payload dispatcher is `sub_dispatch` in [omega.asm](../../phyllotaxis/omega.asm). It can route through face capture, Overlord/Wormhole/adapter paths or the normal payload command tree. The payload help tree includes categories such as faces, storage, hardware, lattice/substrate, networking, radio/audio and guest faces. Each command must be traced to its token table and implementation under the relevant compile-time guards.
+- `moire templeos ...`, `moire rfos ...`, `moire templeos holyc ...`: `moire_cmd` then face-specific parser.
+- `wifi hw|help|more|wired|off`: `wifi` handler `ld_load`.
+- `overlord seal|disk|last|write|close`: `ov_cmd` / Overlord state machine.
+- `eye open|close|show`: `eye_cmd`.
+- `sql open|put|get|del|begin|end|stat|close|...`: SQL parser/module.
+- `rf cal|send|get|loop|regs`: `rf_cmd`.
+- `say key|loop`: `say_cmd`.
+- `tunnel serve|name|mic|loop`: `tn_cmd`.
+- `wormhole quit|exit|send|fetch|give|admin...`: active wormhole line handler.
+- `view console|templeos|rfos|split|up|down|live`: `view_cmd`.
 
-## Overlord disk operation
+## 5. Important help/runtime discrepancies
 
-The Overlord source comment for `overlord disk` describes reading LBA 0, writing it back unchanged, reading again and comparing. It is therefore a write-back test, not read-only inspection. See [networking](NETWORKING.md).
+1. `help disks` advertises `ls | sectors` as disk layout, but direct runtime handlers claim both tokens and print fixed output. They never reach a payload disk handler.
+2. `help lattice` advertises `strand N`, but direct runtime `strand` prints a fixed response and claims the line. The payload's strand implementation is therefore not reached through this top-level command at this revision.
+3. `dna` is described in payload help as a hardware genome view, but the direct runtime handler prints CPUID vendor information and a fixed label. Use `genome` for the payload genome path.
+4. `cat` and `exec` are direct runtime sector operations. The old nearby source comment calls a group of handlers “stubs,” but that comment is stale for these two: the actual handlers read sectors, and `exec` calls the loaded code.
+5. Help lists `audio`, `vmx`, `hear`, `world`, `wifi`, `wormhole`, Overlord and several device commands without expressing all build guards. The compile-time conditions above are part of command availability.
 
-## Operational rule
+## 6. Module entry points
 
-Use `help` to discover names, then inspect the exact handler and build conditions. Do not run `exec`, `overlord disk`, remote write operations or storage mutation commands as exploratory probes.
+| Feature family | Implementation entry |
+|---|---|
+| Core dispatch/help/moire | [omega.asm](../../phyllotaxis/omega.asm) |
+| Hardware census and I/O gate | [basin/hw_gate.asm](../../phyllotaxis/basin/hw_gate.asm) |
+| USB controllers | [basin/usb_xhci.asm](../../phyllotaxis/basin/usb_xhci.asm), [usb_ehci.asm](../../phyllotaxis/basin/usb_ehci.asm), [usb_uhci.asm](../../phyllotaxis/basin/usb_uhci.asm) |
+| Storage and disk | [strands/storage.asm](../../phyllotaxis/strands/storage.asm), [strands/bios_store.asm](../../phyllotaxis/strands/bios_store.asm), [strands/blocks.asm](../../phyllotaxis/strands/blocks.asm) |
+| Overlord hatch | [strands/overlord.asm](../../phyllotaxis/strands/overlord.asm) |
+| Wi-Fi adapter lending | [strands/lend.asm](../../phyllotaxis/strands/lend.asm) |
+| Wormhole / relay | [strands/wormhole.asm](../../phyllotaxis/strands/wormhole.asm) |
+| RF modem | [strands/rf_shell.asm](../../phyllotaxis/strands/rf_shell.asm), [strands/rf_ladder_modem.asm](../../phyllotaxis/strands/rf_ladder_modem.asm), [strands/rf_wf.asm](../../phyllotaxis/strands/rf_wf.asm) |
+| Sealed say/hear | [strands/say.asm](../../phyllotaxis/strands/say.asm) |
+| zchg/hdgl tunnel | [strands/tunnel.asm](../../phyllotaxis/strands/tunnel.asm) |
+| TempleOS/HolyC face | [manifold/face_holyc.asm](../../phyllotaxis/manifold/face_holyc.asm), [manifold/face_step.asm](../../phyllotaxis/manifold/face_step.asm) |
+| TempleOS firmware face | [manifold/face_firmware.asm](../../phyllotaxis/manifold/face_firmware.asm) |
+
+## 7. Safe discovery procedure
+
+1. Identify the exact image and build family.
+2. Use `help` only to discover advertised names.
+3. Check whether a direct runtime handler shadows the name.
+4. Check `sub_dispatch` and its compile-time guards.
+5. Follow the selected handler into its module.
+6. Identify read/write/execute/network side effects before running it.
+7. Preserve full output and exact artifact identity when testing.
+
+Do not use `exec`, raw disk writes, Overlord write mode, SQL mutation, or physical firmware flashing as exploratory tests.
