@@ -7,7 +7,7 @@
 
 The payload header begins with `HDGLSUB1`. Fields include boot hook +8, dispatch hook +16, output callback +24, payload size +32, payload lattice +40, capture flag +48, prompt pointer +56, SQL entry +64, key source +72, hardware gate +80 and auxiliary keyboard sink +88.
 
-Sources: [runtime64.asm](../../boot/runtime64.asm) · [omega.asm](../../phyllotaxis/omega.asm).
+Sources: [runtime64.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/boot/runtime64.asm) · [omega.asm](https://github.com/stealthmachines/HDGL-Substrate-RF/blob/a69d241ef15f2a7c5eb05ee5651a4eefb3324bdf/phyllotaxis/omega.asm).
 
 ## BIOS-loaded runtime path
 
