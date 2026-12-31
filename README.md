@@ -1,6 +1,6 @@
 # HDGL-Substrate-RF
 
-There is also https://github.com/stealthmachines/HDGL-Substrate-RF/blob/gate9r-z/FIELD-MANUAL.md and https://github.com/stealthmachines/HDGL-Substrate-RF/blob/gate9r-z/proposed%20human-readables/README.md, which will have replaced this README in time.  There are some unwanted mutations as of this version that make prior versions better, while the newer of this version is less cured, but also happens to be newer.  This version happens to have a keyboard response time that spanks most all modern gaming keyboards, is your interest peeked yet headset professionals?
+There are some unwanted mutations as of this version that make prior versions better, while the newer of this version is less cured, but also happens to be newer.  This version happens to have a keyboard response time that spanks most all modern gaming keyboards, it's why I'm fond of this version in spite of some assets falling off which much prior versions had accomplished, any case is your interest peeked yet headset professionals?  There is also https://github.com/stealthmachines/HDGL-Substrate-RF/blob/gate9r-z/FIELD-MANUAL.md and https://github.com/stealthmachines/HDGL-Substrate-RF/blob/gate9r-z/proposed%20human-readables/README.md, which will have replaced this README in time.  
 
 One bare-metal x86-64 image built from the HDGL repos: the Router64 boot
 chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
