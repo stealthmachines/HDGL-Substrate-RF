@@ -1,5 +1,7 @@
 # HDGL-Substrate-RF
 
+There is also https://github.com/stealthmachines/HDGL-Substrate-RF/blob/gate9r-z/FIELD-MANUAL.md and
+
 One bare-metal x86-64 image built from the HDGL repos: the Router64 boot
 chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
 layers as one flat payload. Built with `nasm` and `ld` only.
