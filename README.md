@@ -1,6 +1,6 @@
 # HDGL-Substrate-RF
 
-There is also https://github.com/stealthmachines/HDGL-Substrate-RF/blob/gate9r-z/FIELD-MANUAL.md and
+There is also https://github.com/stealthmachines/HDGL-Substrate-RF/blob/gate9r-z/FIELD-MANUAL.md and https://github.com/stealthmachines/HDGL-Substrate-RF/blob/gate9r-z/proposed%20human-readables/README.md, which will have replaced this README in time.
 
 One bare-metal x86-64 image built from the HDGL repos: the Router64 boot
 chain (BIOS → long mode, no IDT, no rings), and on top of it the substrate
