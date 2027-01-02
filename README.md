@@ -1,4 +1,4 @@
-# HDGL-Substrate-RF
+# HDGL-Substrate-RF (Radio Frequency Operating System)
 
 **A whole computer, from power-on to the radio output, built from HDGL pieces.**
 
