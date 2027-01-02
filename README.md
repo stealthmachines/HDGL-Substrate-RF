@@ -1,4 +1,4 @@
-# HDGL-Substrate-RF
+# HDGL-Substrate-RF (Radio Frequency Operating System)
 
 There are some unwanted mutations (some assets falling off which much prior versions had accomplished that I will surely add back in) as of this version that make prior versions better, while the newer of this version is less cured, but also happens to be newer.  This version happens to have a keyboard response time that spanks most all modern gaming keyboards, it's why I'm fond of this version, any case is your interest peeked yet headset professionals?  Speaking of development churning/drift, there is also https://github.com/stealthmachines/HDGL-Substrate-RF/blob/gate9r-z/FIELD-MANUAL.md and https://github.com/stealthmachines/HDGL-Substrate-RF/blob/gate9r-z/proposed%20human-readables/README.md, which will have replaced this README in time.  
 
